@@ -416,6 +416,49 @@ func TestAnAnnounceFailureAfterTheHostCommitsIsNotAFailedPublish(t *testing.T) {
 	}
 }
 
+// Once the host holds a version and its record, the publish has happened: the
+// console's Publish returns then, and this machine's own announcement, tens of
+// seconds on the DHT and minutes on a poor link, follows behind it.
+func TestAHostedPublishDoesNotWaitForItsAnnouncement(t *testing.T) {
+	r := newChangesRig(t)
+	r.p.Wait = false // as the console runs it
+	began, release := make(chan struct{}), make(chan struct{})
+	r.laptop.beforeAnnounce = func(string) { close(began); <-release }
+	r.laptop.failAnnounce = errors.New("released") // keeps the late announcement off the node the test is closing
+	defer close(release)
+	r.edit("\n\nedited")
+	type out struct {
+		res Result
+		err error
+	}
+	done := make(chan out, 1)
+	go func() {
+		res, err := r.p.Publish(context.Background(), fixtureID, false)
+		done <- out{res, err}
+	}()
+	var o out
+	select {
+	case o = <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("Publish is waiting for the announcement")
+	}
+	if o.err != nil {
+		t.Fatal(o.err)
+	}
+	if e, err := r.entry(); err != nil || e.CID != o.res.CID {
+		t.Fatalf("the host holds %+v, %v; published %+v", e, err, o.res)
+	}
+	site, err := r.store.Site(fixtureID)
+	if err != nil || deref(site.LastPublishedCID) != o.res.CID || site.IPNSSequence != o.res.Sequence {
+		t.Fatalf("the version is not recorded as published: %+v, %v", site, err)
+	}
+	select {
+	case <-began:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the version was never announced")
+	}
+}
+
 // A change too big to push inside Publish, which the console runs under its
 // lock and a time limit, is announced first and uploaded after: the call sends
 // the host nothing and still publishes. What counts is what would be uploaded,

@@ -55,9 +55,9 @@ type Publisher struct {
 	Log    func(string)
 	// SkipPrewarm disables the gateway warm-up after publishing (tests).
 	SkipPrewarm bool
-	// Wait runs the push and gateway warm-up before Publish returns instead
-	// of in the background; the command line sets it so the process does
-	// not exit with the upload half done.
+	// Wait runs the push, gateway warm-up and a hosted version's announcement
+	// before Publish returns instead of in the background; the command line
+	// sets it so the process does not exit with them half done.
 	Wait bool
 	// mu serializes Publish and Keepalive: both read the site, spend tens of
 	// seconds on the network, then save it. Interleaved, the keepalive saved
@@ -608,12 +608,21 @@ func (p *Publisher) publishChanges(ctx context.Context, site *store.Site, cid st
 		return Result{}, nil, false, nil
 	}
 	p.log("publishing %s at sequence %d", cid, seq)
-	pctx, cancel := context.WithTimeout(ctx, publishTimeout)
-	defer cancel()
-	if err := eng.AnnounceRecord(pctx, site.ID, cid, rec); err != nil {
-		// the host holds this version and announces its record itself: the
-		// publish has happened, and the next one builds on it
-		p.log("announcing %s: %v; %s has it and announces it", cid, err, hostURL)
+	// The host holds this version and announces its record itself: the publish
+	// has happened, and the next one builds on it. This machine's own
+	// announcement takes tens of seconds on the DHT, minutes on a poor link,
+	// so like the warm-up it does not hold the answer up.
+	announce := func() {
+		pctx, cancel := context.WithTimeout(context.Background(), publishTimeout)
+		defer cancel()
+		if err := eng.AnnounceRecord(pctx, site.ID, cid, rec); err != nil {
+			p.log("announcing %s: %v; %s has it and announces it", cid, err, hostURL)
+		}
+	}
+	if p.Wait {
+		announce()
+	} else {
+		go announce()
 	}
 	if err := p.published(site.ID, cid, seq); err != nil {
 		return Result{}, nil, true, err

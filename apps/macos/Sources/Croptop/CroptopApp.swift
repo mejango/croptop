@@ -19,9 +19,11 @@ struct CroptopApp: App {
                 .foregroundColor(Theme.ink)
                 .preferredColorScheme(.light)   // the design is paper and ink; no dark mode yet
                 .modifier(NoFocusRing())        // fields draw their own focus outline; nothing else gets the system ring
+                // Files from the Dock go to the delegate. The open window takes them rather than a
+                // second one; with none (first launch, or closed) SwiftUI makes the one they land in.
+                .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
         }
         .windowStyle(.hiddenTitleBar)
-        .handlesExternalEvents(matching: [])   // files opened from the Dock go to the delegate, not a new window
         .defaultSize(width: 1180, height: 800)
         .commands {
             CommandGroup(after: .appInfo) { CheckForUpdates(updater: delegate.model.updater) }
