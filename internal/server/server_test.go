@@ -381,3 +381,21 @@ func TestSaveCanSkipOrDeferTheRender(t *testing.T) {
 	s.mu.Lock() // the deferred render holds s.mu until it has written everything
 	s.mu.Unlock()
 }
+
+// A post saved ahead of its render (Save and publish) must already show its
+// image in the app's grid, which asks for the public path.
+func TestUnrenderedAttachmentIsServed(t *testing.T) {
+	_, ts := testServer(t)
+	body, ctype := multipartBody(t, map[string]string{"name": "Test Site", "template": "Croptop"}, nil)
+	_, site := do(t, "POST", ts.URL+"/v0/planets/my", body, ctype)
+	id := site["id"].(string)
+	body, ctype = multipartBody(t, map[string]string{"title": "", "content": "x"}, map[string][]byte{"Screenshot at 20.09.07.png": []byte("png-bytes")})
+	_, post := do(t, "POST", ts.URL+"/v0/planets/my/"+id+"/articles?render=skip", body, ctype)
+	base := ts.URL + "/" + id + "/" + post["id"].(string) + "/"
+	if code, m := do(t, "GET", base+"Screenshot%20at%2020.09.07.png", nil, ""); code != 200 || m["_raw"] != "png-bytes" {
+		t.Fatalf("unrendered attachment: %d %v", code, m)
+	}
+	if code, _ := do(t, "GET", base+"missing.png", nil, ""); code != 404 {
+		t.Fatalf("missing attachment: %d", code)
+	}
+}

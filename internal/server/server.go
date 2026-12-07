@@ -11,6 +11,8 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -109,7 +111,16 @@ func (s *Server) Handler() http.Handler {
 		if p == "" || strings.HasSuffix(p, "/") {
 			p += "index.html"
 		}
-		http.ServeFile(w, r, s.Store.PublicDir(strings.ToUpper(id))+"/"+p)
+		id = strings.ToUpper(id)
+		file := s.Store.PublicDir(id) + "/" + p
+		// A saved post's attachment reaches public/ only with the next render,
+		// which a publish may hold back for minutes. Serve the saved copy until then.
+		if post, name, ok := strings.Cut(p, "/"); ok && uuidRe.MatchString(post) && name == filepath.Base(name) {
+			if _, err := os.Stat(file); err != nil {
+				file = filepath.Join(s.Store.PostDir(id, post), name)
+			}
+		}
+		http.ServeFile(w, r, file)
 	})
 	mux.HandleFunc("GET /{site}", func(w http.ResponseWriter, r *http.Request) {
 		if uuidRe.MatchString(r.PathValue("site")) {
