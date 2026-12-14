@@ -272,13 +272,16 @@ struct SiteView: View {
                 highlight = Color(hex: hex)
             }
         }
-        .task {
+        .task(id: siteID) {
+            url = ""
+            url = (try? await API.shared.siteURL(siteID)) ?? ""
+        }
+        .task(id: siteID) {
             await model.loadPosts(siteID)
             if site?.isCollaborative == true {
                 do { collaborationState = try await API.shared.mergeSources(siteID); await model.loadPosts(siteID) }
                 catch { collaborationState = try? await API.shared.collaboration(siteID) }
             }
-            url = (try? await API.shared.siteURL(siteID)) ?? ""
         }
     }
 }
