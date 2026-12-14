@@ -5,6 +5,7 @@
   --surface-background-color: color-mix(in srgb, var(--background-color) 94%, white);
   --background-secondary-color: #e8e5de;
   --background-color-opacity: rgba(250, 249, 246, 0.96);
+  --header-background-color: color-mix(in srgb, color-mix(in srgb, var(--background-color) 65%, var(--background-secondary-color)) 96%, transparent);
   --background-secondary-color-opacity: rgba(232, 229, 222, 0.8);
   --foreground-color: #1c1b18;
   --foreground-secondary-color: #5e5a52;
@@ -519,7 +520,7 @@ h6:hover .header-anchor {
 
 #subheader-container.shifted {
   padding-left: calc(var(--spacing-4) + var(--avatar-size-3) + var(--spacing-3) + var(--spacing-1));
-  margin-top: calc(-1 * (var(--avatar-size-3) - 36px + var(--spacing-3)));
+  margin-top: calc(-1 * (var(--avatar-size-3) + 2 * var(--border-width) + var(--spacing-4) - var(--font-size-2) - var(--spacing-2)));
 }
 
 #header-container.small {
@@ -536,6 +537,7 @@ h6:hover .header-anchor {
 #header-aux {
   text-align: right;
   display: flex;
+  flex-shrink: 0;
   gap: var(--spacing-2);
   font-family: inherit;
 }
@@ -564,12 +566,16 @@ h6:hover .header-anchor {
 #header-title {
   font-size: var(--font-size-2);
   font-weight: var(--font-weight-2);
+  line-height: 1.05;
+  min-width: 0;
+  overflow-wrap: break-word;
   color: var(--foreground-color);
-  align-self: center;
+  align-self: flex-start;
 }
 
 #header-title.small {
   font-size: var(--font-size-1);
+  align-self: center;
 }
 
 #header-title-button {
@@ -1704,6 +1710,26 @@ h6:hover .header-anchor {
     padding-bottom: var(--spacing-2);
     padding-left: var(--spacing-2);
     padding-right: var(--spacing-2);
+  }
+
+  #header-container:not(.small) {
+    position: relative;
+    padding-top: calc(var(--spacing-2) + 36px + var(--spacing-2) + var(--spacing-2));
+    align-items: center;
+  }
+
+  #header-container:not(.small) #header-title {
+    align-self: center;
+  }
+
+  #header-container:not(.small) #header-aux {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    justify-content: flex-end;
+    padding: var(--spacing-2);
+    background-color: var(--header-background-color);
   }
 
   #subheader-container {

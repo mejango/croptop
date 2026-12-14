@@ -38,14 +38,18 @@ func (a *app) mobileHandler(publicDomain string, fallback http.Handler) (*mobile
 		if err != nil {
 			return nil, nil, fmt.Errorf("phone template build 600: %w", err)
 		}
-		sources = append(sources, prior599, prior600)
+		prior603, err := templates.Build603()
+		if err != nil {
+			return nil, nil, fmt.Errorf("phone template build 603: %w", err)
+		}
+		sources = append(sources, prior599, prior600, prior603)
 	}
 	available, err := render.NewMobileTemplates(sources...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("phone template: %w", err)
 	}
-	if a.templatesDir == "" && (available[templates.Build599Digest] == nil || available[templates.Build600Digest] == nil) {
-		return nil, nil, errors.New("bundled phone templates differ from released builds 599/600")
+	if a.templatesDir == "" && (available[templates.Build599Digest] == nil || available[templates.Build600Digest] == nil || available[templates.Build603Digest] == nil) {
+		return nil, nil, errors.New("bundled phone templates differ from released builds 599/600/603")
 	}
 	phone := &mobile.Server{Publisher: mobile.NewPrivatePublisher(a.pub, available), DataDir: filepath.Join(a.dataDir, "mobile"), Origin: a.mobileOrigin, HostURL: a.mobileHost, Templates: available, Enabled: true}
 	if strings.TrimSpace(a.mobileAllowSites) != "" {
