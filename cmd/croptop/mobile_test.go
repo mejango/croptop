@@ -7,6 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/mejango/croptop/internal/render"
+	"github.com/mejango/croptop/templates"
 )
 
 func TestDedicatedMobileRuntimeIsPrivateAndHasNoGateway(t *testing.T) {
@@ -83,6 +86,36 @@ func TestDedicatedMobileRuntimeIsPrivateAndHasNoGateway(t *testing.T) {
 	}
 	if err := restarted.close(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestPhonePublisherRespectsConfiguredTemplate(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.CopyFS(dir, templates.FS); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "assets", "style.css"), []byte("body{color:blue}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, source := range []string{"", dir} {
+		a := &app{dataDir: t.TempDir(), mobileOrigin: "https://composer.example", mobileHost: "https://crop.top", templatesDir: source}
+		runtime, err := a.openMobile(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { runtime.close() })
+		digest, err := render.MobileTemplateDigest(a.tmpl)
+		if err != nil || runtime.server.Templates[digest] == nil {
+			t.Fatalf("configured source is unavailable: %v", err)
+		}
+		_, hasPrior599 := runtime.server.Templates[templates.Build599Digest]
+		if hasPrior599 != (source == "") {
+			t.Fatalf("build 599 available for templates directory %q: %t", source, hasPrior599)
+		}
+		_, hasPrior600 := runtime.server.Templates[templates.Build600Digest]
+		if hasPrior600 != (source == "") {
+			t.Fatalf("build 600 available for templates directory %q: %t", source, hasPrior600)
+		}
 	}
 }
 

@@ -19,16 +19,17 @@ import (
 // each preparation and commit. Durable files remain in the operation directory
 // owned by Server. No draft block enters the public host's node before commit.
 type PrivatePublisher struct {
-	base     *publish.Publisher
-	tempRoot string // empty uses the operating system's private temporary directory
+	base      *publish.Publisher
+	templates render.MobileTemplates
+	tempRoot  string // empty uses the operating system's private temporary directory
 }
 
 const privateNodePrefix = "croptop-mobile-node-"
 
 var _ Publisher = (*PrivatePublisher)(nil)
 
-func NewPrivatePublisher(base *publish.Publisher) *PrivatePublisher {
-	return &PrivatePublisher{base: base}
+func NewPrivatePublisher(base *publish.Publisher, templates render.MobileTemplates) *PrivatePublisher {
+	return &PrivatePublisher{base: base, templates: templates}
 }
 
 // CleanupStaging selects the service-owned cache root and removes node caches
@@ -138,9 +139,9 @@ func (p *PrivatePublisher) open(ctx context.Context) (*publish.Publisher, func()
 		return nil, nil, fmt.Errorf("private mobile staging: %w", err)
 	}
 	st := &store.Store{Root: filepath.Join(dir, "store")}
-	// The mobile compatibility contract covers the operator's default
-	// template, never a site-selected local template or its custom code.
-	r := &render.Renderer{Store: st, Templates: p.base.Render.Templates, CIDs: node,
+	// The mobile compatibility contract covers the operator's exact templates,
+	// never a site-selected local template or its custom code.
+	r := &render.Renderer{Store: st, TemplateFor: p.templates.For, CIDs: node,
 		FFmpeg: p.base.Render.FFmpeg, Log: p.base.Render.Log}
 	return &publish.Publisher{Store: st, Node: node, Render: r, Log: p.base.Log}, cleanup, nil
 }

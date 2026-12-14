@@ -13,6 +13,7 @@ import (
 
 	"github.com/mejango/croptop/internal/render"
 	"github.com/mejango/croptop/internal/store"
+	"github.com/mejango/croptop/templates"
 )
 
 func restartPilotService(t *testing.T, f *serviceFixture, configure func(*Server)) {
@@ -21,7 +22,7 @@ func restartPilotService(t *testing.T, f *serviceFixture, configure func(*Server
 	if err := before.Close(); err != nil {
 		t.Fatal(err)
 	}
-	s := &Server{Publisher: f.publisher, DataDir: before.DataDir, Origin: before.Origin, HostURL: before.HostURL, TemplateDigest: before.TemplateDigest, Enabled: true}
+	s := &Server{Publisher: f.publisher, DataDir: before.DataDir, Origin: before.Origin, HostURL: before.HostURL, Templates: before.Templates, Enabled: true}
 	configure(s)
 	if err := s.Init(); err != nil {
 		t.Fatal(err)
@@ -130,7 +131,7 @@ func TestPilotGlobalDraftLimitReservesConcurrentUploads(t *testing.T) {
 
 func TestPilotAllowlistValidatesAndDoesNotExposeIdentities(t *testing.T) {
 	for _, name := range []string{"", "not-an-ipns-name", "k51invalid", "/ipns/k51invalid"} {
-		s := &Server{Publisher: &fakePublisher{}, DataDir: t.TempDir(), Origin: "https://composer.example", HostURL: "https://crop.top", TemplateDigest: strings.Repeat("a", 64), AllowSites: []string{name}}
+		s := &Server{Publisher: &fakePublisher{}, DataDir: t.TempDir(), Origin: "https://composer.example", HostURL: "https://crop.top", Templates: testMobileTemplates(t, templates.FS), AllowSites: []string{name}}
 		if err := s.Init(); err == nil {
 			_ = s.Close()
 			t.Fatalf("invalid allowlist entry %q accepted", name)
@@ -332,7 +333,7 @@ func TestMobileHealthReadinessTracksInitializationAndClose(t *testing.T) {
 	requireStatus(t, f.request(t, "GET", "/health", nil, ""), 503)
 	for _, s := range []*Server{
 		{},
-		{Publisher: f.publisher, DataDir: t.TempDir(), Origin: f.server.Origin, HostURL: f.server.HostURL, TemplateDigest: f.server.TemplateDigest, Enabled: false},
+		{Publisher: f.publisher, DataDir: t.TempDir(), Origin: f.server.Origin, HostURL: f.server.HostURL, Templates: f.server.Templates, Enabled: false},
 	} {
 		w := httptest.NewRecorder()
 		s.Handler().ServeHTTP(w, httptest.NewRequest("GET", apiPrefix+"/health", nil))

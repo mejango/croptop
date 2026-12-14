@@ -255,13 +255,13 @@ func TestPhonePreparationRealHostedLegacyBootstrapAndReadyFastPath(t *testing.T)
 				t.Fatal(err)
 			}
 
-			digest, err := render.MobileTemplateDigest(templates.FS)
+			available, err := render.NewMobileTemplates(templates.FS)
 			if err != nil {
 				t.Fatal(err)
 			}
 			backendStore := &store.Store{Root: t.TempDir()}
 			backend := &publish.Publisher{Store: backendStore, Node: publicNode, Render: &render.Renderer{Store: backendStore, Templates: templates.FS, CIDs: publicNode}}
-			service := &mobile.Server{Publisher: mobile.NewPrivatePublisher(backend), DataDir: t.TempDir(), HostURL: publish.DefaultHost, TemplateDigest: digest, Enabled: true, RequireHostedSite: true}
+			service := &mobile.Server{Publisher: mobile.NewPrivatePublisher(backend, available), DataDir: t.TempDir(), HostURL: publish.DefaultHost, Templates: available, Enabled: true, RequireHostedSite: true}
 			serviceHTTP := httptest.NewUnstartedServer(nil)
 			service.Origin = "http://" + serviceHTTP.Listener.Addr().String()
 			serviceAddress = serviceHTTP.Listener.Addr().String()
@@ -381,7 +381,7 @@ func TestPhonePreparationRealHostedLegacyBootstrapAndReadyFastPath(t *testing.T)
 			if err != nil || head.CID == legacyCID || head.Site == nil || !head.Site.HostingEnabled() {
 				t.Fatalf("legacy public policy was not repaired: %v", err)
 			}
-			if err := render.CheckMobileCompatibility(head.Site, digest); err != nil {
+			if _, err := available.For(head.Site); err != nil {
 				t.Fatal(err)
 			}
 			attachmentRequest, err := http.NewRequestWithContext(ctx, "GET", publish.DefaultHost+"/ipfs/"+head.CID+"/"+post.ID+"/"+attachment, nil)

@@ -6,16 +6,10 @@
   "version": "1.2.2",
   "idealItemsPerPage": 10,
   "generateIndexPagination": false,
-  "buildNumber": 599,
+  "buildNumber": 603,
   "generateNFTMetadata": true,
   "generateTagPages": true,
   "settings": {
-    "maintenanceMessage": {
-      "name": "Maintenance Banner",
-      "type": "string",
-      "defaultValue": "Under maintenance: this site is moving to Juicebox v6. Buying and deploying may not work yet.",
-      "description": "Shown at the top of every page. Leave blank to hide."
-    },
     "curatorAddress": {
       "name": "Your Address",
       "type": "string",

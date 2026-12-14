@@ -201,12 +201,12 @@ func TestMobilePublicationWithRealHostAndRestartRecovery(t *testing.T) {
 		return &publish.Publisher{Store: source, Node: node, Render: &render.Renderer{Store: source, Templates: templates.FS, CIDs: node}}, node
 	}
 	backend, serviceNode := newPublisher()
-	templateDigest, err := render.MobileTemplateDigest(templates.FS)
+	available, err := render.NewMobileTemplates(templates.FS)
 	if err != nil {
 		t.Fatal(err)
 	}
 	inspectionErrors := make(chan error, 16)
-	server := &Server{Publisher: observedPostInspection{NewPrivatePublisher(backend), inspectionErrors}, DataDir: t.TempDir(), Origin: "https://app.crop.top", HostURL: hostServer.URL, TemplateDigest: templateDigest, Enabled: true, RequireHostedSite: true, MaxOpenOperations: 20}
+	server := &Server{Publisher: observedPostInspection{NewPrivatePublisher(backend, available), inspectionErrors}, DataDir: t.TempDir(), Origin: "https://app.crop.top", HostURL: hostServer.URL, Templates: available, Enabled: true, RequireHostedSite: true, MaxOpenOperations: 20}
 	f := &serviceFixture{server: server, handler: server.Handler(), key: deviceKey, name: name}
 	if err := server.Init(); err != nil {
 		t.Fatal(err)
@@ -379,7 +379,7 @@ func TestMobilePublicationWithRealHostAndRestartRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	restartedBackend, restartedNode := newPublisher()
-	restarted := &Server{Publisher: NewPrivatePublisher(restartedBackend), DataDir: server.DataDir, Origin: server.Origin, HostURL: server.HostURL, TemplateDigest: server.TemplateDigest, Enabled: true, RequireHostedSite: true, MaxOpenOperations: 20}
+	restarted := &Server{Publisher: NewPrivatePublisher(restartedBackend, server.Templates), DataDir: server.DataDir, Origin: server.Origin, HostURL: server.HostURL, Templates: server.Templates, Enabled: true, RequireHostedSite: true, MaxOpenOperations: 20}
 	if err := restarted.Init(); err != nil {
 		t.Fatalf("restart mobile service: %v", err)
 	}

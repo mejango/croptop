@@ -2,6 +2,7 @@ package render
 
 import (
 	"encoding/json"
+	"io/fs"
 	"testing"
 	"testing/fstest"
 
@@ -27,18 +28,22 @@ func TestMobileTemplateCompatibility(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"croptopMobile":{"version":1,"templateDigest":"`+digest+`"}}`), site); err != nil {
 		t.Fatal(err)
 	}
-	if err := CheckMobileCompatibility(site, digest); err != nil {
+	if _, err := (MobileTemplates{digest: template}).For(site); err != nil {
 		t.Fatal(err)
 	}
 	template["assets/style.css"].Data = []byte("other styles")
 	changed, _ := MobileTemplateDigest(template)
-	if err := CheckMobileCompatibility(site, changed); err == nil {
+	if _, err := (MobileTemplates{changed: template}).For(site); err == nil {
 		t.Fatal("accepted different template assets")
 	}
-	if err := CheckMobileCompatibility(&store.Site{}, digest); err == nil {
+	if _, err := (MobileTemplates{digest: template}).For(&store.Site{}); err == nil {
 		t.Fatal("accepted unverified legacy template")
 	}
-	if err := CheckMobileCompatibility(site, ""); err == nil {
+	if _, err := (MobileTemplates{}).For(site); err == nil {
 		t.Fatal("accepted missing service template")
+	}
+	template["assets/link.css"] = &fstest.MapFile{Mode: fs.ModeSymlink, Data: []byte("style.css")}
+	if _, err := MobileTemplateDigest(template); err == nil {
+		t.Fatal("accepted symlink in template")
 	}
 }

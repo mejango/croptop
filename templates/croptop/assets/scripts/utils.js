@@ -44,7 +44,10 @@ const formatDate = (date) => {
 const formatTimestamp = (timestamp) => formatDate(new Date((timestamp + 978307200) * 1000));
 
 function formatEth(wei) {
-  return (Number(wei) / 1e18).toFixed(8).replace(/0+$/, '').replace(/\.$/, '');
+  const formatted = ethers.formatEther(BigInt(wei));
+  const [whole, frac = ""] = formatted.split(".");
+  const trimmed = frac.slice(0, 8).replace(/0+$/, "");
+  return trimmed ? `${whole}.${trimmed}` : whole;
 }
 
 const formatPlayclock = (seconds) => {
@@ -62,7 +65,10 @@ const isCpnCollection = (address) => CPN_COLLECTION_ADDRESSES.includes((address 
 const resolveCollectionAddress = (chainKey) => collectionAddressFor(chainByKey(chainKey));
 
 // Who receives the fee reward for buys on this site. Falls back to the buyer at the call site.
-const resolveCPNBeneficiaryAddress = () => env.curatorAddress || null;
+const resolveCPNBeneficiaryAddress = () => {
+  const addr = (env.curatorAddress || "").trim();
+  return ethers.isAddress(addr) ? ethers.getAddress(addr) : null;
+}
 
 const renderMarkdown = (text) => {
   const md = window.markdownit({
@@ -76,28 +82,20 @@ const renderMarkdown = (text) => {
   return md.render(text);
 }
 
-const fixedPointNumber = (numberString, decimals) => {
-  // Find the position of the decimal point
-  let decimalPos = numberString.indexOf('.');
-  let fixedString;
-
-  if (decimalPos !== -1) {
-    // Split the number into whole and decimal parts
-    let wholePart = numberString.substring(0, decimalPos);
-    let decimalPart = numberString.substring(decimalPos + 1);
-    // If the decimal part is shorter than the desired precision, pad it with zeros
-    while (decimalPart.length < decimals) {
-      decimalPart += '0';
-    }
-    // Combine the whole part and the truncated/padded decimal part
-    fixedString = wholePart + decimalPart.substring(0, decimals);
-  } else {
-    // If there is no decimal part, just pad the number with zeros
-    fixedString = numberString + '0'.repeat(decimals);
+// Parse a non-negative decimal ETH string into wei, or return null if invalid.
+const parseEthInput = (value) => {
+  const s = String(value ?? "").trim();
+  if (!s || !/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(s)) return null;
+  try {
+    return ethers.parseEther(s);
+  } catch {
+    return null;
   }
+}
 
-  // Convert the string to a BigInt
-  return BigInt(fixedString);
+const fixedPointNumber = (numberString, decimals) => {
+  const s = String(numberString ?? "").trim();
+  return ethers.parseUnits(s, decimals);
 }
 
 let animationIntervals = {};

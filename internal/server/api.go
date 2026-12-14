@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/mejango/croptop/internal/publish"
+	"github.com/mejango/croptop/internal/render"
 	"github.com/mejango/croptop/internal/store"
 )
 
@@ -465,7 +466,7 @@ func (s *Server) modifyPost(w http.ResponseWriter, r *http.Request) {
 	post.Modified = &now
 	// generated files depend on title, content, attachments, and the hero; rebuild them
 	if _, ok := formValue(r, "title"); ok || heroChanged || r.MultipartForm != nil && len(r.MultipartForm.File) > 0 {
-		for _, f := range []string{"nft.json", "nft.json.cid.txt", "_cover.png"} {
+		for _, f := range []string{"nft.json", "nft.json.cid.txt", "_cover.png", render.FeedThumbJPEG, render.FeedThumbPNG} {
 			os.Remove(filepath.Join(s.Store.PublicDir(site.ID), post.ID, f))
 		}
 		delete(post.CIDs, "_cover.png")

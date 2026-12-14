@@ -69,8 +69,9 @@ type PublicPost struct {
 	HeroImage          *string           `json:"heroImage,omitempty"`
 	HeroImageWidth     *int              `json:"heroImageWidth,omitempty"`
 	HeroImageHeight    *int              `json:"heroImageHeight,omitempty"`
-	HeroImageURL       *string           `json:"heroImageURL,omitempty"`
-	HeroImageFilename  *string           `json:"heroImageFilename,omitempty"`
+	HeroImageURL          *string           `json:"heroImageURL,omitempty"`
+	HeroImageFilename     *string           `json:"heroImageFilename,omitempty"`
+	HeroThumbnailFilename *string           `json:"heroThumbnailFilename,omitempty"`
 	CIDs               map[string]string `json:"cids"`
 	Tags               map[string]string `json:"tags"`
 	Pinned             *store.AppleTime  `json:"pinned,omitempty"`

@@ -18,7 +18,6 @@ import (
 	"github.com/mejango/croptop/internal/host"
 	"github.com/mejango/croptop/internal/ipfs"
 	"github.com/mejango/croptop/internal/publish"
-	"github.com/mejango/croptop/internal/render"
 	"github.com/mejango/croptop/internal/store"
 )
 
@@ -435,7 +434,7 @@ func (s *Server) prepare(ctx context.Context, op *operation) error {
 	if publish.HostOf(prepared.Site) != s.HostURL {
 		return errors.New("The prepared publication has a different hosting destination.")
 	}
-	if err := render.CheckMobileCompatibility(prepared.Site, s.TemplateDigest); err != nil {
+	if _, err := s.Templates.For(prepared.Site); err != nil {
 		return err
 	}
 	record, payload, err := ipfs.NewUnsignedRecord(op.IPNS, prepared.CID, prepared.Sequence)

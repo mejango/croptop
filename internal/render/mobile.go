@@ -43,11 +43,7 @@ func MobileTemplateDigest(fsys fs.FS) (string, error) {
 		if name != "template.json" && !strings.HasPrefix(name, "templates/") && !strings.HasPrefix(name, "assets/") {
 			return nil
 		}
-		info, err := ent.Info()
-		if err != nil {
-			return err
-		}
-		if !info.Mode().IsRegular() {
+		if !ent.Type().IsRegular() {
 			return fmt.Errorf("template source is not a regular file: %s", name)
 		}
 		f, err := fsys.Open(name)
@@ -55,6 +51,13 @@ func MobileTemplateDigest(fsys fs.FS) (string, error) {
 			return err
 		}
 		defer f.Close()
+		info, err := f.Stat()
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("template source is not a regular file: %s", name)
+		}
 		fmt.Fprintf(h, "%d:%s:%d:", len(name), name, info.Size())
 		if _, err = io.Copy(h, f); err != nil {
 			return err
@@ -71,15 +74,30 @@ func MobileTemplateDigest(fsys fs.FS) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// CheckMobileCompatibility is the single compatibility rule used by onboarding
-// and service preparation. Never substitute a template based on its name alone.
-func CheckMobileCompatibility(site *store.Site, digest string) error {
+// MobileTemplates holds only operator-supplied templates. The same lookup
+// selects the rendering source and checks eligibility against the signed site.
+type MobileTemplates map[string]fs.FS
+
+func NewMobileTemplates(sources ...fs.FS) (MobileTemplates, error) {
+	available := make(MobileTemplates, len(sources))
+	for _, source := range sources {
+		digest, err := MobileTemplateDigest(source)
+		if err != nil {
+			return nil, err
+		}
+		available[digest] = source
+	}
+	return available, nil
+}
+
+func (available MobileTemplates) For(site *store.Site) (fs.FS, error) {
 	var descriptor MobileDescriptor
 	if site == nil || json.Unmarshal(site.Raw[MobileDescriptorKey], &descriptor) != nil || descriptor.Version != 1 {
-		return errors.New("connect this site from an updated Croptop publisher and publish it once to enable phone posting")
+		return nil, errors.New("connect this site from an updated Croptop publisher and publish it once to enable phone posting")
 	}
-	if len(digest) != sha256.Size*2 || descriptor.TemplateDigest != digest {
-		return errors.New("this site's template differs from the phone publisher; update and publish the supported Croptop template before connecting")
+	source := available[descriptor.TemplateDigest]
+	if len(descriptor.TemplateDigest) != sha256.Size*2 || source == nil {
+		return nil, errors.New("this site's template differs from the phone publisher; update and publish the supported Croptop template before connecting")
 	}
-	return nil
+	return source, nil
 }

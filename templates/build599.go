@@ -1,0 +1,54 @@
+package templates
+
+import (
+	"archive/zip"
+	"bytes"
+	_ "embed"
+	"io/fs"
+)
+
+// Build599Digest identifies the template embedded in Croptop v0.13.26.
+const Build599Digest = "1a22d6550e3b0957f76aaec575ecc2b82097f4b72080d0dae8b8660b294831ac"
+
+// Build600Digest identifies the template embedded in Croptop 0.13.26-preview.600.
+const Build600Digest = "f7f4d573691a5ea68e2b6a1a4f1f6207fdf91922fc45029106177ed872f54593"
+
+// Each archive holds only the files that differ from the current bundled
+// template; full source digests are pinned by the phone publisher tests.
+//
+//go:embed mobile-build599.zip
+var released599 []byte
+
+//go:embed mobile-build600.zip
+var released600 []byte
+
+// Build599 reproduces the v0.13.26 bundled template for incremental phone
+// posts that retain that release's existing pages and assets.
+func Build599() (fs.FS, error) { return overlayFromZip(released599) }
+
+// Build600 reproduces the preview.600 bundled template for incremental phone
+// posts that retain that preview's existing pages and assets.
+func Build600() (fs.FS, error) { return overlayFromZip(released600) }
+
+func overlayFromZip(archive []byte) (fs.FS, error) {
+	old, err := zip.NewReader(bytes.NewReader(archive), int64(len(archive)))
+	if err != nil {
+		return nil, err
+	}
+	return templateOverlay{previous: old}, nil
+}
+
+type templateOverlay struct {
+	previous *zip.Reader
+}
+
+func (b templateOverlay) Open(name string) (fs.File, error) {
+	// The zip contains only changed files. The current bundle supplies the
+	// directory listings and the sources shared between releases.
+	for _, file := range b.previous.File {
+		if file.Name == name {
+			return b.previous.Open(name)
+		}
+	}
+	return FS.Open(name)
+}

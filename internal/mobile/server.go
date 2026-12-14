@@ -47,10 +47,11 @@ type Publisher interface {
 // while it serves requests. Origin and HostURL are operator-selected allowlists,
 // never request parameters. The service locks DataDir until Close returns.
 type Server struct {
-	Publisher                                Publisher
-	DataDir, Origin, HostURL, TemplateDigest string
-	Enabled                                  bool
-	Pairing                                  *PairingRelay
+	Publisher                Publisher
+	DataDir, Origin, HostURL string
+	Templates                render.MobileTemplates
+	Enabled                  bool
+	Pairing                  *PairingRelay
 	// AllowSites limits the pilot to these Ed25519 IPNS names. Empty permits
 	// any valid site identity; the list is never returned to clients.
 	AllowSites []string
@@ -112,8 +113,8 @@ func (s *Server) initialize() {
 		s.initErr = errors.New("mobile origin and publishing host must be fixed HTTPS origins (loopback HTTP is allowed for testing)")
 		return
 	}
-	if s.DataDir == "" || s.Publisher == nil || s.TemplateDigest == "" {
-		s.initErr = errors.New("mobile publisher, private data directory, and template digest are required")
+	if s.DataDir == "" || s.Publisher == nil || len(s.Templates) == 0 {
+		s.initErr = errors.New("mobile publisher, private data directory, and templates are required")
 		return
 	}
 	if s.MaxOpenOperations < 0 {
@@ -396,7 +397,7 @@ func (s *Server) inspect(ctx context.Context, name string) (publish.SiteSnapshot
 	if publish.HostOf(head.Site) != s.HostURL {
 		return head, errors.New("This site's published hosting destination differs from this phone publisher.")
 	}
-	if err := render.CheckMobileCompatibility(head.Site, s.TemplateDigest); err != nil {
+	if _, err := s.Templates.For(head.Site); err != nil {
 		return head, err
 	}
 	return head, nil

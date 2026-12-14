@@ -1,5 +1,4 @@
 <div id="top-dom">
-  {% if user_settings['maintenanceMessage'].count > 0 %}<div id="maintenance-banner">{{ user_settings['maintenanceMessage'] }}</div>{% endif %}
   <div id="top-dom-shrink-wrapper">
     <div id="header-container">
       {% if has_avatar == true %}
@@ -9,6 +8,7 @@
         <div id="header-top">
           <div id="header-title"><span id="header-title-button">{{ planet.name }}</span></div>
           <div id="header-aux">
+            <button id="theme-button" type="button" class="square-button" aria-label="Switch to dark theme" title="Toggle theme" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg></button>
             <button id="fork-button" type="button" class="square-button" aria-label="Make a collection" title="Make a collection"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="1"/><path d="M16 8V4H4v12h4"/></svg></button>
             <a id="rss-button" class="square-button" href="{{ assets_prefix }}rss.xml" target="_blank" aria-label="RSS feed"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="5" cy="19" r="1" fill="currentColor"/><path d="M4 11a9 9 0 0 1 9 9M4 4a16 16 0 0 1 16 16"/></svg></a>
           </div>
@@ -55,7 +55,8 @@
     headerTitle.classList.remove("small");
     headerAux.classList.remove("small");
     headerContainer.classList.remove("small");
-    topDomShrinkWrapper.style.height = headerContainer.offsetHeight + subheaderContainer.offsetHeight + parseInt(window.getComputedStyle(subheaderContainer).marginTop) + "px";
+    const expandedHeight = headerContainer.offsetHeight + subheaderContainer.offsetHeight + parseInt(window.getComputedStyle(subheaderContainer).marginTop);
+    topDomShrinkWrapper.style.height = Math.max(headerContainer.offsetHeight, expandedHeight) + "px";
   }
 
   const hideNav = () => {
@@ -82,7 +83,7 @@
     const forkModal = document.getElementById("fork-modal");
     const topDom = document.getElementById("top-dom");
 
-    // Sit below the whole fixed header (banner included).
+    // Sit below the fixed header.
     requestAnimationFrame(() => {
       const headerHeight = topDom.offsetHeight;
       forkModal.style.paddingTop = headerHeight + 'px';
@@ -93,15 +94,13 @@
     // Close the modal only when clicking the exit button.
     // Removed click-to-close on negative space functionality.
     const exitButton = forkModal.querySelector('.exit-button');
-    exitButton.addEventListener("click", (e) => {
-      // Make the body scrollable.
+    // Property assignment so reopening the modal never stacks duplicate close handlers.
+    exitButton.onclick = () => {
       document.body.style.overflow = "auto";
-
-      // Hide the modal.
       forkModal.style.display = "none";
-
+      if (typeof stopForkPolling === "function") stopForkPolling();
       toggleNavVisibility();
-    });
+    };
 
     decorateNewJbForm();
   }
@@ -137,4 +136,18 @@
     window.location.href = './';
     {% endif %}
   });
+
+  const themeButton = document.getElementById('theme-button');
+  if (themeButton && window.croptopTheme) {
+    const syncThemeButton = (mode) => {
+      const dark = mode === "dark";
+      themeButton.setAttribute("aria-pressed", String(dark));
+      themeButton.setAttribute("aria-label", dark ? "Switch to light theme" : "Switch to dark theme");
+      themeButton.title = dark ? "Switch to light theme" : "Switch to dark theme";
+    };
+    syncThemeButton(window.croptopTheme.get());
+    themeButton.addEventListener("click", () => {
+      syncThemeButton(window.croptopTheme.toggle());
+    });
+  }
 </script>

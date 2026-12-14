@@ -27,6 +27,7 @@ import (
 	"github.com/mejango/croptop/internal/publish"
 	"github.com/mejango/croptop/internal/render"
 	"github.com/mejango/croptop/internal/store"
+	"github.com/mejango/croptop/templates"
 	"github.com/multiformats/go-multihash"
 )
 
@@ -177,7 +178,7 @@ func newServiceFixture(t *testing.T, configure ...func(*Server)) *serviceFixture
 	site.Raw[render.MobileDescriptorKey] = descriptor
 	publish.SetHost(site, "https://crop.top")
 	fake := &fakePublisher{site: site, head: testCID("initial"), seq: 1, posts: map[string]publish.Posted{}}
-	s := &Server{Publisher: fake, DataDir: t.TempDir(), Origin: "https://app.crop.top", HostURL: "https://crop.top", TemplateDigest: digest, Enabled: true}
+	s := &Server{Publisher: fake, DataDir: t.TempDir(), Origin: "https://app.crop.top", HostURL: "https://crop.top", Templates: render.MobileTemplates{digest: templates.FS}, Enabled: true}
 	for _, apply := range configure {
 		apply(s)
 	}
@@ -405,7 +406,7 @@ func TestLostCommitAfterLaterHeadAndRestartRecoversSamePost(t *testing.T) {
 	f.publisher.head = testCID("later unrelated author")
 	f.publisher.seq++
 	f.publisher.mu.Unlock()
-	restarted := &Server{Publisher: f.publisher, DataDir: f.server.DataDir, Origin: f.server.Origin, HostURL: f.server.HostURL, TemplateDigest: f.server.TemplateDigest, Enabled: true}
+	restarted := &Server{Publisher: f.publisher, DataDir: f.server.DataDir, Origin: f.server.Origin, HostURL: f.server.HostURL, Templates: f.server.Templates, Enabled: true}
 	if err := f.server.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -603,7 +604,7 @@ func TestCleanupKeepsReceiptAndNeverExpiresUncertainCommit(t *testing.T) {
 
 func TestExclusiveJournalLockAndClose(t *testing.T) {
 	f := newServiceFixture(t)
-	second := &Server{Publisher: f.publisher, DataDir: f.server.DataDir, Origin: f.server.Origin, HostURL: f.server.HostURL, TemplateDigest: f.server.TemplateDigest, Enabled: true}
+	second := &Server{Publisher: f.publisher, DataDir: f.server.DataDir, Origin: f.server.Origin, HostURL: f.server.HostURL, Templates: f.server.Templates, Enabled: true}
 	if err := second.Init(); err == nil {
 		_ = second.Close()
 		t.Fatal("two services accepted the same journal")
@@ -611,7 +612,7 @@ func TestExclusiveJournalLockAndClose(t *testing.T) {
 	if err := f.server.Close(); err != nil {
 		t.Fatal(err)
 	}
-	third := &Server{Publisher: f.publisher, DataDir: f.server.DataDir, Origin: f.server.Origin, HostURL: f.server.HostURL, TemplateDigest: f.server.TemplateDigest, Enabled: true}
+	third := &Server{Publisher: f.publisher, DataDir: f.server.DataDir, Origin: f.server.Origin, HostURL: f.server.HostURL, Templates: f.server.Templates, Enabled: true}
 	if err := third.Init(); err != nil {
 		t.Fatalf("closed service retained lock: %v", err)
 	}

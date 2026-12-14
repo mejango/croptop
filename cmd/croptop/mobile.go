@@ -18,6 +18,7 @@ import (
 	"github.com/mejango/croptop/internal/ipfs"
 	"github.com/mejango/croptop/internal/mobile"
 	"github.com/mejango/croptop/internal/render"
+	"github.com/mejango/croptop/templates"
 	"github.com/mejango/croptop/web"
 )
 
@@ -27,11 +28,26 @@ func (a *app) mobileHandler(publicDomain string, fallback http.Handler) (*mobile
 	if err := mobile.ValidateComposerOrigin(a.mobileOrigin, publicDomain); err != nil {
 		return nil, nil, err
 	}
-	digest, err := render.MobileTemplateDigest(a.tmpl)
+	sources := []fs.FS{a.tmpl}
+	if a.templatesDir == "" {
+		prior599, err := templates.Build599()
+		if err != nil {
+			return nil, nil, fmt.Errorf("phone template build 599: %w", err)
+		}
+		prior600, err := templates.Build600()
+		if err != nil {
+			return nil, nil, fmt.Errorf("phone template build 600: %w", err)
+		}
+		sources = append(sources, prior599, prior600)
+	}
+	available, err := render.NewMobileTemplates(sources...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("phone template: %w", err)
 	}
-	phone := &mobile.Server{Publisher: mobile.NewPrivatePublisher(a.pub), DataDir: filepath.Join(a.dataDir, "mobile"), Origin: a.mobileOrigin, HostURL: a.mobileHost, TemplateDigest: digest, Enabled: true}
+	if a.templatesDir == "" && (available[templates.Build599Digest] == nil || available[templates.Build600Digest] == nil) {
+		return nil, nil, errors.New("bundled phone templates differ from released builds 599/600")
+	}
+	phone := &mobile.Server{Publisher: mobile.NewPrivatePublisher(a.pub, available), DataDir: filepath.Join(a.dataDir, "mobile"), Origin: a.mobileOrigin, HostURL: a.mobileHost, Templates: available, Enabled: true}
 	if strings.TrimSpace(a.mobileAllowSites) != "" {
 		for _, name := range strings.Split(a.mobileAllowSites, ",") {
 			phone.AllowSites = append(phone.AllowSites, strings.TrimSpace(name))

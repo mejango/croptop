@@ -438,6 +438,9 @@ func (r *Renderer) renderPost(ctx context.Context, eng *engine, site *store.Site
 	}
 
 	pp := NewPublicPost(site, p)
+	if thumb := EnsureFeedThumbnail(dir, HeroImage(p)); thumb != "" {
+		pp.HeroThumbnailFilename = &thumb
+	}
 	if err := writeSwiftJSON(filepath.Join(dir, "article.json"), pp); err != nil {
 		return pp, err
 	}

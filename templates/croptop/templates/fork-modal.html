@@ -194,6 +194,15 @@
     let selectedChainIds = []; // Track which chains were actually selected
     let pendingHookExtractions = []; // Track pending hook address extractions
     let collectionAddress = null; // Store the extracted collection (hook) address
+    let relayrPollController = null;
+    let forkFormInitialized = false;
+
+    const stopForkPolling = () => {
+      if (relayrPollController) {
+        relayrPollController.abort();
+        relayrPollController = null;
+      }
+    };
 
     // Cache DOM elements for better performance
     const DOM = {
@@ -208,11 +217,6 @@
       statusHelp: document.getElementById('fork-form-status-help')
     };
 
-    // Configuration constants
-    const CONFIG = {
-      formInputReactionTimeDelay: 600
-    };
-
     // Revnet stages for new collections. One stage; add more with startsAtOrAfter set.
     const REVNET_STAGES = croptopRevnetStages();
 
@@ -220,7 +224,6 @@
     const hasCollectionAddress = () => !!collectionAddress;
 
     const decorateNewJbForm = () => {
-      const forkFormChainInput = document.getElementById("fork-form-state-chain-input");
       const forkFormNewJbCollectionNameInput = document.getElementById("fork-form-new-jb-collection-name-input");
       const forkFormNewJbCollectionTickerInput = document.getElementById("fork-form-new-jb-collection-symbol-input");
       const forkFormNewJbProjectOwnerInput = document.getElementById("fork-form-new-jb-project-owner-input");
@@ -231,89 +234,17 @@
       const forkFormNewJbChainEnvSelect = document.getElementById('fork-form-new-jb-state-chain-env');
       const forkFormNewJbChainProductionOptions = document.getElementById('fork-form-new-jb-chain-production-options');
       const forkFormNewJbChainTestnetOptions = document.getElementById('fork-form-new-jb-chain-testnet-options');
-  
-      // Disable the button.
-      forkFormNewJbSubmitButton.disabled = true;
-  
-      // Set values in the form if the fields are not yet set.
+
+      // Prefill owner if connected and input is still blank.
       if (!forkFormNewJbProjectOwnerInput.value && signer) forkFormNewJbProjectOwnerInput.value = signer;
-  
-      // Allow connecting wallet to prefill beneficiary input field.
-      const loadAddressButton = document.getElementById("fork-form-new-jb-load-address-button");
-      loadAddressButton.onclick = async () => {
-        signer = (await getSigner()).address;
-        forkFormNewJbProjectOwnerInput.value = signer;
-      };
-  
-
-      forkFormNewJbChainEnvSelect.addEventListener('change', function() {
-        if (this.value === 'production') {
-          forkFormNewJbChainProductionOptions.style.display = 'block';
-          forkFormNewJbChainTestnetOptions.style.display = 'none';
-        } else {
-          forkFormNewJbChainProductionOptions.style.display = 'none';
-          forkFormNewJbChainTestnetOptions.style.display = 'block';
-        }
-        updateDeployButtonText(); // the selected set changed
-      });
-  
-  
-  
-      const checkState = async () => {
-        // Hide the error message.
-        forkFormNewJbErrorMessage.style.display = "none";
-        forkFormNewJbSubmitButton.disabled = false;
-      }
-  
-      // Prevent excessive calls.
-      let checkStateTimer;
-      const queueCheckState = async () => {
-        clearTimeout(checkStateTimer);
-        checkStateTimer = setTimeout(checkState, CONFIG.formInputReactionTimeDelay);
-      }
-  
-      // Update the form's state each time the values change.
-      forkFormNewJbCollectionNameInput.addEventListener("input", queueCheckState);
-      forkFormNewJbCollectionTickerInput.addEventListener("input", queueCheckState);
-  
-  
-      // Get selected chain IDs
-      const getSelectedChainIds = () => {
-        const env = document.getElementById('fork-form-new-jb-state-chain-env').value;
-        const optionsId = env === 'production' 
-          ? 'fork-form-new-jb-chain-production-options'
-          : 'fork-form-new-jb-chain-testnet-options';
-        const checkboxes = document.querySelectorAll(`#${optionsId} input[type="checkbox"]:checked`);
-        return Array.from(checkboxes).map(cb => resolveChainId(cb.value));
-      };
-
-      // Update button text based on selected chains
-      const updateDeployButtonText = () => {
-        const selectedChains = getSelectedChainIds();
-        const buttonText = selectedChains.length > 1 ? "get deploy quote" : "deploy collection";
-        document.getElementById('fork-form-new-jb-submit-button-text').textContent = buttonText;
-      };
-
-      // Add chain selection change listeners
-      const chainCheckboxes = document.querySelectorAll('input[name="chain"]');
-      chainCheckboxes.forEach(checkbox => {
-        checkbox.addEventListener('change', updateDeployButtonText);
-      });
-
-      // Set loading state
-      const setLoadingState = (state) => {
-        if (state) {
-          DOM.submitButton.disabled = true;
-          DOM.loadingAnimation.style.display = 'inline-block';
-          // Show extra text only for get deploy quote
-          const btnText = DOM.submitButtonText.textContent;
-        } else {
+      if (forkFormInitialized) {
+        if (!relayrQuote) {
+          DOM.submitButton.style.display = '';
           DOM.submitButton.disabled = false;
-          DOM.loadingAnimation.style.display = 'none';
-          // Stop the loading animation when hiding it
-          stopLoadingAnimation('fork-form-new-jb-button-loading-animation');
         }
-      };
+        return;
+      }
+      forkFormInitialized = true;
 
       // Show error
       const showError = (message) => {
@@ -327,50 +258,136 @@
         DOM.successMessage.style.display = "block";
       };
 
-      // Reset form and UI
-      const resetFormAndUI = () => {
-        const relayrSection = document.getElementById('fork-form-new-jb-relayr-quote-section');
-        
-        DOM.successMessage.style.display = "none";
+      // Allow connecting wallet to prefill beneficiary input field.
+      const loadAddressButton = document.getElementById("fork-form-new-jb-load-address-button");
+      loadAddressButton.onclick = async () => {
         DOM.errorMessage.style.display = "none";
-        relayrSection.style.display = 'none';
-        
-        // Restore original button text
-        updateDeployButtonText();
-        
-        selectedPaymentChainId = null;
+        try {
+          signer = (await getSigner()).address;
+          forkFormNewJbProjectOwnerInput.value = signer;
+        } catch (e) {
+          showError(formatWalletError(e));
+        }
+      };
+
+      // Get selected chain IDs
+      const getSelectedChainIds = () => {
+        const envMode = forkFormNewJbChainEnvSelect.value;
+        const optionsId = envMode === 'production'
+          ? 'fork-form-new-jb-chain-production-options'
+          : 'fork-form-new-jb-chain-testnet-options';
+        const checkboxes = document.querySelectorAll(`#${optionsId} input[type="checkbox"]:checked`);
+        return Array.from(checkboxes).map(cb => resolveChainId(cb.value)).filter(Boolean);
+      };
+
+      // Update button text based on selected chains
+      const updateDeployButtonText = () => {
+        if (relayrQuote) return;
+        const selectedChains = getSelectedChainIds();
+        DOM.submitButtonText.textContent = selectedChains.length > 1 ? "get deploy quote" : "deploy collection";
+      };
+
+      // Reset all Relayr deployment status UI and in-flight state.
+      const resetRelayrState = () => {
+        stopForkPolling();
+        clearRelayrSignatureCache();
         relayrQuote = null;
+        selectedPaymentChainId = null;
+        relayrTxHashes = {};
+        pendingHookExtractions = [];
+        collectionAddress = null;
+        DOM.collectionAddressCode.textContent = '';
+        const relayrSection = document.getElementById('fork-form-new-jb-relayr-quote-section');
+        const statusDiv = document.getElementById('fork-form-new-jb-relayr-deploy-status');
+        const paymentOptionsContainer = document.getElementById('fork-form-payment-options-container');
+        if (relayrSection) relayrSection.style.display = 'none';
+        if (statusDiv) statusDiv.style.display = 'none';
+        if (paymentOptionsContainer) paymentOptionsContainer.replaceChildren();
+        for (const id of [
+          'fork-form-retry-error', 'fork-form-bundle-error', 'fork-form-no-transactions-error',
+          'fork-form-status-description', 'fork-form-status-table-container',
+          'fork-form-collection-address', 'fork-form-address-loading', 'fork-form-status-help',
+        ]) {
+          const el = document.getElementById(id);
+          if (el) el.style.display = 'none';
+        }
+        DOM.submitButton.style.display = '';
+        DOM.submitButton.disabled = false;
+        stopLoadingAnimation('fork-form-new-jb-button-loading-animation');
+        DOM.submitButton.onclick = handlePrimarySubmit;
+        updateDeployButtonText();
+      };
+
+      forkFormNewJbChainEnvSelect.onchange = function() {
+        if (this.value === 'production') {
+          forkFormNewJbChainProductionOptions.style.display = 'block';
+          forkFormNewJbChainTestnetOptions.style.display = 'none';
+        } else {
+          forkFormNewJbChainProductionOptions.style.display = 'none';
+          forkFormNewJbChainTestnetOptions.style.display = 'block';
+        }
+        if (relayrQuote) resetRelayrState();
+        else updateDeployButtonText();
+      };
+
+      const clearErrorOnEdit = () => {
+        DOM.errorMessage.style.display = "none";
+      };
+      forkFormNewJbCollectionNameInput.oninput = clearErrorOnEdit;
+      forkFormNewJbCollectionTickerInput.oninput = clearErrorOnEdit;
+      forkFormNewJbProjectOwnerInput.oninput = clearErrorOnEdit;
+      forkFormNewJbOthersMinimumPriceInput.oninput = clearErrorOnEdit;
+
+      document.querySelectorAll('input[name="chain"]').forEach(checkbox => {
+        checkbox.onchange = () => {
+          DOM.errorMessage.style.display = "none";
+          if (relayrQuote) resetRelayrState();
+          else updateDeployButtonText();
+        };
+      });
+
+      // Set loading state
+      const setLoadingState = (state) => {
+        if (state) {
+          DOM.submitButton.disabled = true;
+          startLoadingAnimation('fork-form-new-jb-button-loading-animation');
+        } else {
+          DOM.submitButton.disabled = false;
+          stopLoadingAnimation('fork-form-new-jb-button-loading-animation');
+        }
       };
 
       const showRelayrQuoteUI = (quote) => {
         const relayrSection = document.getElementById('fork-form-new-jb-relayr-quote-section');
-        const paymentOptionsDiv = document.getElementById('fork-form-new-jb-relayr-payment-options');
-        const submitButton = document.getElementById('fork-form-new-jb-submit-button');
-        
-        relayrSection.style.display = 'block';
-        // Show quote status elements
         const statusBox = document.getElementById('fork-form-quote-status-box');
         const expiresText = document.getElementById('fork-form-quote-expiry');
         const paymentLabel = document.getElementById('fork-form-payment-label');
         const paymentOptionsContainer = document.getElementById('fork-form-payment-options-container');
-        
+        const statusDiv = document.getElementById('fork-form-new-jb-relayr-deploy-status');
+
+        relayrSection.style.display = 'block';
         statusBox.style.display = 'block';
         expiresText.style.display = 'block';
         paymentLabel.style.display = 'block';
         paymentOptionsContainer.style.display = 'block';
+        if (statusDiv) statusDiv.style.display = 'none';
 
-        // Set expiry time
-        const expiresAt = new Date(Date.now() + 5 * 60 * 1000); // or use quote.expiry if available
-        const expiryTimeElement = document.getElementById('fork-form-quote-expiry-time');
-        expiryTimeElement.textContent = expiresAt.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit', second:'2-digit'});
+        // Set expiry time (prefer Relayr's payment_deadline if provided).
+        const firstDeadline = quote.payment_info?.[0]?.payment_deadline;
+        let expiresAt = new Date(Date.now() + 5 * 60 * 1000);
+        if (firstDeadline) {
+          const parsed = typeof firstDeadline === 'number' || /^\d+$/.test(String(firstDeadline))
+            ? new Date(Number(firstDeadline) * 1000)
+            : new Date(firstDeadline);
+          if (!Number.isNaN(parsed.getTime())) expiresAt = parsed;
+        }
+        document.getElementById('fork-form-quote-expiry-time').textContent = expiresAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
-        // Payment dropdown (styled like the rest of the site)
+        // Replace payment dropdown cleanly so retrying never duplicates controls.
         const formItem = document.createElement('div');
         formItem.className = 'form-item';
-
         const selectWrapper = document.createElement('div');
         selectWrapper.className = 'form-value form-select-value';
-
         const select = document.createElement('select');
         select.id = 'relayr-payment-chain-dropdown';
 
@@ -379,187 +396,148 @@
           opt.value = idx;
           const eth = formatEth(info.amount);
           const chain = resolveChainLabel(info.chain) || info.chain;
-          opt.innerText = `${eth} ETH on ${chain}`;
+          opt.textContent = `${eth} ETH on ${chain}`;
           select.appendChild(opt);
         });
         selectWrapper.appendChild(select);
         formItem.appendChild(selectWrapper);
-        paymentOptionsContainer.appendChild(formItem);
+        paymentOptionsContainer.replaceChildren(formItem);
 
-        // Reuse the existing submit button for deployment
-        const existingSubmitButton = document.getElementById('fork-form-new-jb-submit-button');
-        const existingButtonText = document.getElementById('fork-form-new-jb-submit-button-text');
-        const existingSpinner = document.getElementById('fork-form-new-jb-button-loading-animation');
-        
-        // Update button text to "deploy collection"
-        existingButtonText.textContent = 'deploy collection';
-        // Keep button disabled and loading animation running until all transactions are complete
-        existingSubmitButton.disabled = true;
-        // Ensure loading animation is visible
-        if (existingSpinner) {
-          existingSpinner.style.display = 'inline-block';
-        }
-        
-        // Store the original onclick handler
-        const originalOnclick = existingSubmitButton.onclick;
-        
-        // Function to reset UI to pre-deployment state
-        const resetToPreDeploymentState = () => {
-          // Hide all deployment status elements
-          const statusDiv = document.getElementById('fork-form-new-jb-relayr-deploy-status');
-          const paymentOptionsContainer = document.getElementById('fork-form-payment-options-container');
-          
-          if (statusDiv) statusDiv.style.display = 'none';
-          if (paymentOptionsContainer) paymentOptionsContainer.style.display = 'none';
-          
-          // Hide all specific status elements within the deployment status
-          const retryError = document.getElementById('fork-form-retry-error');
-          const bundleError = document.getElementById('fork-form-bundle-error');
-          const noTransactionsError = document.getElementById('fork-form-no-transactions-error');
-          const statusDescription = document.getElementById('fork-form-status-description');
-          const statusTableContainer = document.getElementById('fork-form-status-table-container');
-          const collectionAddressDiv = document.getElementById('fork-form-collection-address');
-          const addressLoading = document.getElementById('fork-form-address-loading');
-          const statusHelp = document.getElementById('fork-form-status-help');
-          
-          if (retryError) retryError.style.display = 'none';
-          if (bundleError) bundleError.style.display = 'none';
-          if (noTransactionsError) noTransactionsError.style.display = 'none';
-          if (statusDescription) statusDescription.style.display = 'none';
-          if (statusTableContainer) statusTableContainer.style.display = 'none';
-          if (collectionAddressDiv) collectionAddressDiv.style.display = 'none';
-          if (addressLoading) addressLoading.style.display = 'none';
-          if (statusHelp) statusHelp.style.display = 'none';
-          
-          // Clear any error messages
-          const errorMessage = document.getElementById('fork-form-new-jb-error-message');
-          const successMessage = document.getElementById('fork-form-new-jb-success-message');
-          if (errorMessage) errorMessage.style.display = 'none';
-          if (successMessage) successMessage.style.display = 'none';
-          
-          // Reset button text back to original
-          existingButtonText.textContent = 'get deploy quote';
-          
-          // Restore original onclick handler
-          existingSubmitButton.onclick = originalOnclick;
-          
-          // Reset state
-        };
-        
-        // Replace the onclick handler for quote deployment
-        existingSubmitButton.onclick = async () => {
-          const idx = select.value;
-          const paymentInfo = quote.payment_info[idx];
-          existingSubmitButton.disabled = true;
+        DOM.submitButton.style.display = '';
+        DOM.submitButtonText.textContent = 'deploy collection';
+        DOM.submitButton.disabled = false;
+
+        DOM.submitButton.onclick = async () => {
+          if (DOM.submitButton.disabled) return;
+          const paymentInfo = quote.payment_info[select.value];
+          if (!paymentInfo) {
+            showError("Choose a network to pay deployment fees.");
+            return;
+          }
+          DOM.errorMessage.style.display = "none";
+          DOM.successMessage.style.display = "none";
+          DOM.submitButton.disabled = true;
           startLoadingAnimation('fork-form-new-jb-button-loading-animation');
+
+          // Await payment submission BEFORE starting status polling so user cancellations never leave orphan pollers.
           try {
-            const sendTx = sendRelayrTx(paymentInfo);
-            // Robust logging and error handling for status table
-            try {
-              const statusDiv = document.getElementById('fork-form-new-jb-relayr-deploy-status');
-              statusDiv.style.display = 'block';
-              renderRelayrStatusTable({transactions: quote.payment_info.map((info) => ({
-                request: {chain: info.chain},
-                status: {state: 'Pending'}
-              }))});
-              pollRelayrBundleStatus(quote.bundle_uuid, renderRelayrStatusTable);
-              await sendTx;
-            } catch (e) {
-              // Reset UI to pre-deployment state on any error (including user cancellation)
-              resetToPreDeploymentState();
-              
-              let msg = e && e.message ? e.message : String(e);
-              if (msg.includes('insufficient funds')) {
-                msg = 'Insufficient funds for gas and payment.';
-              } else if (msg.includes('User rejected') || msg.includes('user rejected') || msg.includes('cancelled') || msg.includes('canceled')) {
-                msg = 'Transaction cancelled. You can try again.';
-              }
-              showError(msg);
-            } finally {
-              // Don't re-enable button or stop loading animation here - wait for all transactions to complete
-            }
+            await sendRelayrTx(paymentInfo);
           } catch (e) {
-            // Handle any other errors
-            resetToPreDeploymentState();
-            showError(e.message || 'An error occurred during deployment');
-            existingSubmitButton.disabled = false;
+            DOM.submitButton.disabled = false;
             stopLoadingAnimation('fork-form-new-jb-button-loading-animation');
+            showError(formatWalletError(e));
+            return;
           }
+
+          // Payment broadcast succeeded: show status table for the selected chains and poll until settled.
+          stopForkPolling();
+          relayrPollController = new AbortController();
+          if (statusDiv) statusDiv.style.display = 'block';
+          renderRelayrStatusTable({
+            transactions: selectedChainIds.map((chain) => ({
+              request: { chain },
+              status: { state: 'Pending' },
+            })),
+          });
+          pollRelayrBundleStatus(quote.bundle_uuid, renderRelayrStatusTable, relayrPollController.signal);
         };
 
-        // Clear quote handler
-        setTimeout(() => {
-          const clearLink = document.getElementById('clear-quote-link');
-          if (clearLink) {
-            clearLink.onclick = (e) => {
-              e.preventDefault();
-              relayrSection.style.display = 'none';
-              
-              // Restore original button functionality
-              existingSubmitButton.onclick = originalOnclick;
-              updateDeployButtonText(); // Restore original button text
-              
-              // Optionally reset state/quote here
-            };
-          }
-        }, 0);
+        const clearLink = document.getElementById('clear-quote-link');
+        if (clearLink) {
+          clearLink.onclick = (e) => {
+            e.preventDefault();
+            DOM.errorMessage.style.display = "none";
+            DOM.successMessage.style.display = "none";
+            resetRelayrState();
+          };
+        }
       };
 
       // Submit the form.
-      forkFormNewJbSubmitButton.onclick = async () => {
-        // Clear any existing error and success messages when starting a new request
+      const handlePrimarySubmit = async () => {
+        if (DOM.submitButton.disabled) return;
         forkFormNewJbErrorMessage.style.display = "none";
         forkFormNewJbSuccessMessage.style.display = "none";
-        
-        // Check for empty values.
-        if (!forkFormNewJbCollectionNameInput.value || !forkFormNewJbCollectionTickerInput.value) {
-          forkFormNewJbErrorMessage.textContent = "Fill out the form.";
-          forkFormNewJbErrorMessage.style.display = "block";
-          return;
-        } 
-  
-        // Default to the signer.
-        signer = (await getSigner()).address;
-        if (!forkFormNewJbProjectOwnerInput.value) forkFormNewJbProjectOwnerInput.value = signer;
-  
-        // Show the loading animation.
-        startLoadingAnimation('fork-form-new-jb-button-loading-animation');
-  
-        // Get selected chain IDs
-        const selectedChains = getSelectedChainIds();
-        if (selectedChains.length === 0) {
-          showError("Please select at least one chain");
+
+        const name = forkFormNewJbCollectionNameInput.value.trim();
+        const symbol = forkFormNewJbCollectionTickerInput.value.trim();
+        if (!name || !symbol) {
+          showError("Enter a store name and ID.");
           return;
         }
-        
-        // Store selected chains for status table filtering
-        selectedChainIds = selectedChains;
-  
-        // Normalize values from the form.
-        const deployment = {
-          name: forkFormNewJbCollectionNameInput.value,
-          symbol: forkFormNewJbCollectionTickerInput.value,
-          owner: forkFormNewJbProjectOwnerInput.value,
-          // Category 0: the revenue manager's own posts, any price and count. Category 1: open posting is always enabled.
-          postingRules: [
-            { category: 0, minimumPrice: 0n, minimumTotalSupply: 1n, maximumTotalSupply: 0n, maximumSplitPercent: SPLITS_TOTAL_PERCENT, allowedAddresses: [forkFormNewJbProjectOwnerInput.value] },
-            {
-              category: 1,
-              minimumPrice: fixedPointNumber(forkFormNewJbOthersMinimumPriceInput.value || "0", 18),
-              minimumTotalSupply: 1n,
-              maximumTotalSupply: 0n,
-              maximumSplitPercent: Math.round(0.1 * SPLITS_TOTAL_PERCENT),
-              allowedAddresses: [],
-            },
-          ],
-          stages: REVNET_STAGES,
-          chainIds: selectedChains,
-          salt: generateSalt(),
-        };
 
+        const priceInput = forkFormNewJbOthersMinimumPriceInput.value.trim();
+        const minimumPrice = priceInput === "" ? 0n : parseEthInput(priceInput);
+        if (minimumPrice === null) {
+          showError("Enter a valid non-negative price in ETH.");
+          return;
+        }
+
+        const selectedChains = getSelectedChainIds();
+        if (selectedChains.length === 0) {
+          showError("Please select at least one chain.");
+          return;
+        }
+
+        // Validate bridge support up front before prompting the wallet.
+        if (selectedChains.length > 1) {
+          try {
+            for (const id of selectedChains) buildSuckerDeploymentConfigurations(id, selectedChains);
+          } catch (e) {
+            showError(e.message || String(e));
+            return;
+          }
+        }
+
+        let owner = forkFormNewJbProjectOwnerInput.value.trim();
+        if (owner && !ethers.isAddress(owner)) {
+          showError("Enter a valid revenue manager address (0x…).");
+          return;
+        }
+
+        // Clear any previous deployment artifacts before starting a fresh deploy.
+        stopForkPolling();
+        relayrTxHashes = {};
+        pendingHookExtractions = [];
+        collectionAddress = null;
+        DOM.collectionAddressCode.textContent = '';
+        selectedChainIds = selectedChains;
+
+        setLoadingState(true);
+        let handedOffToQuote = false;
         try {
-          // If multiple chains are selected, use Relayr
+          if (!owner) {
+            signer = (await getSigner()).address;
+            owner = signer;
+            forkFormNewJbProjectOwnerInput.value = owner;
+          } else {
+            owner = ethers.getAddress(owner);
+          }
+
+          const deployment = {
+            name,
+            symbol,
+            owner,
+            // Category 0: the revenue manager's own posts, any price and count. Category 1: open posting is always enabled.
+            postingRules: [
+              { category: 0, minimumPrice: 0n, minimumTotalSupply: 1n, maximumTotalSupply: 0n, maximumSplitPercent: SPLITS_TOTAL_PERCENT, allowedAddresses: [owner] },
+              {
+                category: 1,
+                minimumPrice,
+                minimumTotalSupply: 1n,
+                maximumTotalSupply: 0n,
+                maximumSplitPercent: Math.round(0.1 * SPLITS_TOTAL_PERCENT),
+                allowedAddresses: [],
+              },
+            ],
+            stages: REVNET_STAGES,
+            chainIds: selectedChains,
+            salt: generateSalt(),
+          };
+
+          // Multi-chain deployment via Relayr
           if (selectedChains.length > 1) {
+            clearRelayrSignatureCache();
             let quote;
             let retryCount = 0;
             const maxRetries = 2;
@@ -567,45 +545,47 @@
             while (retryCount <= maxRetries) {
               try {
                 quote = await tx_deploy_revnet({ ...deployment, useCache: retryCount > 0 });
-                break; // Success, exit retry loop
+                break;
               } catch (error) {
-                retryCount++;
-                if (retryCount > maxRetries) {
-                  throw error; // Re-throw if max retries exceeded
+                // Only retry transient Relayr errors when signed payloads are cached; never retry wallet rejections.
+                if (isUserRejectedError(error) || !hasCachedRelayrSignatures() || retryCount >= maxRetries) {
+                  throw error;
                 }
-                console.log(`Quote generation failed (attempt ${retryCount}/${maxRetries + 1}), retrying with cached signatures...`);
-                // Wait a bit before retry
+                retryCount++;
                 await new Promise(resolve => setTimeout(resolve, 1000));
               }
             }
 
-            if (!quote || !quote.payment_info) {
-              throw new Error('Failed to get valid Relayr quote');
+            if (!quote || !Array.isArray(quote.payment_info) || quote.payment_info.length === 0) {
+              throw new Error('Failed to get a valid Relayr quote.');
             }
 
             relayrQuote = quote;
+            handedOffToQuote = true;
             showRelayrQuoteUI(quote);
             return;
           }
 
           // Single chain deployment
-          const collectionAddress = await tx_deploy_revnet(deployment);
-
-          if (!collectionAddress) {
+          const deployedAddress = await tx_deploy_revnet(deployment);
+          if (deployedAddress === false) {
             showError("The connected network isn't supported.");
+          } else if (!deployedAddress) {
+            showSuccess(`Collection deployed on ${resolveChainLabel(selectedChains[0])}. Check your wallet activity to copy its hook address.`);
           } else {
-            showSuccess(`Success! ${collectionAddress} is your collection's address on ${resolveChainLabel(selectedChains[0])}.`);
+            showSuccess(`Success! ${deployedAddress} is your collection's address on ${resolveChainLabel(selectedChains[0])}.`);
           }
-
         } catch (e) {
-          console.log({ e });
-          showError(e.message || e);
+          console.error('Collection deployment failed:', e);
+          showError(formatWalletError(e));
         } finally {
           setLoadingState(false);
+          if (!handedOffToQuote) updateDeployButtonText();
         }
       };
 
-      // Initial button text update
+      forkFormNewJbSubmitButton.onclick = handlePrimarySubmit;
+      forkFormNewJbSubmitButton.disabled = false;
       updateDeployButtonText();
     }
   
@@ -630,9 +610,9 @@
             return selectedChainIds.includes(tx.request.chain);
           });
           
-          allTransactionsComplete = filteredTransactions.every(tx => {
+          allTransactionsComplete = filteredTransactions.length > 0 && filteredTransactions.every(tx => {
             const state = tx.status && tx.status.state;
-            return state === 'Success' || state === 'Failed';
+            return state === 'Success' || state === 'Failed' || state === 'Cancelled';
           });
         }
 
@@ -857,11 +837,16 @@
       // Stop loading animation and hide button when all transactions are complete and collection address is found
       if (allTransactionsComplete && hasCollectionAddress()) {
         stopLoadingAnimation('fork-form-new-jb-button-loading-animation');
-        
+
         // Hide the deploy button since deployment is complete
         if (DOM.submitButton) {
           DOM.submitButton.style.display = 'none';
         }
+      } else if (allTransactionsComplete && !hasSuccessfulTx) {
+        stopLoadingAnimation('fork-form-new-jb-button-loading-animation');
+        DOM.addressLoading.style.display = 'none';
+        bundleErrorText.textContent = 'Deployment failed on all selected networks. Clear the quote and try again.';
+        bundleError.style.display = 'block';
       }
       
       // Extract hook addresses asynchronously after rendering the table

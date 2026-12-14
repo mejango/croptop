@@ -51,9 +51,12 @@ const buildSuckerDeploymentConfigurations = (chainId, chainIds) =>
   });
 
 // JB721TiersHookDeployer emits HookDeployed(uint256 indexed projectId, address hook, address caller).
-const HOOK_DEPLOYED_TOPIC = ethers.id("HookDeployed(uint256,address,address)");
+const HOOK_DEPLOYER_ADDRESS = "0xb7b8ec35e2dd84afff04ee769c6189e7a4d44a78";
+const HOOK_DEPLOYED_TOPIC = ethers.id("HookDeployed(uint256,address,address)").toLowerCase();
 const hookAddressFromReceipt = (receipt) => {
-  const log = receipt.logs.find(l => l.topics[0] === HOOK_DEPLOYED_TOPIC);
+  const logs = receipt?.logs || [];
+  const matchesTopic = (l) => l.topics?.[0]?.toLowerCase() === HOOK_DEPLOYED_TOPIC;
+  const log = logs.find(l => matchesTopic(l) && l.address?.toLowerCase() === HOOK_DEPLOYER_ADDRESS) || logs.find(matchesTopic);
   return log ? ethers.getAddress("0x" + log.data.slice(26, 66)) : null;
 }
 
@@ -63,6 +66,10 @@ const hookAddressFromReceipt = (receipt) => {
 //             priceIncreaseFrequency, cashOutTaxRate }]. Stage 1 starts 6 minutes from now on every chain.
 const tx_deploy_revnet = async (deployment) => {
   const { chainIds, useCache = false } = deployment;
+  // Validate all cross-chain bridge pairs up front before requesting any wallet signatures.
+  if (chainIds.length > 1) {
+    for (const id of chainIds) buildSuckerDeploymentConfigurations(id, chainIds);
+  }
   const stage1StartsAt = Math.floor(Date.now() / 1000) + 6 * 60; // same on every chain
   const buildDeploymentData = async (chainId) => buildRevnetDeployArgs(deployment, chainId, stage1StartsAt);
 

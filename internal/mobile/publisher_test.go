@@ -2,7 +2,9 @@ package mobile
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io/fs"
 	"net/http/httptest"
 	"net/url"
 	"os"
@@ -17,6 +19,15 @@ import (
 	"github.com/mejango/croptop/internal/store"
 	"github.com/mejango/croptop/templates"
 )
+
+func testMobileTemplates(t *testing.T, sources ...fs.FS) render.MobileTemplates {
+	t.Helper()
+	available, err := render.NewMobileTemplates(sources...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return available
+}
 
 func privateAdapterNode(t *testing.T) *ipfs.Embedded {
 	t.Helper()
@@ -67,7 +78,11 @@ func TestPrivatePublisherDoesNotExposeDraftBlocks(t *testing.T) {
 	if err := st.SaveSite(site); err != nil {
 		t.Fatal(err)
 	}
-	original := &publish.Publisher{Store: st, Node: owner, Render: &render.Renderer{Store: st, Templates: templates.FS, CIDs: owner}}
+	released, err := templates.Build599()
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := &publish.Publisher{Store: st, Node: owner, Render: &render.Renderer{Store: st, Templates: released, CIDs: owner}}
 	if err := original.Render.Render(ctx, id); err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +98,7 @@ func TestPrivatePublisherDoesNotExposeDraftBlocks(t *testing.T) {
 	}
 	serviceStore := &store.Store{Root: t.TempDir()}
 	publicPublisher := &publish.Publisher{Store: serviceStore, Node: publicNode, Render: &render.Renderer{Store: serviceStore, Templates: templates.FS, CIDs: publicNode}}
-	private := NewPrivatePublisher(publicPublisher)
+	private := NewPrivatePublisher(publicPublisher, testMobileTemplates(t, templates.FS, released))
 	private.tempRoot = t.TempDir()
 	workDir := t.TempDir()
 	image := filepath.Join(t.TempDir(), "screenshot.png")
@@ -95,8 +110,15 @@ func TestPrivatePublisherDoesNotExposeDraftBlocks(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertPrivateCacheEmpty(t, private.tempRoot)
-	if _, err := os.Stat(filepath.Join(prepared.ChangedDir, "planet.json")); err != nil {
+	planet, err := os.ReadFile(filepath.Join(prepared.ChangedDir, "planet.json"))
+	if err != nil {
 		t.Fatalf("durable preparation removed: %v", err)
+	}
+	var rendered struct {
+		Mobile render.MobileDescriptor `json:"croptopMobile"`
+	}
+	if err := json.Unmarshal(planet, &rendered); err != nil || rendered.Mobile.TemplateDigest != templates.Build599Digest {
+		t.Fatalf("phone post changed the site's build 599 template: %+v, %v", rendered, err)
 	}
 	if _, err := publicNode.Block(ctx, prepared.CID); err == nil {
 		t.Fatal("public host can read an unpublished draft's blocks")
@@ -135,7 +157,7 @@ func TestPrivatePublisherDoesNotExposeDraftBlocks(t *testing.T) {
 
 func TestPrivatePublisherCleansFailedAndCanceledOperations(t *testing.T) {
 	base := &publish.Publisher{Render: &render.Renderer{Templates: templates.FS}}
-	private := NewPrivatePublisher(base)
+	private := NewPrivatePublisher(base, testMobileTemplates(t, templates.FS))
 	private.tempRoot = t.TempDir()
 	if _, err := private.PreparePost(context.Background(), "http://127.0.0.1", "invalid-ipns", publish.NewPost{Title: "Draft"}, t.TempDir()); err == nil {
 		t.Fatal("invalid preparation succeeded")
@@ -178,7 +200,7 @@ func TestPrivatePublisherRecoversCrashCacheWithoutRemovingDrafts(t *testing.T) {
 	if err := os.Mkdir(unrelated, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	private := NewPrivatePublisher(&publish.Publisher{Render: &render.Renderer{Templates: templates.FS}})
+	private := NewPrivatePublisher(&publish.Publisher{Render: &render.Renderer{Templates: templates.FS}}, testMobileTemplates(t, templates.FS))
 	if err := private.CleanupStaging(cache); err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +235,7 @@ func TestPrivatePublisherRejectsSymlinkCacheCleanup(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(cache, privateNodePrefix+"12345")); err != nil {
 		t.Fatal(err)
 	}
-	if err := NewPrivatePublisher(nil).CleanupStaging(cache); err == nil {
+	if err := NewPrivatePublisher(nil, nil).CleanupStaging(cache); err == nil {
 		t.Fatal("accepted a symlink cache")
 	}
 	if _, err := os.Stat(sentinel); err != nil {
@@ -237,8 +259,8 @@ func TestPrivatePublisherStartupCleanupRequiresExclusiveServiceLock(t *testing.T
 	}
 	t.Cleanup(func() { owner.Close() })
 	newServer := func() *Server {
-		return &Server{Publisher: NewPrivatePublisher(&publish.Publisher{Render: &render.Renderer{Templates: templates.FS}}), DataDir: data,
-			Origin: "https://app.crop.top", HostURL: "https://crop.top", TemplateDigest: "configured-template"}
+		return &Server{Publisher: NewPrivatePublisher(&publish.Publisher{Render: &render.Renderer{Templates: templates.FS}}, testMobileTemplates(t, templates.FS)), DataDir: data,
+			Origin: "https://app.crop.top", HostURL: "https://crop.top", Templates: testMobileTemplates(t, templates.FS)}
 	}
 	if err := newServer().Init(); err == nil {
 		t.Fatal("second service acquired an owned data directory")
