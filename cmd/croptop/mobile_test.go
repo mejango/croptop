@@ -120,6 +120,10 @@ func TestPhonePublisherRespectsConfiguredTemplate(t *testing.T) {
 		if hasPrior603 != (source == "") {
 			t.Fatalf("build 603 available for templates directory %q: %t", source, hasPrior603)
 		}
+		_, hasPrior604 := runtime.server.Templates[templates.Build604Digest]
+		if hasPrior604 != (source == "") {
+			t.Fatalf("build 604 available for templates directory %q: %t", source, hasPrior604)
+		}
 	}
 }
 

@@ -918,6 +918,11 @@ window.onpopstate = function(event) {
       IndexDOM.tagsContainer.style.display = "block";
 
       const slider = IndexDOM.tagsContainer;
+      const markClipped = () => slider.classList.toggle('clipped', slider.scrollLeft + slider.clientWidth < slider.scrollWidth - 1);
+      slider.addEventListener('scroll', markClipped, { passive: true });
+      const tagsResize = new ResizeObserver(markClipped);
+      tagsResize.observe(slider);
+      tagsResize.observe(slider.firstElementChild);
       let isDown = false;
       let startX;
       let scrollLeft;

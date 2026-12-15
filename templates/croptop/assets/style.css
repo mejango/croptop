@@ -674,14 +674,18 @@ h6:hover .header-anchor {
 }
 
 #tags-container {
-  /* Marks where the scrolling tag row ends instead of cutting tags off mid-word. */
-  border-right: var(--border-width) solid var(--control-border-color);
+  border-right: var(--border-width) solid transparent;
   overflow: scroll;
   color: var(--foreground-secondary-color);
   user-select: none;
   cursor: grab;
   display: none;
   align-self: center;
+}
+
+/* Marks the edge only while tags run underneath the view buttons. */
+#tags-container.clipped {
+  border-right-color: var(--control-border-color);
 }
 
 #tags-container::-webkit-scrollbar {
@@ -691,6 +695,12 @@ h6:hover .header-anchor {
 #tags {
   padding: 0 var(--spacing-3) 0 var(--spacing-4);
   white-space: nowrap;
+  width: max-content;
+}
+
+#tags .tag {
+  margin-bottom: 0;
+  vertical-align: middle;
 }
 
 .tag {
