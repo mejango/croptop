@@ -14,10 +14,12 @@ Preview code is embedded in each post so it updates with the content, avoiding s
 
 Each post ends with one Source download. `source.html` includes the post markup, scoped styles, and playground JavaScript in a standalone HTML page (external embeds require a network connection). Preview controls adjust layout, rhythm and tempo, garden generation, and peer count without opening the post. FAQ answers remain visible.
 
-`drawing.js` draws the original ink illustrations in Canvas. The build inlines it into previews and the playground script. Writing, audio, and video posts demonstrate ordinary media; the Custom and Embeds posts demonstrate programmable content. Media samples are original; the video frames are rendered with the same JavaScript drawing code.
+`drawing.js` draws the illustrations in Canvas after the scissors logo: one flat black silhouette on white per card, cropped by the card's top edge. The build inlines it into previews and the playground script. Writing, audio, and video posts demonstrate ordinary media; the Custom and Embeds posts demonstrate programmable content. Media samples are original; the video frames are rendered with the same JavaScript drawing code.
 
 `rhythm.js` provides the shared Web Audio sequencer for the Custom preview and full post: 40–200 BPM, paired-step swing, and three tracks with drum, percussion, and melodic instrument choices. Start has an open-door illustration. Bots uses the expressive flowers with the original petal slider and offers seven copyable journey prompts through `bots.js`. Embeds uses the site illustration; its full post checks the remote opt-in before replacing a link preview with a live iframe. `download/build.py` builds the separate Get Croptop download cards. `branding/scissors.png` is the original Croptop site logo.
 
 `content/essay.html` and `content/technical.html` hold the full writing samples. `content/embeds.html` holds the external website example.
 
 `embeds.js` reads the experimental Croptop entry in a remote site’s root manifest. The Embeds post uses Juicebox and keeps an open-site link when embedding is unavailable. See [embed-doc.md](embed-doc.md) for the opt-in format and browser policy. The Basics post also offers a copiable troubleshooting prompt for your bot.
+
+`apply.py <data-dir>` writes the built posts into a Croptop data folder, including Start's download section, Get Croptop, and the Buying allowances card (`allowances-preview.js`). It does not render or publish. Run it on a copy first.

@@ -1,8 +1,10 @@
 /* A self-contained Croptop post playground. No dependencies. Embeds request an opt-in manifest. */
 (() => {
   ILLUSTRATIONS
+
   AUDIO_PLAYER
   RHYTHM
+
   BOTS
   EMBEDS
   const root = document.currentScript.previousElementSibling;
@@ -23,6 +25,11 @@
     const show=kind=>{ctx.clearRect(0,0,600,440);ctx.save();ctx.translate(80,0);drawCroptopArt(ctx,{kind,width:440,height:440});ctx.restore();$('[data-start-link]').href=new URL('../'+examples[kind]+'/',scriptURL).href;root.querySelectorAll('[data-start-kind]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.startKind===kind)));};
     root.querySelectorAll('[data-start-kind]').forEach(b=>b.onclick=()=>show(b.dataset.startKind));show('writing');
   }
+  if (mode === 'writing') {
+    const art=$('[data-poem-art]');
+    const paint=()=>{const w=art.clientWidth,h=art.clientHeight,d=Math.min(devicePixelRatio||1,2);if(!w)return;art.width=w*d;art.height=h*d;const c=art.getContext('2d');c.scale(d,d);const narrow=w<500,m=narrow?210:Math.min(h*.82,w*.46);c.translate(w-m*(narrow?1.04:1.1),-m*.13);drawCroptopArt(c,{kind:'moon',width:m,height:m});};
+    new ResizeObserver(paint).observe(art);paint();
+  }
   if (mode === 'faq') {
     $('[data-help-copy]').onclick=async()=>{
       const prompt='Help me with Croptop. First ask what I am trying to do and what went wrong. Check the installed app or CLI version, inspect relevant local settings and logs if you have access, and consult the current documentation at https://github.com/mejango/croptop. Preserve my sites, posts, and publishing keys. Never ask me to paste keys or passcodes into chat. Diagnose the issue, make reversible fixes within my request, and verify the result. If you cannot use my computer, give me short steps I can follow. If the issue needs a bug report, prepare one with reproduction steps and redacted details for me to review.';
@@ -40,7 +47,7 @@
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
   let running = !reduced, phase = 0, width = 0, height = 0, pointer = .5, frame = 0, last = 0;
   let garden=createCroptopGarden();
-  let density = 11, color = '#171712', readers = 3, online = true, yaw = 0, pitch = 0;
+  let density = 11, color = '#0a0a0a', readers = 3, online = true, yaw = 0, pitch = 0;
   const size = () => {
     const b = canvas.getBoundingClientRect(), dpr = Math.min(devicePixelRatio || 1, 2);
     width = Math.max(1,b.width); height = Math.max(1,b.height);
@@ -48,7 +55,7 @@
     draw();
   };
   const draw = () => {
-    ctx.fillStyle='#ead9b6';ctx.fillRect(0,0,width,height);
+    ctx.clearRect(0,0,width,height);
     if(mode==='art')drawCroptopGarden(ctx,{width,height,phase,garden,density});
     else drawCroptopArt(ctx,{kind:'network',width,height,phase,density,peers:readers,online,yaw,pitch});
   };

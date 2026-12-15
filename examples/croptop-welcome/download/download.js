@@ -16,15 +16,15 @@
    card.querySelectorAll('[data-arch]').forEach(b=>b.onclick=()=>{arch=b.dataset.arch;update()});
    card.querySelectorAll('[data-format]').forEach(b=>b.onclick=()=>{format=b.dataset.format;update()});update();
    const c=card.querySelector('canvas'),x=c.getContext('2d');if(!x)return;
-   x.lineCap='round';x.lineJoin='round';x.strokeStyle='#171712';x.fillStyle='#f3e4c4';x.lineWidth=6;
+   x.lineCap='round';x.lineJoin='round';x.strokeStyle=x.fillStyle='#0a0a0a';x.lineWidth=5;
    const path=(points,fill=false)=>{x.beginPath();points.forEach(([a,b],i)=>i?x.lineTo(a,b):x.moveTo(a,b));if(fill){x.closePath();x.fill()}x.stroke()};
    if(card.dataset.os==='mac'){
-    path([[43,35],[215,38],[211,142],[45,140]],true);path([[45,141],[23,166],[236,169],[213,143]],true);path([[104,157],[158,158]]);
-    x.save();x.translate(91,53);x.scale(.42,.42);x.lineWidth=7;path([[25,20],[31,172]]);path([[30,112],[0,87],[4,122],[31,141]],true);path([[30,102],[60,80],[55,116],[31,131]],true);x.beginPath();for(let i=0;i<80;i++){const a=i/80*Math.PI*2,r=29+9*Math.cos(10*a);const px=28+Math.cos(a)*r,py=42+Math.sin(a)*r;i?x.lineTo(px,py):x.moveTo(px,py)}x.closePath();x.fill();x.stroke();x.beginPath();x.arc(28,42,14,0,Math.PI*2);x.fill();x.stroke();x.restore();
+    path([[43,35],[215,38],[211,142],[45,140]],true);path([[45,141],[23,166],[236,169],[213,143]],true);x.strokeStyle='#ffffff';path([[43,140],[213,142]]);path([[104,157],[158,158]]);
+    x.fillStyle='#ffffff';for(let i=0;i<8;i++){const a=i/8*Math.PI*2;x.beginPath();x.ellipse(129+Math.cos(a)*21,88+Math.sin(a)*21,13,6.5,a,0,Math.PI*2);x.fill()}x.beginPath();x.arc(129,88,8,0,Math.PI*2);x.fill();
    }else if(card.dataset.os==='linux'){
-    path([[34,30],[227,34],[224,160],[36,162]],true);path([[36,56],[225,59]]);path([[62,82],[81,101],[62,120]]);path([[101,122],[140,123]]);
+    path([[34,30],[227,34],[224,160],[36,162]],true);x.strokeStyle='#ffffff';path([[36,56],[225,59]]);path([[62,82],[81,101],[62,120]]);path([[101,122],[140,123]]);
    }else{
-    path([[43,29],[218,32],[215,153],[41,157]],true);path([[128,33],[130,153]]);path([[44,91],[216,89]]);path([[130,157],[130,173]]);path([[94,175],[168,176]]);
+    path([[43,29],[218,32],[215,153],[41,157]],true);x.strokeStyle='#ffffff';path([[128,33],[130,153]]);path([[44,91],[216,89]]);x.strokeStyle='#0a0a0a';path([[130,157],[130,173]]);path([[94,175],[168,176]]);
    }
   });
  });
