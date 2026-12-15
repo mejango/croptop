@@ -17,26 +17,26 @@ mkdir -p "$CROPTOP_TEST_OUTPUT_DIR"
 
 "$adb" "${target[@]}" shell am instrument -w -r -e class top.crop.mobile.NativeIntakeTest \
     top.crop.mobile.test/top.crop.mobile.NativeInstrumentationRunner | tee "$CROPTOP_TEST_OUTPUT_DIR/native-intake-tests.txt"
-if rg -q 'FAILURES!!!|INSTRUMENTATION_FAILED|shortMsg=' "$CROPTOP_TEST_OUTPUT_DIR/native-intake-tests.txt"; then exit 1; fi
-rg -q 'OK \([1-9][0-9]* tests?\)' "$CROPTOP_TEST_OUTPUT_DIR/native-intake-tests.txt"
-rg -q 'INSTRUMENTATION_CODE: -1' "$CROPTOP_TEST_OUTPUT_DIR/native-intake-tests.txt"
+if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|shortMsg=' "$CROPTOP_TEST_OUTPUT_DIR/native-intake-tests.txt"; then exit 1; fi
+grep -Eq 'OK \([1-9][0-9]* tests?\)' "$CROPTOP_TEST_OUTPUT_DIR/native-intake-tests.txt"
+grep -Eq 'INSTRUMENTATION_CODE: -1' "$CROPTOP_TEST_OUTPUT_DIR/native-intake-tests.txt"
 
 run_phase() {
     local phase="$1"
     "$adb" "${target[@]}" shell am instrument -w -r -e phase "$phase" top.crop.mobile.test/top.crop.mobile.NativeInstrumentationRunner \
         | tee "$CROPTOP_TEST_OUTPUT_DIR/process-death-$phase.txt"
-    if rg -q 'FAIL:|INSTRUMENTATION_FAILED|shortMsg=' "$CROPTOP_TEST_OUTPUT_DIR/process-death-$phase.txt"; then exit 1; fi
-    rg -q 'PASS:' "$CROPTOP_TEST_OUTPUT_DIR/process-death-$phase.txt"
-    rg -q 'INSTRUMENTATION_CODE: -1' "$CROPTOP_TEST_OUTPUT_DIR/process-death-$phase.txt"
+    if grep -Eq 'FAIL:|INSTRUMENTATION_FAILED|shortMsg=' "$CROPTOP_TEST_OUTPUT_DIR/process-death-$phase.txt"; then exit 1; fi
+    grep -Eq 'PASS:' "$CROPTOP_TEST_OUTPUT_DIR/process-death-$phase.txt"
+    grep -Eq 'INSTRUMENTATION_CODE: -1' "$CROPTOP_TEST_OUTPUT_DIR/process-death-$phase.txt"
 }
 
 capture_composer() {
     local name="$1"
     # am start -W can return during the launch splash. Wait for an idle, real composer.
     "$adb" "${target[@]}" shell uiautomator dump "/data/local/tmp/croptop-native-$name-ui.xml" > "$CROPTOP_TEST_OUTPUT_DIR/$name-dump.txt"
-    rg -q 'UI hierchary dumped to:' "$CROPTOP_TEST_OUTPUT_DIR/$name-dump.txt"
+    grep -Eq 'UI hierchary dumped to:' "$CROPTOP_TEST_OUTPUT_DIR/$name-dump.txt"
     "$adb" "${target[@]}" exec-out cat "/data/local/tmp/croptop-native-$name-ui.xml" > "$CROPTOP_TEST_OUTPUT_DIR/$name-ui.xml"
-    rg -q 'text="Your screenshot"' "$CROPTOP_TEST_OUTPUT_DIR/$name-ui.xml"
+    grep -Eq 'text="Your screenshot"' "$CROPTOP_TEST_OUTPUT_DIR/$name-ui.xml"
     "$adb" "${target[@]}" exec-out screencap -p > "$CROPTOP_TEST_OUTPUT_DIR/$name.png"
 }
 
