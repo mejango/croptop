@@ -148,11 +148,13 @@ jobs:
           api-level: 36
           target: default
           arch: x86_64
-          profile: pixel_6 # the default 320x640 screen hides the draft below the setup form
           avd-name: croptop-ci-android36
           emulator-port: 5554
           working-directory: apps/android
+          # The default 320x640 screen at 160 dpi hides the draft below the setup form. At 120 dpi it
+          # fits a normal phone's 427x853 dp; a larger screen is too slow on the runner's software GPU.
           script: |
+            adb -s emulator-5554 shell wm density 120
             adb -s emulator-5554 install -r app/build/outputs/apk/debug/app-debug.apk
             adb -s emulator-5554 install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
             bash scripts/emulator-smoke.sh
