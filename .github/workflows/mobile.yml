@@ -148,6 +148,7 @@ jobs:
           api-level: 36
           target: default
           arch: x86_64
+          profile: pixel_6 # the default 320x640 screen hides the draft below the setup form
           avd-name: croptop-ci-android36
           emulator-port: 5554
           working-directory: apps/android
