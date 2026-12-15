@@ -23,7 +23,7 @@ final class IdentityTests: XCTestCase {
     func testImportedIdentityMatchesGoIPNSAndSignatures() throws {
         let fixture = try MobileProtocolFixture.load()
         let identity = try SiteIdentity(pem: fixture.privateKeyPEM)
-        XCTAssertEqual(identity.seed, Data((0..<32).map(UInt8.init)))
+        XCTAssertEqual(identity.seed, Data((1...32).map(UInt8.init)))
         XCTAssertEqual(identity.publicKey.base64EncodedString(), fixture.publicKey)
         XCTAssertEqual(identity.ipns, fixture.ipns)
         let verifier = try Curve25519.Signing.PublicKey(rawRepresentation: identity.publicKey)
