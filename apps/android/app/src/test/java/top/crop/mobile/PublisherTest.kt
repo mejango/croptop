@@ -11,7 +11,7 @@ import java.io.IOException
 
 class PublisherTest {
     @get:Rule val temporary = TemporaryFolder()
-    private val site = Connection("k51qzi5uqu5dg9ufswxt229ntzdy7p4125xzv5rtyjso89ajdujg6csfxcj260", "https://crop.top")
+    private val site = Connection("k51qzi5uqu5dj7skeind43o1an76ns1q5g2bupqw6o1hmcccenbkvalzo2olt0", "https://crop.top")
     private val source = "retained screenshot bytes".toByteArray()
 
     private fun draft(store: DraftStore): Draft = store.intake(ByteArrayInputStream(source), "image/png", 1024)
