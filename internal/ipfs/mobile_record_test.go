@@ -206,11 +206,12 @@ func TestMobileRecordRejectsUnsupportedSignedRecords(t *testing.T) {
 }
 
 // TestMobileProtocolFixture regenerates the cross-client fixture using Boxo
-// and the standard library. Its key comes from the public sequence 00..1f and
-// must never be used for a real site. Keeping expected output as a checked-in
+// and the standard library. Its key comes from the public sequence 01..20 and
+// must never be used for a real site. The seed must not start with a zero byte:
+// WebKit on Linux, which CI uses, refuses to import such keys. Keeping expected output as a checked-in
 // artifact makes JS, Swift, and Kotlin prove interoperation with the publisher.
 func TestMobileProtocolFixture(t *testing.T) {
-	private, name := mobileTestKey(t, 0)
+	private, name := mobileTestKey(t, 1)
 	der, err := x509.MarshalPKCS8PrivateKey(private)
 	if err != nil {
 		t.Fatal(err)
@@ -238,7 +239,7 @@ func TestMobileProtocolFixture(t *testing.T) {
 	enc := base64.StdEncoding.EncodeToString
 	fixture := map[string]any{
 		"version":         1,
-		"warning":         "TEST ONLY. Public deterministic Ed25519 seed 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f. Never import this key into a real site or publish this record.",
+		"warning":         "TEST ONLY. Public deterministic Ed25519 seed 0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20. Never import this key into a real site or publish this record.",
 		"privateKeyPEM":   string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})),
 		"publicKey":       enc(private.Public().(ed25519.PublicKey)),
 		"ipns":            name,
