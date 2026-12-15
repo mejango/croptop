@@ -28,28 +28,3 @@ save(allowances,content,[])
 # Links and buttons on the cream page: the same pink as jango.eth.
 settings=articles.parent/'templateSettings.json'
 s=json.loads(settings.read_text());s['highlightColor']='#F056C1';settings.write_text(json.dumps(s,indent=2,sort_keys=True))
-# The tag row's edge line shows only while tags run under the view buttons. The template does this
-# itself after build 604; until croptop.eth renders with that build, the site carries the same fix.
-# ponytail: delete this block, and the code it adds to the site, once that release is installed.
-site=articles.parent/'planet.json';s=json.loads(site.read_text())
-if 'id="croptop-tag-edge"' not in (s.get('customCodeHead') or ''):
- s['customCodeHead']=(s.get('customCodeHead') or '').rstrip('\n')+"""
-
-<style id="croptop-tag-edge">
-#tags-container:not(.clipped) { border-right-color: transparent; }
-#tags { width: max-content; }
-#tags .tag { margin-bottom: 0; vertical-align: middle; }
-</style>
-<script>
-document.addEventListener('DOMContentLoaded', () => {
-  const row = document.getElementById('tags-container');
-  if (!row) return;
-  const mark = () => row.classList.toggle('clipped', row.scrollLeft + row.clientWidth < row.scrollWidth - 1);
-  row.addEventListener('scroll', mark, { passive: true });
-  const resize = new ResizeObserver(mark);
-  resize.observe(row);
-  resize.observe(row.firstElementChild);
-});
-</script>
-"""
- site.write_text(json.dumps(s,ensure_ascii=False,indent=2));print('updated tag row')
