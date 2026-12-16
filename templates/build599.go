@@ -19,6 +19,9 @@ const Build603Digest = "567ee579aa221457256cbebc2a53425c6d94bd4ae47fefaf87bc72d3
 // Build604Digest identifies the template embedded in Croptop v0.13.28 and v0.13.29.
 const Build604Digest = "9adb5635d5f178cbd53f92cae76bd628daf47081073abe351575440dd1b2a323"
 
+// Build605Digest identifies the template embedded in Croptop v0.13.30.
+const Build605Digest = "7a966862231c54388e0c5d9526e72377163985713ec175d2a4916e8c1f59096a"
+
 // Each archive holds only the files that differ from the current bundled
 // template; full source digests are pinned by the phone publisher tests.
 //
@@ -33,6 +36,9 @@ var released603 []byte
 
 //go:embed mobile-build604.zip
 var released604 []byte
+
+//go:embed mobile-build605.zip
+var released605 []byte
 
 // Build599 reproduces the v0.13.26 bundled template for incremental phone
 // posts that retain that release's existing pages and assets.
@@ -49,6 +55,10 @@ func Build603() (fs.FS, error) { return overlayFromZip(released603) }
 // Build604 reproduces the bundled template of v0.13.28 and v0.13.29 for
 // incremental phone posts that retain those releases' existing pages and assets.
 func Build604() (fs.FS, error) { return overlayFromZip(released604) }
+
+// Build605 reproduces the v0.13.30 bundled template for incremental phone
+// posts that retain that release's existing pages and assets.
+func Build605() (fs.FS, error) { return overlayFromZip(released605) }
 
 func overlayFromZip(archive []byte) (fs.FS, error) {
 	old, err := zip.NewReader(bytes.NewReader(archive), int64(len(archive)))
