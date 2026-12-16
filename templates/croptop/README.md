@@ -17,6 +17,10 @@ collection (a revnet plus a 721 hook) from the `$` button in the header.
   (the CID the onchain tier is keyed by), attachments, and `_videoThumbnail.png`
   / `_audioThumbnail.png` when relevant. `planet.json` lists all posts;
   timestamps are seconds since 2001-01-01 (Apple epoch).
+- Posts tapped on the index open in a modal at `?id=<post>`, not as a new page,
+  so End of page custom code runs only once. Code that depends on the post
+  listens for `croptop:navigate` on `window`; `event.detail.postId` is the open
+  post, or `null` when the modal closes. Loading `./<post>/` directly runs it as usual.
 - `hooks/pre-commit.sh` bumps `buildNumber` in `template.json` on each commit.
   Enable it once with `git config core.hooksPath hooks` (needs `jq`).
 
