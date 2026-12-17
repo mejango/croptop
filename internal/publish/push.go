@@ -417,22 +417,6 @@ func (p *Publisher) pushDir(ctx context.Context, site *store.Site, key, cid stri
 	if len(rec) > 0 {
 		record = base64.StdEncoding.EncodeToString(rec)
 	}
-	var blocks map[string][]byte
-	if bs, ok := p.Node.(interface {
-		DirBlocks(context.Context, string) (map[string][]byte, error)
-	}); ok {
-		blocks, _ = bs.DirBlocks(ctx, cid)
-	}
-	files, open, err := p.pushFiles(ctx, cid, spec)
-	if err != nil {
-		return err
-	}
-	if err := p.checkHost(site, base); err != nil {
-		return err
-	}
-	if have := heldFiles(ctx, base, cid); len(have) > 0 {
-		files = skipHeld(files, have)
-	}
 	// each request is signed as it goes: hosts refuse a signature over 10
 	// minutes old, and a push on a slow link takes longer than that
 	sign := func(req *http.Request) error {
@@ -490,6 +474,22 @@ func (p *Publisher) pushDir(ctx context.Context, site *store.Site, key, cid stri
 			return "", errors.New(msg) // later, not never
 		}
 		return "", &hostRefusal{msg}
+	}
+	var blocks map[string][]byte
+	if bs, ok := p.Node.(interface {
+		DirBlocks(context.Context, string) (map[string][]byte, error)
+	}); ok {
+		blocks, _ = bs.DirBlocks(ctx, cid)
+	}
+	files, open, err := p.pushFiles(ctx, cid, spec)
+	if err != nil {
+		return err
+	}
+	if err := p.checkHost(site, base); err != nil {
+		return err
+	}
+	if have := heldFiles(ctx, base, cid); len(have) > 0 {
+		files = skipHeld(files, have)
 	}
 	var small, big []pushFile
 	for _, f := range files {
