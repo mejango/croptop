@@ -259,3 +259,72 @@ func TestKeystoreGenerateFailureLeavesNoKuboKey(t *testing.T) {
 		t.Fatal("registered a partial identity")
 	}
 }
+
+func TestKeystorePublishedBinding(t *testing.T) {
+	root := t.TempDir()
+	public := filepath.Join(root, "public")
+	ks := &Keystore{Dir: filepath.Join(root, "keystore")}
+	_, ed, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := encodeKey(ed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := (siteKeys{ed: ed}).ipns()
+	if err := ks.RestoreSite("site", name, public, legacy); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ks.EnsureSite("site", "wrong", public); err == nil {
+		t.Fatal("accepted IPNS mismatch")
+	}
+	binding, err := ks.EnsureSite("site", name, public)
+	if err != nil || len(binding) == 0 {
+		t.Fatalf("legacy backfill failed: %v", err)
+	}
+	backup, err := ks.ExportPEM("site")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(public, siteidentity.BindingPath)
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		t.Fatal(err)
+	}
+	other := siteKeys{ed: ed}
+	if err := other.generateIdentity(); err != nil {
+		t.Fatal(err)
+	}
+	for _, invalid := range [][]byte{nil, []byte("bad"), make([]byte, 16385), other.binding} {
+		if err := os.WriteFile(path, invalid, 0644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ks.EnsureSite("site", name, public); err == nil {
+			t.Fatal("accepted invalid or conflicting public binding")
+		}
+		if err := ks.RestoreSite("new", name, public, backup); err == nil || ks.Has("new") {
+			t.Fatal("installed keys despite invalid or conflicting public binding")
+		}
+	}
+	if err := os.WriteFile(path, binding, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := ks.removeIdentity("site"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ks.EnsureSite("site", name, public); err == nil {
+		t.Fatal("generated a key for an already-bound site")
+	}
+	if stored, err := ks.StoredBinding("site"); err != nil || stored != nil {
+		t.Fatal("failed migration wrote a replacement key")
+	}
+	if err := ks.RestoreSite("site", name, public, legacy); err == nil {
+		t.Fatal("accepted legacy backup after binding")
+	}
+	if err := ks.RestoreSite("site", name, public, backup); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ks.EnsureSite("site", name, public); err != nil || !bytes.Equal(got, binding) {
+		t.Fatalf("failed to recover original identity: %v", err)
+	}
+}
