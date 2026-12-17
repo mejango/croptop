@@ -121,7 +121,42 @@ function stage() {
       await close();
     }
     for (const width of [1200, 375]) {
-      await p.setViewportSize({ width, height: 860 });
+      await p.setViewportSize({ width, height: 1550 });
+      await card('documents').click();
+      const doc = modal.locator('.ct-document');
+      const flow = doc.locator('.ct-spec-flow');
+      await flow.waitFor();
+      await p.waitForTimeout(350);
+      const center = async (item) => {
+        await item.evaluate(n=>n.scrollIntoView({block:'center',behavior:'instant'}));
+        await p.waitForTimeout(350);
+      };
+      await center(flow);
+      assert(
+        await flow.locator('li').evaluateAll((items) =>
+          items.every((item) => {
+            const mark = getComputedStyle(item, '::before');
+            return (
+              mark.boxShadow === 'none' &&
+              (item.matches('.ct-spec-step,:last-child') ? mark.backgroundColor === 'rgba(0, 0, 0, 0)' : true)
+            );
+          }),
+        ),
+      );
+      assert.equal(
+        await doc
+          .locator('pre code')
+          .first()
+          .evaluate((n) => getComputedStyle(n).backgroundColor),
+        'rgba(0, 0, 0, 0)',
+      );
+      await flow.screenshot({ path: out + '/flow' + width + '.png' });
+      await center(doc.locator('pre').first());
+      await doc
+        .locator('pre')
+        .first()
+        .screenshot({ path: out + '/code' + width + '.png' });
+      await close();
       for (const k of ['writing', 'start']) {
         await card(k).click();
         const el = modal.locator('[data-demo="' + k + '"]');
@@ -132,6 +167,19 @@ function stage() {
         await panel.screenshot({ path: out + '/' + k + width + '.png' });
         assert(await el.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), 'overflow ' + k);
         if (k === 'writing') await el.screenshot({ path: out + '/poem' + width + '.png' });
+        if (k === 'start') {
+          const grid = modal.locator('.ct-download-grid');
+          await grid.waitFor();
+          await grid.locator('img').evaluateAll(async (images) => {
+            if (images.length !== 3) throw Error('expected three platform photos');
+            await Promise.all(images.map((img) => img.decode()));
+          });
+          await center(grid);
+          await grid.screenshot({ path: out + '/downloads' + width + '.png' });
+          assert(await grid.evaluate((n) => n.scrollWidth <= n.clientWidth + 1));
+          await grid.locator('[data-format=rpm]').click();
+          assert.match(await grid.locator('[data-os=linux] a').getAttribute('href'), /amd64\.rpm$/);
+        }
         await close();
       }
     }
