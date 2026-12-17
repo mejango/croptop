@@ -345,3 +345,12 @@ func TestFeedEmptyResultsAreArrays(t *testing.T) {
 		t.Errorf("selected site with only pages should have an empty feed: %+v", items)
 	}
 }
+
+func TestFeedVerifiedMove(t *testing.T) {
+	s, handler := feedTestServer(t)
+	saveFeedFollowing(t, s, follow.Entry{IPNS: "k51old", Name: "old.eth", MovedTo: "k51new"}, "Current title", render.PublicPost{ID: "remote", Created: 10})
+	got := getFeed(t, handler, "?ipns=k51old")
+	if len(got) != 1 || got[0].Site != "Current title (moved)" || got[0].Link != "/f/k51old/remote/" || got[0].URL != "https://k51new.eth.sucks/remote/" {
+		t.Fatalf("expected stable local link and updated public address: %+v", got)
+	}
+}

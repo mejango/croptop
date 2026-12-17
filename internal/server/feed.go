@@ -136,8 +136,10 @@ func (s *Server) feed(w http.ResponseWriter, r *http.Request) {
 			if json.Unmarshal(data, &source) != nil {
 				source = store.Site{}
 			}
-			source.IPNS = entry.IPNS
-			if source.Domain == nil && strings.HasSuffix(entry.Name, ".eth") {
+			source.IPNS = entry.CurrentIPNS()
+			if entry.MovedTo != "" {
+				name += " (moved)"
+			} else if source.Domain == nil && strings.HasSuffix(entry.Name, ".eth") {
 				domain := entry.Name
 				source.Domain = &domain
 			}

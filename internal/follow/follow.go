@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
@@ -17,17 +19,43 @@ import (
 
 	"github.com/mejango/croptop/internal/ipfs"
 	"github.com/mejango/croptop/internal/publish"
+	"github.com/mejango/croptop/internal/siteidentity"
 	"github.com/mejango/croptop/internal/store"
 )
 
 type Entry struct {
-	Name    string          `json:"name"`  // what the user typed: an ENS name or IPNS name
-	IPNS    string          `json:"ipns"`  // resolved IPNS name, the folder key
-	CID     string          `json:"cid"`   // last fetched root
-	Title   string          `json:"title"` // planet.json name
+	Name    string          `json:"name"`              // what the user typed: an ENS name or IPNS name
+	IPNS    string          `json:"ipns"`              // resolved IPNS name, the folder key
+	MovedTo string          `json:"movedTo,omitempty"` // current verified address, without changing local links
+	CID     string          `json:"cid"`               // last fetched root
+	Title   string          `json:"title"`             // planet.json name
 	Checked store.AppleTime `json:"checked"`
 	Changed store.AppleTime `json:"changed"`
 	Error   string          `json:"error,omitempty"` // last refresh problem, cleared on success
+}
+
+// Keep verification material on disk and out of list/feed API responses.
+type subscription struct {
+	Entry
+	Binding  []byte    `json:"binding,omitempty"`
+	Moves    []receipt `json:"moves,omitempty"`
+	Conflict bool      `json:"conflict,omitempty"`
+}
+
+// Keep the first verified statement even if fetching its destination fails.
+type receipt struct {
+	From      string
+	CID       string
+	Binding   []byte
+	Statement []byte
+	Hosted    bool
+}
+
+func (e Entry) CurrentIPNS() string {
+	if e.MovedTo != "" {
+		return e.MovedTo
+	}
+	return e.IPNS
 }
 
 type Store struct {
@@ -35,7 +63,8 @@ type Store struct {
 	Engine ipfs.Engine
 	Log    func(string)
 
-	mu sync.Mutex
+	mu        sync.Mutex
+	transport http.RoundTripper
 }
 
 func (s *Store) log(format string, a ...any) {
@@ -51,23 +80,49 @@ func (s *Store) entryPath(ipns string) string {
 }
 
 func (s *Store) Get(ipns string) (*Entry, error) {
+	e, err := s.load(ipns)
+	if err != nil {
+		return nil, err
+	}
+	return &e.Entry, nil
+}
+
+func (s *Store) load(ipns string) (*subscription, error) {
+	if !filepath.IsLocal(ipns) || filepath.Base(ipns) != ipns || ipns == "." {
+		return nil, errors.New("invalid subscription")
+	}
 	b, err := os.ReadFile(s.entryPath(ipns))
 	if err != nil {
 		return nil, err
 	}
-	var e Entry
+	var e subscription
 	if err := json.Unmarshal(b, &e); err != nil {
 		return nil, err
+	}
+	if e.IPNS != ipns {
+		return nil, errors.New("subscription address mismatch")
 	}
 	return &e, nil
 }
 
-func (s *Store) save(e *Entry) error {
+func (s *Store) save(e *subscription) error {
 	if err := os.MkdirAll(s.dir(e.IPNS), 0o755); err != nil {
 		return err
 	}
 	b, _ := json.MarshalIndent(e, "", "  ")
-	return os.WriteFile(s.entryPath(e.IPNS), append(b, '\n'), 0o644)
+	tmp, err := os.CreateTemp(s.dir(e.IPNS), ".follow-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	_, writeErr := tmp.Write(append(b, '\n'))
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if writeErr != nil {
+		return writeErr
+	}
+	return os.Rename(tmp.Name(), s.entryPath(e.IPNS))
 }
 
 func (s *Store) List() ([]*Entry, error) {
@@ -95,7 +150,7 @@ func (s *Store) Follow(ctx context.Context, name string) (*Entry, error) {
 		return nil, errors.New("name is required")
 	}
 	ipns := name
-	if !strings.HasPrefix(name, "k51") {
+	if !strings.HasPrefix(name, "k51") || strings.Contains(name, ".") {
 		resolved, err := s.Engine.Resolve(ctx, "/ipns/"+name)
 		if err != nil {
 			return nil, fmt.Errorf("resolve %s: %w", name, err)
@@ -105,14 +160,18 @@ func (s *Store) Follow(ctx context.Context, name string) (*Entry, error) {
 		}
 		ipns = strings.TrimPrefix(resolved, "/ipns/")
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if e, err := s.Get(ipns); err == nil {
 		return e, nil // already following
+	} else if !os.IsNotExist(err) {
+		return nil, err
 	}
-	e := &Entry{Name: name, IPNS: ipns}
+	e := &subscription{Entry: Entry{Name: name, IPNS: ipns}}
 	if err := s.save(e); err != nil {
 		return nil, err
 	}
-	if _, err := s.Refresh(ctx, ipns); err != nil {
+	if _, err := s.refresh(ctx, e); err != nil {
 		os.RemoveAll(s.dir(ipns))
 		return nil, err
 	}
@@ -123,59 +182,269 @@ func (s *Store) Follow(ctx context.Context, name string) (*Entry, error) {
 func (s *Store) Refresh(ctx context.Context, ipns string) (changed bool, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	e, err := s.Get(ipns)
+	e, err := s.load(ipns)
 	if err != nil {
 		return false, err
 	}
 	return s.refresh(ctx, e)
 }
 
-func (s *Store) refresh(ctx context.Context, e *Entry) (changed bool, err error) {
-	ipns := e.IPNS
+func (s *Store) refresh(ctx context.Context, e *subscription) (changed bool, err error) {
 	defer func() {
+		if changed {
+			return
+		} // install already committed the new pin with the copy.
 		e.Checked = store.Now()
+		e.Error = ""
 		if err != nil {
 			e.Error = err.Error()
-		} else {
-			e.Error = ""
 		}
-		s.save(e)
+		if saveErr := s.save(e); saveErr != nil {
+			err = errors.Join(err, saveErr)
+		}
 	}()
-	rec, err := s.Engine.NetworkRecord(ctx, ipns)
-	if err != nil {
-		return false, fmt.Errorf("resolve: %w", err)
+	if e.Conflict {
+		return false, errConflict
 	}
-	cid := strings.TrimPrefix(rec.Value, "/ipfs/")
-	if cid == e.CID {
-		if _, statErr := os.Stat(filepath.Join(s.SiteDir(ipns), "planet.json")); statErr == nil {
-			s.Engine.Provide(ctx, cid)
-			return false, nil
-		}
-	}
-	tmp := filepath.Join(s.dir(ipns), "site.new")
-	os.RemoveAll(tmp)
-	if err := publish.FetchSite(ctx, s.Engine, ipns, cid, tmp, s.log); err != nil {
+	tmp := filepath.Join(s.dir(e.IPNS), "site.new")
+	defer os.RemoveAll(tmp)
+	if err := s.checkHistory(ctx, e, tmp); err != nil {
 		return false, err
 	}
-	return s.install(ctx, e, tmp, cid)
+	current, pin := e.CurrentIPNS(), e.Binding
+	// A previously accepted move remains authoritative even after its
+	// source expires. Retry the final destination with its signed pin.
+	if e.hasMove(current) {
+		last := e.Moves[len(e.Moves)-1]
+		move, err := siteidentity.VerifySuccession(last.From, last.Binding, last.Statement)
+		if err != nil {
+			return false, err
+		}
+		current, pin = move.To, move.ToBinding
+	}
+	for {
+		rec, err := s.Engine.NetworkRecord(ctx, current)
+		if err != nil {
+			return false, fmt.Errorf("resolve: %w", err)
+		}
+		cid := strings.TrimPrefix(rec.Value, "/ipfs/")
+		if current == e.CurrentIPNS() && cid == e.CID {
+			if _, statErr := os.Stat(filepath.Join(s.SiteDir(e.IPNS), "planet.json")); statErr == nil {
+				s.Engine.Provide(ctx, cid)
+				return false, nil
+			}
+		}
+		if err := os.RemoveAll(tmp); err != nil {
+			return false, err
+		}
+		if err := publish.FetchSite(ctx, s.Engine, current, cid, tmp, s.log); err != nil {
+			return false, err
+		}
+		binding, err := readStatement(tmp, siteidentity.BindingPath)
+		if err != nil {
+			return false, err
+		}
+		if err := siteidentity.CheckBinding(current, pin, binding); err != nil {
+			return false, fmt.Errorf("verify site binding: %w", err)
+		}
+		statement, err := readStatement(tmp, siteidentity.SuccessionPath)
+		if err != nil {
+			return false, err
+		}
+		if statement == nil {
+			return s.install(ctx, e, tmp, cid, current, binding)
+		}
+		if len(pin) == 0 || !siteidentity.SameBinding(current, pin, binding) {
+			return false, errors.New("a move must use the previously saved site key")
+		}
+		move, err := siteidentity.VerifySuccession(current, pin, statement)
+		if err != nil {
+			return false, fmt.Errorf("verify move: %w", err)
+		}
+		if e.hasMove(move.To) || move.To == current {
+			return false, errors.New("circular site move")
+		}
+		if saved, err := s.load(move.To); err == nil {
+			if err := siteidentity.CheckBinding(move.To, saved.Binding, move.ToBinding); err != nil {
+				return false, err
+			}
+		} else if !os.IsNotExist(err) {
+			return false, err
+		}
+		if len(e.Moves) >= 16 {
+			return false, errors.New("too many site moves")
+		}
+		m := receipt{From: current, CID: cid, Binding: pin, Statement: statement}
+		if current == e.CurrentIPNS() {
+			m.Hosted = hostedOnCropTop(s.SiteDir(e.IPNS))
+		}
+		e.Moves = append(e.Moves, m)
+		if m.Hosted && s.hostConflict(ctx, m) {
+			e.Conflict = true
+			return false, errConflict
+		}
+		if err := s.save(e); err != nil {
+			return false, err
+		}
+		current, pin = move.To, move.ToBinding
+	}
 }
 
-func (s *Store) install(ctx context.Context, e *Entry, tmp, cid string) (bool, error) {
+var errConflict = errors.New("conflicting signed site moves detected; automatic updates stopped")
+
+func (e *subscription) hasMove(name string) bool {
+	for _, m := range e.Moves {
+		if m.From == name {
+			return true
+		}
+	}
+	return false
+}
+
+// Retired names can expire. Only another verified, contradictory statement
+// can stop a subscription to an already verified destination.
+func (s *Store) checkHistory(ctx context.Context, e *subscription, tmp string) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	for _, m := range e.Moves {
+		if m.Hosted && s.hostConflict(ctx, m) {
+			e.Conflict = true
+			return errConflict
+		}
+		rec, err := s.Engine.NetworkRecord(ctx, m.From)
+		if err != nil || rec.Value == "/ipfs/"+m.CID {
+			continue
+		}
+		if err := os.RemoveAll(tmp); err != nil {
+			return err
+		}
+		if err := publish.FetchSite(ctx, s.Engine, m.From, strings.TrimPrefix(rec.Value, "/ipfs/"), tmp, s.log); err != nil {
+			continue
+		}
+		raw, err := readStatement(tmp, siteidentity.SuccessionPath)
+		if err != nil || raw == nil {
+			continue
+		}
+		if m.conflicts(raw) {
+			e.Conflict = true
+			return errConflict
+		}
+	}
+	return nil
+}
+
+func (m receipt) conflicts(raw []byte) bool {
+	other, err := siteidentity.VerifySuccession(m.From, m.Binding, raw)
+	if err != nil {
+		return false
+	}
+	first, err := siteidentity.VerifySuccession(m.From, m.Binding, m.Statement)
+	return err == nil && (first.To != other.To || !siteidentity.SameBinding(first.To, first.ToBinding, other.ToBinding))
+}
+
+// Only consult crop.top for a previously saved site explicitly hosted there.
+// Never send requests to a host URL supplied by a remote site.
+func hostedOnCropTop(dir string) bool {
+	b, err := os.ReadFile(filepath.Join(dir, "planet.json"))
+	var site store.Site
+	return err == nil && json.Unmarshal(b, &site) == nil && site.HostingEnabled() && publish.HostOf(&site) == publish.DefaultHost
+}
+
+func (s *Store) hostConflict(ctx context.Context, m receipt) bool {
+	client := http.Client{Timeout: 3 * time.Second, Transport: s.transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, publish.DefaultHost+"/v0/host/keys/"+m.From+"/succession", nil)
+	if err != nil {
+		return false
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusConflict {
+		return true
+	}
+	if resp.StatusCode != http.StatusOK {
+		return false
+	}
+	raw, err := statementBytes(resp.Body)
+	return err == nil && m.conflicts(raw)
+}
+
+func readStatement(dir, path string) ([]byte, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	f, err := root.Open(path)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return statementBytes(f)
+}
+
+func statementBytes(f io.Reader) ([]byte, error) {
+	const limit = 32 << 10
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) == 0 || len(data) > limit {
+		return nil, errors.New("invalid site identity statement size")
+	}
+	return data, nil
+}
+
+func (s *Store) install(ctx context.Context, e *subscription, tmp, cid, current string, binding []byte) (bool, error) {
 	ipns := e.IPNS
 	title := e.Title
-	if b, err := os.ReadFile(filepath.Join(tmp, "planet.json")); err == nil {
-		var pj struct {
-			Name string `json:"name"`
-		}
-		if json.Unmarshal(b, &pj) == nil && pj.Name != "" {
-			title = pj.Name
-		}
-	}
-	os.RemoveAll(s.SiteDir(ipns))
-	if err := os.Rename(tmp, s.SiteDir(ipns)); err != nil {
+	b, err := os.ReadFile(filepath.Join(tmp, "planet.json"))
+	if err != nil {
 		return false, err
 	}
-	e.CID, e.Title, e.Changed = cid, title, store.Now()
+	var pj *struct {
+		Name string `json:"name"`
+	}
+	if json.Unmarshal(b, &pj) != nil || pj == nil {
+		return false, errors.New("invalid planet.json")
+	}
+	if pj.Name != "" {
+		title = pj.Name
+	}
+	previous := filepath.Join(s.dir(ipns), "site.previous")
+	if err := os.RemoveAll(previous); err != nil {
+		return false, err
+	}
+	if err := os.Rename(s.SiteDir(ipns), previous); err != nil && !os.IsNotExist(err) {
+		return false, err
+	}
+	if err := os.Rename(tmp, s.SiteDir(ipns)); err != nil {
+		os.Rename(previous, s.SiteDir(ipns))
+		return false, err
+	}
+	next := *e
+	next.Binding = binding
+	if current != ipns {
+		next.MovedTo = current
+	}
+	next.CID, next.Title, next.Changed = cid, title, store.Now()
+	next.Checked, next.Error = next.Changed, ""
+	if err := s.save(&next); err != nil {
+		if restoreErr := os.Rename(s.SiteDir(ipns), tmp); restoreErr != nil {
+			return false, errors.Join(err, restoreErr)
+		}
+		if restoreErr := os.Rename(previous, s.SiteDir(ipns)); restoreErr != nil && !os.IsNotExist(restoreErr) {
+			return false, errors.Join(err, restoreErr)
+		}
+		return false, err
+	}
+	*e = next
+	defer os.RemoveAll(previous)
 	if err := s.Engine.Provide(ctx, cid); err != nil {
 		s.log("provide %s: %v", title, err)
 	}
@@ -184,6 +453,8 @@ func (s *Store) install(ctx context.Context, e *Entry, tmp, cid string) (bool, e
 }
 
 func (s *Store) Unfollow(ipns string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if _, err := s.Get(ipns); err != nil {
 		return fmt.Errorf("not following %s", ipns)
 	}
