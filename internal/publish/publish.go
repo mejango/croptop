@@ -416,12 +416,16 @@ func (p *Publisher) rendersTo(ctx context.Context, siteID, c string) (bool, erro
 	return got == c, err
 }
 
+// A matching content ID can still need a newer co-signed record.
+func (j *pushJob) needsRecord(e *hostKey) bool {
+	return e.Bound && e.Sequence < j.seq && ipfs.HasIPNSProof(j.rec)
+}
+
 // pushVersion sends a version the network already has to the site's host:
 // only what changed when the host holds one of this machine's versions,
-// otherwise every file. An upload cut short resumes where it stopped. A
-// version the host already holds is done, and so is one this machine has
-// published past since; one that the host holds a version published elsewhere
-// instead of is errSuperseded, whatever the sequences.
+// otherwise every file. Resume interrupted uploads and skip superseded local
+// versions. A version published elsewhere returns errSuperseded regardless
+// of sequence.
 func (p *Publisher) pushVersion(ctx context.Context, j *pushJob) error {
 	site, err := p.hostedSite(j.site)
 	if err != nil {
@@ -447,7 +451,7 @@ func (p *Publisher) pushVersion(ctx context.Context, j *pushJob) error {
 		case err != nil:
 			return false, nil
 		case e.CID == j.cid:
-			return true, nil
+			return !j.needsRecord(e), nil
 		case !ownVersion(site, e.CID), rememberedAfter(site, e.CID, j.cid):
 			// published elsewhere, or taken in after this version was made: going
 			// over it would drop what it added
@@ -493,6 +497,12 @@ func (p *Publisher) pushChangesOrAll(ctx context.Context, j *pushJob) error {
 		return p.pushWhole(ctx, j)
 	case err != nil:
 		return err
+	case e.CID == j.cid:
+		// Never construct a manifest that carries files from itself.
+		if !j.needsRecord(e) {
+			return nil
+		}
+		return p.pushDir(ctx, site, site.ID, j.cid, j.seq, pushSpec{Parent: e.CID, Record: j.rec, RecordOnly: true})
 	case !e.AcceptsManifest:
 		return p.pushWhole(ctx, j)
 	}
@@ -760,6 +770,21 @@ func (p *Publisher) CatchUp(ctx context.Context, siteID string) error {
 	cancel()
 	last := *site.LastPublishedCID
 	switch {
+	case err == nil && e.Bound && e.CID == last && e.Sequence < site.IPNSSequence && len(site.Raw[coSignedKey]) != 0:
+		// Recover a missed record-only push after restart, including a renewal.
+		binding, err := p.Node.Keystore().StoredBinding(site.ID)
+		if err != nil {
+			return err
+		}
+		if err := site.CheckPublishedBinding(binding); err != nil {
+			return err
+		}
+		rec := p.signFor(site.ID, last, site.IPNSSequence)
+		if !ipfs.HasIPNSProof(rec) {
+			return errors.New("cannot restore co-signed IPNS record")
+		}
+		p.queuePush(site, last, site.IPNSSequence, rec)
+		return nil
 	case errors.Is(err, errNoVersion), err == nil && e.CID != last && ownVersion(site, e.CID):
 		// the host is behind this machine: an upload was cut short (the app quit,
 		// the laptop slept) or never made; send it, resuming what the host holds.

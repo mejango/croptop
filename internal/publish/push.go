@@ -110,6 +110,7 @@ var (
 // version's own blocks, so an upload sends exactly that version even if the
 // site is rendered again while it runs.
 type pushSpec struct {
+	RecordOnly    bool // advance an existing bound head without uploading its files
 	Succession    []byte
 	Parent        string             // the version the host must still hold for the push to apply
 	Files         []string           // the version's files to send; nil sends them all
@@ -474,6 +475,29 @@ func (p *Publisher) pushDir(ctx context.Context, site *store.Site, key, cid stri
 			return "", errors.New(msg) // later, not never
 		}
 		return "", &hostRefusal{msg}
+	}
+	if spec.RecordOnly {
+		if err := site.CheckPublishedBinding(binding); err != nil {
+			return err
+		}
+		head, err := ipfs.VerifyExperimentalIPNS(site.IPNS, binding, rec, ipfs.PQHead{})
+		if err != nil || head.CID != cid || head.Sequence != seq {
+			return errors.New("cannot refresh host without a matching co-signed IPNS record")
+		}
+		req, err := http.NewRequestWithContext(ctx, "POST", base+"/v0/host/push", nil)
+		if err != nil {
+			return err
+		}
+		req.Header.Set("X-Croptop-Record-Only", "1")
+		if err := sign(req); err != nil {
+			return err
+		}
+		resp, err := sendWatched(req)
+		if err != nil {
+			return err
+		}
+		_, err = answer(resp, "refresh hosted IPNS record")
+		return err
 	}
 	var blocks map[string][]byte
 	if bs, ok := p.Node.(interface {

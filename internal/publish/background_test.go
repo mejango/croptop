@@ -450,6 +450,56 @@ func (r *changesRig) verifyCoSigned(t *testing.T, raw []byte) ipfs.PQHead {
 	return head
 }
 
+func TestHostedRecordAdvancesWithoutFileUpload(t *testing.T) {
+	r := newChangesRig(t)
+	ctx := t.Context()
+	first := r.verifyCoSigned(t, r.laptop.Record(fixtureID))
+	r.reset()
+	if err := r.p.Keepalive(ctx, fixtureID); err != nil {
+		t.Fatal(err)
+	}
+	next := r.verifyCoSigned(t, r.laptop.Record(fixtureID))
+	j := r.job(next.CID, next.Sequence)
+	j.rec = r.laptop.Record(fixtureID)
+	if err := r.p.pushVersion(ctx, j); err != nil {
+		t.Fatal(err)
+	}
+	check := func(want ipfs.PQHead) {
+		t.Helper()
+		e, err := r.entry()
+		if err != nil || !e.Bound || e.CID != first.CID || e.Sequence != want.Sequence {
+			t.Fatalf("host has %+v, want %+v: %v", e, want, err)
+		}
+		raw, status, err := httpGet(ctx, r.srv.URL+routingPath(r.ipns, e.CID, e.Sequence))
+		if err != nil || status != 200 {
+			t.Fatalf("record %d: %v", status, err)
+		}
+		r.verifyCoSigned(t, raw)
+		if sent, manifests := r.counts(); sent != 0 || manifests != 0 {
+			t.Fatalf("uploaded %d bytes, %d manifests", sent, manifests)
+		}
+	}
+	check(next)
+	// Miss the next upload. The periodic check must recover it and ignore
+	// an older queued push arriving afterwards.
+	if err := r.p.Keepalive(ctx, fixtureID); err != nil {
+		t.Fatal(err)
+	}
+	latest := r.verifyCoSigned(t, r.laptop.Record(fixtureID))
+	if err := r.p.CatchUp(ctx, fixtureID); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "record-only catch-up", func() bool {
+		r.p.pushMu.Lock()
+		defer r.p.pushMu.Unlock()
+		return !r.p.pushing[fixtureID]
+	})
+	if err := r.p.pushVersion(ctx, j); err != nil {
+		t.Fatal(err)
+	}
+	check(latest)
+}
+
 func TestPublishAndRenewCoSigned(t *testing.T) {
 	r := newChangesRig(t)
 	first := r.verifyCoSigned(t, r.laptop.Record(fixtureID))
