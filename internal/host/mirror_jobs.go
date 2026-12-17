@@ -15,7 +15,6 @@ import (
 
 	"github.com/ipfs/go-cid"
 	"github.com/mejango/croptop/internal/atomicfile"
-	"github.com/mejango/croptop/internal/ipfs"
 )
 
 const (
@@ -146,12 +145,8 @@ func (h *Host) enqueueMirror(j *mirrorJob) (int, error) {
 		j.Files[i] = rel
 	}
 	if len(j.Record) > 0 {
-		if err := ipfs.ValidateRecord(j.IPNS, j.Record); err != nil {
-			return 400, errors.New("invalid mirror record")
-		}
-		root, seq, err := signedMirrorHead(j.Record)
-		if err != nil || root != j.CID || seq != j.Sequence {
-			return 400, errors.New("record does not match signed version")
+		if err := checkHead(j.IPNS, j.CID, j.Sequence, j.Record); err != nil {
+			return 400, err
 		}
 	}
 	h.mu.Lock()

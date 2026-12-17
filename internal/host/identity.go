@@ -106,20 +106,15 @@ func authorized(name, domain string, msg, sig, binding, pq []byte) bool {
 
 // A routing record is optional. If relayed, it must describe exactly the
 // head authorized by both keys, even when a valid older record is available.
-func matchesHead(name, cid string, seq uint64, raw []byte) bool {
-	if ipfs.ValidateRecord(name, raw) != nil {
-		return false
+func checkHead(name, cid string, seq uint64, raw []byte) error {
+	if err := ipfs.ValidateRecord(name, raw); err != nil {
+		return errors.New("invalid mirror record")
 	}
-	rec, err := ipns.UnmarshalRecord(raw)
-	if err != nil {
-		return false
+	root, n, err := signedMirrorHead(raw)
+	if err != nil || root != cid || n != seq {
+		return errors.New("record does not match signed version")
 	}
-	n, err := rec.Sequence()
-	if err != nil || n != seq {
-		return false
-	}
-	v, err := rec.Value()
-	return err == nil && v.String() == "/ipfs/"+cid
+	return nil
 }
 
 type pushProof struct{ binding, succession []byte }

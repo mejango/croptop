@@ -728,7 +728,7 @@ func (h *Host) authorizePush(w http.ResponseWriter, r *http.Request) (string, st
 	var rec []byte
 	if b64 := r.Header.Get("X-Croptop-Record"); b64 != "" {
 		rec, err = base64.StdEncoding.DecodeString(b64)
-		if len(proof.binding) > 0 && (err != nil || !matchesHead(ipnsName, c, seq, rec)) {
+		if len(proof.binding) > 0 && (err != nil || checkHead(ipnsName, c, seq, rec) != nil) {
 			http.Error(w, "record does not match authorized head", 403)
 			return "", "", 0, nil, pushProof{}, false
 		}
