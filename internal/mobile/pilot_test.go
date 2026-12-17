@@ -159,6 +159,9 @@ func TestPilotAllowlistRejectsBeforeFetchingPublishedState(t *testing.T) {
 	f := newServiceFixture(t, func(s *Server) {
 		s.AllowSites = []string{s.Publisher.(*fakePublisher).site.IPNS}
 	})
+	f.publisher.mu.Lock()
+	before := f.publisher.inspections
+	f.publisher.mu.Unlock()
 	w := f.request(t, "POST", "/challenge", map[string]string{"ipns": other.name}, "")
 	requireStatus(t, w, 403)
 	if !strings.Contains(w.Body.String(), "site_not_allowed") {
@@ -180,8 +183,8 @@ func TestPilotAllowlistRejectsBeforeFetchingPublishedState(t *testing.T) {
 	requireStatus(t, w, 403)
 	f.publisher.mu.Lock()
 	defer f.publisher.mu.Unlock()
-	if f.publisher.inspections != 0 {
-		t.Fatalf("denied requests fetched published state %d times", f.publisher.inspections)
+	if f.publisher.inspections != before {
+		t.Fatalf("denied requests fetched published state %d times", f.publisher.inspections-before)
 	}
 }
 

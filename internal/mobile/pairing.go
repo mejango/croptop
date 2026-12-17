@@ -73,7 +73,7 @@ func pairingError(w http.ResponseWriter, status int, code, message string) {
 }
 
 func pairingDecode(w http.ResponseWriter, r *http.Request, out any) bool {
-	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	r.Body = http.MaxBytesReader(w, r.Body, 32<<10)
 	d := json.NewDecoder(r.Body)
 	d.DisallowUnknownFields()
 	if err := d.Decode(out); err != nil {
@@ -240,7 +240,7 @@ func (p *PairingRelay) apply(method string, parts []string, ipns, capability str
 		}
 		nonce, ne := base64.StdEncoding.DecodeString(in.Nonce)
 		ciphertext, ce := base64.StdEncoding.DecodeString(in.Ciphertext)
-		if ne != nil || ce != nil || len(nonce) != 12 || len(ciphertext) < 17 || len(ciphertext) > 2048 {
+		if ne != nil || ce != nil || len(nonce) != 12 || len(ciphertext) < 17 || len(ciphertext) > 16<<10 {
 			fail(400, "pairing_envelope", "Invalid encrypted connection.")
 			return
 		}

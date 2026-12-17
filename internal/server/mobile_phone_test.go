@@ -172,7 +172,7 @@ func TestPhonePairingConfirmationEncryptsAndQRIsPrivate(t *testing.T) {
 	if w.Code != 200 || len(completionBodies) != 1 {
 		t.Fatalf("confirm %d %s", w.Code, w.Body)
 	}
-	if bytes.Contains(completionBodies[0], []byte("PRIVATE KEY")) || bytes.Contains(completionBodies[0], []byte("pem")) {
+	if bytes.Contains(completionBodies[0], []byte("PRIVATE KEY")) || bytes.Contains(completionBodies[0], []byte(`"pem":`)) {
 		t.Fatal("plaintext key sent to service")
 	}
 	envelope := consume()

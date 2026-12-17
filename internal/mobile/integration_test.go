@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/json"
@@ -190,6 +191,20 @@ func TestMobilePublicationWithRealHostAndRestartRecovery(t *testing.T) {
 	if err := desktop.Push(ctx, site, base, 5); err != nil {
 		t.Fatal(err)
 	}
+	backup, err := laptop.Keystore().ExportPEM(siteID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rest := pem.Decode(backup)
+	pqBlock, rest := pem.Decode(rest)
+	binding, rest := pem.Decode(rest)
+	if pqBlock == nil || binding == nil || binding.Type != "CROPTOP BINDING" || len(rest) != 0 {
+		t.Fatal("incomplete phone identity")
+	}
+	pq, err := x509.ParsePKCS8PrivateKey(pqBlock.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
 	// Posting below must remain independent of the desktop and its blockstore.
 	if err := laptop.Stop(); err != nil {
 		t.Fatal(err)
@@ -207,7 +222,7 @@ func TestMobilePublicationWithRealHostAndRestartRecovery(t *testing.T) {
 	}
 	inspectionErrors := make(chan error, 16)
 	server := &Server{Publisher: observedPostInspection{NewPrivatePublisher(backend, available), inspectionErrors}, DataDir: t.TempDir(), Origin: "https://app.crop.top", HostURL: hostServer.URL, Templates: available, Enabled: true, RequireHostedSite: true, MaxOpenOperations: 20}
-	f := &serviceFixture{server: server, handler: server.Handler(), key: deviceKey, name: name}
+	f := &serviceFixture{server: server, handler: server.Handler(), key: deviceKey, name: name, pq: pq.(*mldsa.PrivateKey), binding: binding.Bytes}
 	if err := server.Init(); err != nil {
 		t.Fatal(err)
 	}

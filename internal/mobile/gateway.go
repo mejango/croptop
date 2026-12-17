@@ -80,7 +80,7 @@ func MobileAsset(path string) (string, bool) {
 		return "index.html", true
 	}
 	switch path {
-	case "/index.html", "/app.js", "/style.css", "/protocol.js", "/storage.js", "/pairing.js", "/kem-worker.js", "/kem.bin", "/manifest.webmanifest", "/sw.js", "/icon.svg":
+	case "/index.html", "/app.js", "/style.css", "/protocol.js", "/storage.js", "/pairing.js", "/site-identity.js", "/kem-worker.js", "/kem.bin", "/manifest.webmanifest", "/sw.js", "/icon.svg":
 		return path[1:], true
 	}
 	return "", false

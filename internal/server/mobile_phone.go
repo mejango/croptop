@@ -21,6 +21,7 @@ import (
 	"github.com/mejango/croptop/internal/mobile"
 	"github.com/mejango/croptop/internal/publish"
 	"github.com/mejango/croptop/internal/render"
+	"github.com/mejango/croptop/internal/siteidentity"
 	"github.com/mejango/croptop/internal/store"
 	qrcode "github.com/skip2/go-qrcode"
 )
@@ -194,14 +195,24 @@ func (s *Server) phoneSession(ctx context.Context, site *store.Site) (string, er
 	if _, err := s.currentPhoneSite(ctx, site, site.HostingEnabled()); err != nil {
 		return "", err
 	}
-	signature, err := s.Node.Keystore().Sign(site.ID, []byte(expected))
+	ks := s.Node.Keystore()
+	binding, err := ks.EnsureSite(site.ID, site.IPNS, s.Store.PublicDir(site.ID))
+	if err != nil {
+		return "", err
+	}
+	msg := siteidentity.Authorization(binding, []byte(expected))
+	sigPQ, err := ks.SignMLDSA(site.ID, siteidentity.SessionDomain, msg)
+	if err != nil {
+		return "", err
+	}
+	signature, err := ks.Sign(site.ID, msg)
 	if err != nil {
 		return "", err
 	}
 	var session struct {
 		Token string `json:"token"`
 	}
-	if err := s.phoneAPI(ctx, "POST", "/session", "", map[string]string{"id": challenge.ID, "signature": base64.StdEncoding.EncodeToString(signature)}, &session); err != nil {
+	if err := s.phoneAPI(ctx, "POST", "/session", "", map[string]any{"id": challenge.ID, "signature": signature, "binding": binding, "sig_mldsa": sigPQ}, &session); err != nil {
 		return "", err
 	}
 	if !phoneOpaqueToken(session.Token) {
@@ -455,7 +466,7 @@ func (s *Server) phoneNeedsPublication(ctx context.Context, site *store.Site) (b
 	if publish.HostOf(head.Site) != publish.DefaultHost {
 		return false, errors.New("The published site's hosting destination differs from the phone service.")
 	}
-	if !head.Site.HostingEnabled() {
+	if !head.Site.HostingEnabled() || head.MissingBinding || len(head.Binding) == 0 {
 		return true, nil
 	}
 	var descriptor render.MobileDescriptor
@@ -752,9 +763,19 @@ func (s *Server) confirmPhoneConnection(w http.ResponseWriter, r *http.Request) 
 		writePhoneProblem(w, err)
 		return
 	}
-	pem, err := s.Node.Keystore().ExportPEM(p.SiteID)
+	ks := s.Node.Keystore()
+	if _, err := ks.EnsureSite(p.SiteID, p.Info.IPNS, s.Store.PublicDir(p.SiteID)); err != nil {
+		writeErr(w, 409, err)
+		return
+	}
+	pem, err := ks.ExportPEM(p.SiteID)
 	if err != nil {
 		writeErr(w, 500, err)
+		return
+	}
+	if len(pem) > 12<<10 {
+		clear(pem)
+		writeErr(w, 500, errors.New("site identity exceeds phone transfer limit"))
 		return
 	}
 	plaintext, err := json.Marshal(map[string]any{"version": 1, "origin": info.Origin, "ipns": info.IPNS, "name": p.Name, "pem": string(pem)})

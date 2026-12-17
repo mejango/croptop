@@ -48,7 +48,7 @@ func TestHybridPairingExchange(t *testing.T) {
 	phoneHostedFixture(t, s, site, func(w http.ResponseWriter, r *http.Request) bool {
 		if strings.HasSuffix(r.URL.Path, "/complete") {
 			data, err := io.ReadAll(r.Body)
-			if err != nil || bytes.Contains(data, []byte("PRIVATE KEY")) || bytes.Contains(data, []byte("pem")) {
+			if err != nil || bytes.Contains(data, []byte("PRIVATE KEY")) || bytes.Contains(data, []byte(`"pem":`)) {
 				t.Error("invalid encrypted relay body")
 			}
 			r.Body = io.NopCloser(bytes.NewReader(data))

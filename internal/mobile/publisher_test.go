@@ -16,6 +16,7 @@ import (
 	"github.com/mejango/croptop/internal/ipfs"
 	"github.com/mejango/croptop/internal/publish"
 	"github.com/mejango/croptop/internal/render"
+	"github.com/mejango/croptop/internal/siteidentity"
 	"github.com/mejango/croptop/internal/store"
 	"github.com/mejango/croptop/templates"
 )
@@ -131,7 +132,12 @@ func TestPrivatePublisherDoesNotExposeDraftBlocks(t *testing.T) {
 	}
 	at := time.Now().Unix()
 	u, _ := url.Parse(srv.URL)
-	sig, err := owner.Keystore().Sign(id, host.PushMessage(u.Hostname(), name, prepared.CID, prepared.Sequence, at))
+	msg := siteidentity.Authorization(prepared.Binding, host.PushMessage(u.Hostname(), name, prepared.CID, prepared.Sequence, at))
+	sig, err := owner.Keystore().Sign(id, msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pq, err := owner.Keystore().SignMLDSA(id, siteidentity.PushDomain, msg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +145,7 @@ func TestPrivatePublisherDoesNotExposeDraftBlocks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	posted, err := private.CommitPreparedPost(ctx, prepared, publish.PostAuthorization{Timestamp: at, Signature: sig, Record: record})
+	posted, err := private.CommitPreparedPost(ctx, prepared, publish.PostAuthorization{Timestamp: at, Signature: sig, Record: record, Binding: prepared.Binding, SignatureMLDSA: pq})
 	if err != nil {
 		t.Fatal(err)
 	}

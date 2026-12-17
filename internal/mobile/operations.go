@@ -1,6 +1,7 @@
 package mobile
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -18,6 +19,7 @@ import (
 	"github.com/mejango/croptop/internal/host"
 	"github.com/mejango/croptop/internal/ipfs"
 	"github.com/mejango/croptop/internal/publish"
+	"github.com/mejango/croptop/internal/siteidentity"
 	"github.com/mejango/croptop/internal/store"
 )
 
@@ -617,6 +619,7 @@ func (s *Server) expireDraft(op *operation) {
 
 func (s *Server) commitHTTP(w http.ResponseWriter, r *http.Request, op *operation) {
 	var body struct {
+		siteProof
 		ProposalID      string `json:"proposalId"`
 		RecordSignature []byte `json:"recordSignature"`
 		PushSignature   []byte `json:"pushSignature"`
@@ -645,7 +648,9 @@ func (s *Server) commitHTTP(w http.ResponseWriter, r *http.Request, op *operatio
 		apiError(w, 409, "signature_expired", "Prepare this retained draft again for a fresh signature.")
 		return
 	}
-	if !ipfs.VerifyIPNS(op.IPNS, op.Proposal.RecordPayload, body.RecordSignature) || !ipfs.VerifyIPNS(op.IPNS, op.Proposal.PushPayload, body.PushSignature) {
+	if !ipfs.VerifyIPNS(op.IPNS, op.Proposal.RecordPayload, body.RecordSignature) ||
+		!body.matches(op.Prepared.Binding, s.auth.Bound[op.IPNS]) ||
+		!body.valid(op.IPNS, siteidentity.PushDomain, op.Proposal.PushPayload, body.PushSignature) {
 		s.mu.Unlock()
 		apiError(w, 401, "invalid_signature", "The publication signatures could not be verified.")
 		return
@@ -675,7 +680,7 @@ func (s *Server) commitHTTP(w http.ResponseWriter, r *http.Request, op *operatio
 		return
 	}
 	prepared := *op.Prepared
-	auth := publish.PostAuthorization{Timestamp: op.Proposal.Time, Signature: body.PushSignature, Record: record}
+	auth := publish.PostAuthorization{Timestamp: op.Proposal.Time, Signature: body.PushSignature, Record: record, Binding: body.Binding, SignatureMLDSA: body.SignatureMLDSA}
 	ctx, cancel := context.WithTimeout(context.Background(), jobTimeout)
 	key := operationKey(op.IPNS, op.ID)
 	active := &job{cancel: cancel}
@@ -694,8 +699,13 @@ func (s *Server) commitHTTP(w http.ResponseWriter, r *http.Request, op *operatio
 			s.fail(op, "connection_disabled", errDisabled.Error())
 			return
 		}
-		if _, err := s.inspect(ctx, op.IPNS); err != nil {
+		head, err := s.inspect(ctx, op.IPNS)
+		if err != nil {
 			s.fail(op, "site_not_ready", err.Error())
+			return
+		}
+		if head.MissingBinding || !bytes.Equal(body.Binding, head.Binding) {
+			s.fail(op, "binding_mismatch", "Site keys changed. Reconnect and prepare this draft again.")
 			return
 		}
 		posted, err := s.Publisher.CommitPreparedPost(ctx, prepared, auth)

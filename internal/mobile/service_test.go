@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
@@ -26,12 +27,15 @@ import (
 	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/mejango/croptop/internal/publish"
 	"github.com/mejango/croptop/internal/render"
+	"github.com/mejango/croptop/internal/siteidentity"
 	"github.com/mejango/croptop/internal/store"
 	"github.com/mejango/croptop/templates"
 	"github.com/multiformats/go-multihash"
 )
 
 type fakePublisher struct {
+	missingBinding                                         bool
+	binding                                                []byte
 	mu                                                     sync.Mutex
 	site                                                   *store.Site
 	head                                                   string
@@ -74,7 +78,7 @@ func (f *fakePublisher) InspectSite(ctx context.Context, host, name string) (pub
 	b, _ := json.Marshal(f.site)
 	var site store.Site
 	_ = json.Unmarshal(b, &site)
-	return publish.SiteSnapshot{Site: &site, CID: f.head, Sequence: f.seq, AcceptsParent: true}, nil
+	return publish.SiteSnapshot{MissingBinding: f.missingBinding, Binding: f.binding, Site: &site, CID: f.head, Sequence: f.seq, AcceptsParent: true}, nil
 }
 func (f *fakePublisher) InspectPost(ctx context.Context, host, name, id string) (*publish.Posted, error) {
 	f.mu.Lock()
@@ -111,7 +115,7 @@ func (f *fakePublisher) PreparePost(ctx context.Context, host, name string, np p
 	b, _ := json.Marshal(f.site)
 	var site store.Site
 	_ = json.Unmarshal(b, &site)
-	return publish.PreparedPost{Site: &site, Parent: f.head, CID: testCID(np.ID + f.head), Sequence: f.seq + 1, PostID: np.ID, URL: host + "/test/" + np.ID + "/", WorkDir: dir, ChangedDir: filepath.Join(dir, "changed")}, nil
+	return publish.PreparedPost{Binding: f.binding, Site: &site, Parent: f.head, CID: testCID(np.ID + f.head), Sequence: f.seq + 1, PostID: np.ID, URL: host + "/test/" + np.ID + "/", WorkDir: dir, ChangedDir: filepath.Join(dir, "changed")}, nil
 }
 func (f *fakePublisher) CommitPreparedPost(ctx context.Context, p publish.PreparedPost, auth publish.PostAuthorization) (publish.Posted, error) {
 	if f.commitStarted != nil {
@@ -155,6 +159,8 @@ func (f *fakePublisher) CommitPreparedPost(ctx context.Context, p publish.Prepar
 }
 
 type serviceFixture struct {
+	binding     []byte
+	pq          *mldsa.PrivateKey
 	server      *Server
 	handler     http.Handler
 	publisher   *fakePublisher
@@ -229,13 +235,34 @@ func decodeOperation(t *testing.T, w *httptest.ResponseRecorder) Operation {
 	return op
 }
 
-func (f *serviceFixture) login(t *testing.T) string {
+func (f *serviceFixture) authorize(t *testing.T, domain string, msg []byte, field string) map[string]any {
+	t.Helper()
+	signed := siteidentity.Authorization(f.binding, msg)
+	body := map[string]any{field: ed25519.Sign(f.key, signed)}
+	if f.pq != nil {
+		sig, err := siteidentity.Sign(f.pq, domain, signed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body["binding"], body["sig_mldsa"] = f.binding, sig
+	}
+	return body
+}
+
+func (f *serviceFixture) sessionProof(t *testing.T) map[string]any {
 	t.Helper()
 	w := f.request(t, "POST", "/challenge", map[string]string{"ipns": f.name}, "")
 	requireStatus(t, w, 200)
 	var c struct{ ID, Message string }
 	_ = json.Unmarshal(w.Body.Bytes(), &c)
-	w = f.request(t, "POST", "/session", map[string]any{"id": c.ID, "signature": ed25519.Sign(f.key, []byte(c.Message))}, "")
+	body := f.authorize(t, siteidentity.SessionDomain, []byte(c.Message), "signature")
+	body["id"] = c.ID
+	return body
+}
+
+func (f *serviceFixture) login(t *testing.T) string {
+	t.Helper()
+	w := f.request(t, "POST", "/session", f.sessionProof(t), "")
 	requireStatus(t, w, 200)
 	var sess struct{ Token string }
 	_ = json.Unmarshal(w.Body.Bytes(), &sess)
@@ -304,9 +331,72 @@ func (f *serviceFixture) prepare(t *testing.T) Operation {
 	}
 	return f.wait(t, id, "needs_signature")
 }
+func (f *serviceFixture) commitProof(t *testing.T, op Operation) map[string]any {
+	t.Helper()
+	body := f.authorize(t, siteidentity.PushDomain, op.Proposal.PushPayload, "pushSignature")
+	body["proposalId"], body["recordSignature"] = op.Proposal.ID, ed25519.Sign(f.key, op.Proposal.RecordPayload)
+	return body
+}
+
 func (f *serviceFixture) commit(t *testing.T, op Operation) *httptest.ResponseRecorder {
 	t.Helper()
-	return f.request(t, "POST", "/operations/"+op.ID+"/commit", map[string]any{"proposalId": op.Proposal.ID, "recordSignature": ed25519.Sign(f.key, op.Proposal.RecordPayload), "pushSignature": ed25519.Sign(f.key, op.Proposal.PushPayload)}, f.token)
+	return f.request(t, "POST", "/operations/"+op.ID+"/commit", f.commitProof(t, op), f.token)
+}
+
+func TestSiteIdentitySessionAndCommit(t *testing.T) {
+	f := newServiceFixture(t)
+	legacy := f.token
+	makeBinding := func() {
+		t.Helper()
+		var err error
+		f.pq, err = mldsa.GenerateKey(mldsa.MLDSA65())
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.binding, err = siteidentity.NewBinding(f.key, f.pq, time.Now().Unix())
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	edOnly := f.sessionProof(t)
+	makeBinding()
+	session := func(body map[string]any, want int) {
+		t.Helper()
+		requireStatus(t, f.request(t, "POST", "/session", body, ""), want)
+	}
+	session(f.sessionProof(t), 409) // unpublished binding
+	f.publisher.binding = f.binding
+	session(edOnly, 401)
+	f.publisher.missingBinding = true
+	session(f.sessionProof(t), 409)
+	f.publisher.missingBinding = false
+	original := f.pq
+	makeBinding() // valid dual proof, wrong pin
+	session(f.sessionProof(t), 401)
+	f.binding, f.pq = f.publisher.binding, original
+	incomplete := f.sessionProof(t)
+	delete(incomplete, "sig_mldsa")
+	session(incomplete, 401)
+	replay := f.sessionProof(t)
+	session(replay, 200)
+	session(replay, 401)
+	requireStatus(t, f.request(t, "GET", "/site", nil, legacy), 401)
+	f.token = f.login(t)
+	op := f.prepare(t)
+	for _, field := range []string{"sig_mldsa", "binding", "pushSignature", "recordSignature"} {
+		body := f.commitProof(t, op)
+		delete(body, field)
+		requireStatus(t, f.request(t, "POST", "/operations/"+op.ID+"/commit", body, f.token), 401)
+	}
+	body := f.commitProof(t, op)
+	body["sig_mldsa"] = replay["sig_mldsa"]
+	requireStatus(t, f.request(t, "POST", "/operations/"+op.ID+"/commit", body, f.token), 401)
+	requireStatus(t, f.commit(t, op), 202)
+	f.wait(t, op.ID, "published")
+	restartPilotService(t, f, func(*Server) {})
+	f.pq, f.binding, f.publisher.binding = nil, nil, nil
+	session(f.sessionProof(t), 401)
+	requireStatus(t, f.request(t, "GET", "/site", nil, legacy), 401)
 }
 
 func TestSessionChallengeReplayConsentAndPrivatePersistence(t *testing.T) {

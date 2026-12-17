@@ -1,6 +1,7 @@
 package mobile
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -13,6 +14,8 @@ import (
 	"time"
 
 	"github.com/mejango/croptop/internal/ipfs"
+	"github.com/mejango/croptop/internal/publish"
+	"github.com/mejango/croptop/internal/siteidentity"
 )
 
 type challenge struct {
@@ -20,10 +23,14 @@ type challenge struct {
 	ExpiresAt     int64
 }
 type session struct {
+	Bound     bool   `json:"bound,omitempty"`
 	IPNS      string `json:"ipns"`
 	ExpiresAt int64  `json:"expiresAt"`
 }
 type authState struct {
+	// Retain a downgrade guard even when all bearer sessions expire. The
+	// authoritative public keys stay in the host registry and verified CID.
+	Bound       map[string]bool    `json:"bound,omitempty"`
 	Sessions    map[string]session `json:"sessions"`
 	Connections map[string]bool    `json:"connections"`
 }
@@ -142,8 +149,33 @@ func (s *Server) challengeHTTP(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"id": id, "message": msg, "expiresAt": expiry})
 }
 
+// A bound authorization cannot be replayed as an unbound Ed25519 request.
+// The signed IPNS record remains standard Ed25519 and is checked separately.
+type siteProof struct {
+	Binding        []byte `json:"binding,omitempty"`
+	SignatureMLDSA []byte `json:"sig_mldsa,omitempty"`
+}
+
+// The host selects the current binding. Once bound, never return to
+// legacy authorization, even if both the request and host omit it.
+func (p siteProof) matches(pin []byte, bound bool) bool {
+	return bytes.Equal(p.Binding, pin) && (!bound || len(p.Binding) > 0)
+}
+
+func (p siteProof) valid(name, domain string, message, signature []byte) bool {
+	msg := siteidentity.Authorization(p.Binding, message)
+	if !ipfs.VerifyIPNS(name, msg, signature) {
+		return false
+	}
+	if len(p.Binding) == 0 {
+		return len(p.SignatureMLDSA) == 0
+	}
+	return siteidentity.Verify(name, p.Binding, domain, msg, p.SignatureMLDSA) == nil
+}
+
 func (s *Server) sessionHTTP(w http.ResponseWriter, r *http.Request) {
 	var body struct {
+		siteProof
 		ID        string `json:"id"`
 		Signature []byte `json:"signature"`
 	}
@@ -162,34 +194,48 @@ func (s *Server) sessionHTTP(w http.ResponseWriter, r *http.Request) {
 		apiError(w, 403, "site_not_allowed", "This site is not included in the phone publishing pilot.")
 		return
 	}
-	if !ok || c.ExpiresAt <= s.now().Unix() || !ipfs.VerifyIPNS(c.IPNS, []byte(c.Message), body.Signature) {
+	if !ok || c.ExpiresAt <= s.now().Unix() || !body.valid(c.IPNS, siteidentity.SessionDomain, []byte(c.Message), body.Signature) {
 		apiError(w, 401, "invalid_signature", "The connection signature expired or could not be verified. Reconnect to try again.")
 		return
 	}
-	if s.RequireHostedSite {
-		select {
-		case s.enrollments <- struct{}{}:
-		default:
-			apiError(w, 429, "busy", "Several sites are connecting. Reconnect to try again shortly.")
-			return
-		}
-		// A proven key alone must not allocate durable public-service state.
-		// Do not hold the authentication mutex during bounded upstream I/O:
-		// existing connections and readiness remain available while it runs.
-		s.mu.Unlock()
-		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
-		_, err := s.inspect(ctx, c.IPNS)
-		cancel()
-		<-s.enrollments
-		s.mu.Lock()
-		if err != nil {
-			apiError(w, 409, "site_not_ready", "This site is not ready for phone posting: "+err.Error()+" Reconnect after resolving this, or retry if the host is temporarily unavailable.")
-			return
-		}
-		if s.closed {
-			apiError(w, 503, "unavailable", "Phone publishing is shutting down. Reconnect shortly.")
-			return
-		}
+
+	select {
+	case s.enrollments <- struct{}{}:
+	default:
+		apiError(w, 429, "busy", "Several sites are connecting. Reconnect to try again shortly.")
+		return
+	}
+	// A proven key alone must not allocate durable public-service state.
+	// Do not hold the authentication mutex during bounded upstream I/O:
+	// existing connections and readiness remain available while it runs.
+	s.mu.Unlock()
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	// Even in private mode a legacy request must prove the site is unbound.
+	var head publish.SiteSnapshot
+	var err error
+	if s.RequireHostedSite || len(body.Binding) > 0 {
+		head, err = s.inspect(ctx, c.IPNS)
+	} else {
+		head, err = s.Publisher.InspectSite(ctx, s.HostURL, c.IPNS)
+	}
+	cancel()
+	<-s.enrollments
+	s.mu.Lock()
+	if err != nil {
+		apiError(w, 409, "site_not_ready", "This site is not ready for phone posting: "+err.Error()+" Reconnect after resolving this, or retry if the host is temporarily unavailable.")
+		return
+	}
+	if head.MissingBinding || (len(body.Binding) > 0 && len(head.Binding) == 0) {
+		apiError(w, 409, "site_not_ready", "Publish the site identity from the computer before connecting a phone.")
+		return
+	}
+	if !body.matches(head.Binding, s.auth.Bound[c.IPNS]) {
+		apiError(w, 401, "binding_mismatch", "Reconnect using a new phone link from the current publisher with both site keys.")
+		return
+	}
+	if s.closed {
+		apiError(w, 503, "unavailable", "Phone publishing is shutting down. Reconnect shortly.")
+		return
 	}
 	for hash, sess := range s.auth.Sessions {
 		if sess.ExpiresAt <= s.now().Unix() {
@@ -221,9 +267,19 @@ func (s *Server) sessionHTTP(w http.ResponseWriter, r *http.Request) {
 	token := randomToken()
 	hash := digest([]byte(token))
 	expiry := s.now().Add(sessionLifetime).Unix()
-	s.auth.Sessions[hash] = session{IPNS: c.IPNS, ExpiresAt: expiry}
+	wasBound := s.auth.Bound[c.IPNS]
+	if len(body.Binding) > 0 {
+		if s.auth.Bound == nil {
+			s.auth.Bound = make(map[string]bool)
+		}
+		s.auth.Bound[c.IPNS] = true
+	}
+	s.auth.Sessions[hash] = session{IPNS: c.IPNS, ExpiresAt: expiry, Bound: len(body.Binding) > 0}
 	if err := s.saveAuthLocked(); err != nil {
 		delete(s.auth.Sessions, hash)
+		if !wasBound {
+			delete(s.auth.Bound, c.IPNS)
+		}
 		apiError(w, 500, "storage", "Could not save this connection. Try again.")
 		return
 	}
@@ -238,7 +294,7 @@ func (s *Server) authenticate(r *http.Request) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	sess, ok := s.auth.Sessions[digest([]byte(strings.TrimPrefix(h, "Bearer ")))]
-	if !ok || sess.ExpiresAt <= s.now().Unix() || !s.siteAllowed(sess.IPNS) {
+	if !ok || (s.auth.Bound[sess.IPNS] && !sess.Bound) || sess.ExpiresAt <= s.now().Unix() || !s.siteAllowed(sess.IPNS) {
 		return ""
 	}
 	return sess.IPNS

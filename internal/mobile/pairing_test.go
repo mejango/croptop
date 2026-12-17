@@ -208,7 +208,11 @@ func TestPairingRelayOneTimeSiteBoundAndExpires(t *testing.T) {
 	if status, data := request("POST", "/"+id+"/consume", "", cap, map[string]any{"v": 2, "confirmed": true}); status != 409 || data["code"] != "pairing_pending" {
 		t.Fatalf("pending %d %v", status, data)
 	}
-	body := map[string]any{"v": 2, "nonce": base64.StdEncoding.EncodeToString(make([]byte, 12)), "ciphertext": base64.StdEncoding.EncodeToString(make([]byte, 24))}
+	body := map[string]any{"v": 2, "nonce": base64.StdEncoding.EncodeToString(make([]byte, 12)), "ciphertext": base64.StdEncoding.EncodeToString(make([]byte, (16<<10)+1))}
+	if status, _ := request("POST", "/"+id+"/complete", "site-A", "", body); status != 400 {
+		t.Fatalf("oversize envelope %d", status)
+	}
+	body["ciphertext"] = base64.StdEncoding.EncodeToString(make([]byte, 16<<10))
 	if status, _ := request("POST", "/"+id+"/complete", "site-B", "", body); status != 403 {
 		t.Fatalf("cross site complete %d", status)
 	}
