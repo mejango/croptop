@@ -178,7 +178,7 @@ function stage() {
           await grid.screenshot({ path: out + '/downloads' + width + '.png' });
           assert(await grid.evaluate((n) => n.scrollWidth <= n.clientWidth + 1));
           await grid.locator('[data-format=rpm]').click();
-          assert.match(await grid.locator('[data-os=linux] a').getAttribute('href'), /amd64\.rpm$/);
+          assert.match(await grid.locator('[data-os=linux] a').getAttribute('href'), /v0\.13\.38\/croptop_0\.13\.38_linux_amd64\.rpm$/);
         }
         await close();
       }

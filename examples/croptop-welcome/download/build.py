@@ -3,9 +3,10 @@ import base64, hashlib
 root=Path(__file__).parent
 css=(root/'download.css').read_text();js=(root/'download.js').read_text()
 release='https://github.com/mejango/croptop/releases/'
+linux_version='0.13.38'
 photos={'mac':'audio','linux':'film','windows':'art'}
 cards=''
-for os,title,note,href in [('mac','Mac','Apple Silicon + Intel',release+'latest/download/Croptop.dmg'),('linux','Linux','Ubuntu / Debian',release+'download/v0.11.0/croptop_0.11.0_linux_amd64.deb'),('windows','Windows','',release+'latest/download/croptop-setup-amd64.exe')]:
+for os,title,note,href in [('mac','Mac','Apple Silicon + Intel',release+'latest/download/Croptop.dmg'),('linux','Linux','Ubuntu / Debian',release+f'download/v{linux_version}/croptop_{linux_version}_linux_amd64.deb'),('windows','Windows','',release+'latest/download/croptop-setup-amd64.exe')]:
     options=''
     if os=='linux':options+='<div class="ct-download-group" role="group" aria-label="Linux package"><button type="button" data-format="deb" aria-pressed="true">DEB</button><button type="button" data-format="rpm" aria-pressed="false">RPM</button></div>'
     if os!='mac':options+='<div class="ct-download-group" role="group" aria-label="'+title+' processor"><button type="button" data-arch="amd64" aria-pressed="true">Intel / AMD</button><button type="button" data-arch="arm64" aria-pressed="false">ARM</button></div>'
