@@ -210,7 +210,7 @@ struct SiteView: View {
                         headerActions
                     }.padding(.bottom, navigation.isEmpty ? 22 : 8)
                     if !navigation.isEmpty {
-                        // The site's navigation, as its header shows it: weight order, external links open in the browser.
+                        // The site's navigation, as its header shows it: link color, weight order, external links open in the browser.
                         // It runs under the whole header, lined up with the name, so it stays on one line.
                         // Click opens a link; press and drag reorders them, saved as navigation weights.
                         ChipFlowLayout(spacing: 12, rowSpacing: 2) {
@@ -218,7 +218,7 @@ struct SiteView: View {
                                 Button(post.title) {
                                     if let link = post.externalLink.flatMap(URL.init(string:)), !link.absoluteString.isEmpty { NSWorkspace.shared.open(link) }
                                     else { model.screen = .editor(site: siteID, post: post.id) }
-                                }.buttonStyle(.hover).font(Theme.heading(15)).lineLimit(1).fixedSize()
+                                }.buttonStyle(.hover).font(Theme.heading(15)).foregroundColor(highlight).lineLimit(1).fixedSize()
                                 .opacity(draggingNav == post.id ? 0.35 : 1)
                                 .background(GeometryReader { g in Color.clear.preference(key: NavFrames.self, value: [post.id: g.frame(in: .named("nav"))]) })
                                 .highPriorityGesture(DragGesture(minimumDistance: 4, coordinateSpace: .named("nav"))
