@@ -61,3 +61,30 @@ func TestComposerOriginMigrationKeepsLegacyOriginReserved(t *testing.T) {
 		}
 	}
 }
+
+func TestPairingAssetsIsolateWasmPolicy(t *testing.T) {
+	assets := fstest.MapFS{
+		"kem-worker.js": {Data: []byte("worker")},
+		"kem.bin":       {Data: []byte("module")},
+		"pairing.js":    {Data: []byte("receiver")},
+	}
+	h := Gateway(&Server{Origin: "https://app.crop.test", Enabled: true}, assets, nil, "crop.test", http.NotFoundHandler())
+	for name := range assets {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", "https://app.crop.test/"+name, nil))
+		if w.Code != 200 || w.Body.String() != string(assets[name].Data) {
+			t.Fatalf("missing pairing asset %s", name)
+		}
+		policy := w.Header().Get("Content-Security-Policy")
+		if name == "kem-worker.js" {
+			if policy != "default-src 'none'; script-src 'wasm-unsafe-eval'" {
+				t.Fatalf("unexpected worker policy %q", policy)
+			}
+		} else if strings.Contains(policy, "unsafe-eval") {
+			t.Fatalf("unexpected compilation permission for %s", name)
+		}
+		if name == "kem.bin" && w.Header().Get("Content-Type") != "application/wasm" {
+			t.Fatal("incorrect Wasm media type")
+		}
+	}
+}

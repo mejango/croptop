@@ -37,7 +37,7 @@ const classic = await subtle.deriveBits({ name: 'X25519', public: peer }, keys.p
 async function encapsulate(publicKey) {
   if (process.env.CROPTOP_TEST_MLKEM_WASM) {
     const { loadModule } = await import('../scripts/pairing-check/load.mjs');
-    const { encapsulate: runWasm } = await import('../scripts/pairing-check/encapsulate.mjs');
+    const { encapsulate: runWasm } = await import('../web/mobile/kem-worker.js');
     const module = await WebAssembly.compile(await loadModule(process.env.CROPTOP_TEST_MLKEM_WASM));
     return runWasm(module, publicKey);
   }

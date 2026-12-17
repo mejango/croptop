@@ -1,5 +1,5 @@
 #!/bin/sh
-# Local evaluation only. No phone app or Worker loads these outputs.
+# Reproduce and compare the browser module and bundled iOS sources.
 set -eu
 : "${WASI_SDK_PATH:?Set WASI_SDK_PATH to the absolute WASI SDK 35 directory}"
 here=$(cd "$(dirname "$0")" && pwd)
@@ -23,6 +23,7 @@ set -- -Oz -std=c99 -include config.h -I"$src/mlkem" "$src/mlkem/mlkem_native.c"
 "$WASI_SDK_PATH/bin/clang" "$@" -nostartfiles \
   -Wl,--no-entry,--export=mlkem_enc_derand,--export=__heap_base,--initial-heap=65536,--strip-all -o kem.wasm
 shasum -a 256 -c "$here/kem.sha256"
+cmp kem.wasm "$here/../../web/mobile/kem.bin"
 if [ "$(uname)" = Darwin ]; then
   printf '#include "config.h"\n#include "mlkem_native.h"\n' > bridge.h
   for sdk in macosx iphoneos; do

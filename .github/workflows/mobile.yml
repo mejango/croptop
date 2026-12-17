@@ -58,7 +58,9 @@ jobs:
         env:
           PLAYWRIGHT_MODULE: ${{ runner.temp }}/croptop-playwright/node_modules/playwright/index.mjs
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/croptop-playwright-browsers
-        run: node --test web/mobile/browser.test.mjs web/mobile-connect.test.mjs
+        run: |
+          node scripts/pairing-check/browser.mjs web/mobile/kem.bin
+          node --test web/mobile/browser.test.mjs web/mobile-connect.test.mjs
       - name: Worker security boundary and existing host regressions
         working-directory: worker
         run: node --experimental-loader ./text-loader.mjs --test test/*.test.mjs

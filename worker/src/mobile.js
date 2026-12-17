@@ -3,6 +3,8 @@
 import indexHTML from "../../web/mobile/index.html";
 import appJS from "../../web/mobile/app.js";
 import protocolJS from "../../web/mobile/protocol.js";
+import kemWorker from "../../web/mobile/kem-worker.js";
+import kemBytes from "../../web/mobile/kem.bin";
 import pairingJS from "../../web/mobile/pairing.js";
 import storageJS from "../../web/mobile/storage.js";
 import styleCSS from "../../web/mobile/style.css";
@@ -29,6 +31,8 @@ const ASSETS = new Map([
   ["/index.html", [indexHTML, "text/html; charset=utf-8"]],
   ["/app.js", [appJS, JS_TYPE]],
   ["/protocol.js", [protocolJS, JS_TYPE]],
+  ["/kem-worker.js", [kemWorker, JS_TYPE]],
+  ["/kem.bin", [kemBytes, "application/wasm"]],
   ["/pairing.js", [pairingJS, JS_TYPE]],
   ["/storage.js", [storageJS, JS_TYPE]],
   ["/style.css", [styleCSS, "text/css; charset=utf-8"]],
@@ -143,7 +147,11 @@ export async function serveMobile(request, url, env, config = mobileOriginConfig
     if (request.method !== "GET" && request.method !== "HEAD") {
       return error(405, "method_not_allowed", "Use GET to open the phone app.", request.method);
     }
-    return response(asset[0], 200, asset[1], request.method);
+    const result = response(asset[0], 200, asset[1], request.method);
+    if (url.pathname === "/kem-worker.js") {
+      result.headers.set("content-security-policy", "default-src 'none'; script-src 'wasm-unsafe-eval'");
+    }
+    return result;
   } catch {
     // Never expose request contents, pairing capabilities, or session tokens in
     // Worker errors or logs (including errors thrown by a network implementation).

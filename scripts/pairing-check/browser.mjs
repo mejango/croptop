@@ -2,10 +2,10 @@
 // on an external module script, including compilation of the actual Wasm.
 import { loadModule } from './load.mjs';
 import assert from 'node:assert/strict';
-import { chromium, webkit, read, moduleLoader, serveAssets } from './browser-assets.mjs';
+import { chromium, webkit, read, serveAssets } from './browser-assets.mjs';
 const wasm = await loadModule(process.argv[2]);
 const fixture = JSON.parse(await read('../../testdata/mobile-pairing-v2.json'));
-const source = await read('./encapsulate.mjs');
+const source = await read('../../web/mobile/kem-worker.js');
 const test = `
   ${source}
   self.onmessage = async ({data}) => {
@@ -15,7 +15,10 @@ const test = `
     try {
       const m = await WebAssembly.compile(data);
       const pk = bytes(vector.kemPublicKey);
-      const result = await encapsulate(m, pk, bytes(vector.kemRandomness));
+      const random = crypto.getRandomValues;
+      crypto.getRandomValues = dest => dest.set(bytes(vector.kemRandomness));
+      const result = await encapsulate(m, pk);
+      crypto.getRandomValues = random;
       const a = await encapsulate(m, pk);
       const b = await encapsulate(m, pk);
       const rejects = key => encapsulate(m, key).then(() => false, () => true);
@@ -30,11 +33,11 @@ const test = `
   };
 `;
 const harness = `
-  ${moduleLoader}
+  import { fetchModule } from '/pairing.js';
   const wasm = await fetchModule();
   let blocked = false;
   try { await WebAssembly.compile(wasm); } catch (e) { blocked = e.name === 'CompileError'; }
-  const worker = new Worker('/kem-worker.mjs', {type: 'module'});
+  const worker = new Worker('/kem-worker.js', {type: 'module'});
   worker.onerror = () => { document.title = 'Worker failed'; };
   worker.onmessage = ({data}) => {
     document.title = JSON.stringify({blocked, data});
@@ -49,7 +52,7 @@ for (const engine of [chromium, webkit]) {
     altered[altered.length - 1] ^= 1;
     const check = await browser.newPage();
     await serveAssets(check, { allow: true, wasm: altered, harness: `
-      ${moduleLoader}
+      import { fetchModule } from '/pairing.js';
       try { await fetchModule(); document.title = 'accepted'; }
       catch (error) { document.title = error.name; }
     ` });

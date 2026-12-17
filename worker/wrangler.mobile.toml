@@ -9,7 +9,7 @@ preview_urls = false
 
 rules = [
   { type = "Text", globs = ["**/web/mobile/*.html", "**/web/mobile/*.js", "**/web/mobile/*.css", "**/web/mobile/*.svg", "**/web/mobile/*.webmanifest"], fallthrough = false },
-  { type = "Data", globs = ["**/templates/croptop/assets/SimplonNorm-*-WebXL.woff2"], fallthrough = false },
+  { type = "Data", globs = ["**/web/mobile/kem.bin", "**/templates/croptop/assets/SimplonNorm-*-WebXL.woff2"], fallthrough = false },
 ]
 
 [vars]

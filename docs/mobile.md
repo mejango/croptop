@@ -1,5 +1,7 @@
 # Phone posting: setup and native release gates
 
+**New pairings in 0.13.34** require updated software on both devices and the v2 service. Close any old setup tab and create a new link after updating. Existing connections keep working without a new transfer. The [v2 protocol](design/mobile-pairing.md) combines X25519 and ML-KEM-768 for key transfer. Site signing continues to use Ed25519.
+
 The mobile website, iPhone companion with Share extension, and Android companion with share receiver use one keyless publishing service. After a one-time connection to an existing site, a phone can select a screenshot, preview it, add optional text, and publish while the desktop is asleep. Native sharing can save an image before connection is set up.
 
 The phone website is live, and Croptop **0.13.22 (Mac build 1163)** is available through **Croptop → Check for Updates…** with native in-app phone setup. The isolated Railway service and dedicated Cloudflare composer let connected phones publish while the desktop sleeps. Native app-store releases remain separate. The original desktop checkout remains untouched; released source is pinned to `5ce61329117a9e877246d43f7f8c9d31fe031da8` on `release/0.13.22` and tag `v0.13.22`. The signed publication format and ordinary desktop publishing path are retained.
@@ -151,7 +153,7 @@ The separate onboarding-only Worker deployment `c50ad35d-5dc7-4bb4-b3b6-51f7ae26
 
 ## Verification and device acceptance
 
-Shared contracts: [API](design/mobile-api.md), [pairing](design/mobile-pairing.md), `docs/design/mobile-protocol-fixture.json`, and `testdata/mobile-pairing-v1.json`. Fixtures contain deterministic test-only keys. Never use them for a real site.
+Shared contracts: [API](design/mobile-api.md), [pairing](design/mobile-pairing.md), `docs/design/mobile-protocol-fixture.json`, and `testdata/mobile-pairing-v2.json`. Fixtures contain deterministic test-only keys. Never use them for a real site.
 
 Run `go vet ./...` and `go test ./...`; run the mobile service with `go test -race ./internal/mobile`. `.github/workflows/mobile.yml` gates browser protocol/pairing and Worker behavior/bundling. Native CI is configured to execute iOS core, real provider-intake and UI tests, verify generated assets/origin settings, and compile the app/extension; Android runs unit tests, lint, emulator sharing/process-death recovery, signing-configuration rejection checks, and debug/unsigned release packaging. Local equivalents are verified below; configuring these jobs is not a claim that the new workflow has already run on GitHub. Native app READMEs contain the exact platform commands and distribution gates.
 

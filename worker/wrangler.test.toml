@@ -6,7 +6,7 @@ compatibility_date = "2026-09-01"
 # the text imports (scripts and docs) are served from the bare domain
 rules = [
   { type = "Text", globs = ["**/*.sh", "**/*.ps1", "**/*.md", "**/web/mobile/*.html", "**/web/mobile/*.js", "**/web/mobile/*.css", "**/web/mobile/*.svg", "**/web/mobile/*.webmanifest"], fallthrough = false },
-  { type = "Data", globs = ["**/templates/croptop/assets/SimplonNorm-*-WebXL.woff2"], fallthrough = false },
+  { type = "Data", globs = ["**/web/mobile/kem.bin", "**/templates/croptop/assets/SimplonNorm-*-WebXL.woff2"], fallthrough = false },
 ]
 workers_dev = false
 routes = [

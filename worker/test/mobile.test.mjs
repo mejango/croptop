@@ -165,6 +165,13 @@ test("static allowlist includes every app module, install asset, and local font"
       : file === "index.html" ? [...source.matchAll(/(?:src|href)="(\.\/[^\"]+)"/g)].map((match) => match[1]) : [];
     for (const ref of refs) assert.ok(expected.has(ref.replace(/^\.\//, "")), `${file} imports missing asset ${ref}`);
   }
+  const kem = await call("/kem.bin");
+  assert.equal(kem.headers.get("content-type"), "application/wasm");
+  assert.deepEqual(Buffer.from(await kem.arrayBuffer()), await readFile(new URL("../../web/mobile/kem.bin", import.meta.url)));
+  const worker = await call("/kem-worker.js");
+  assert.equal(worker.headers.get("content-security-policy"), "default-src 'none'; script-src 'wasm-unsafe-eval'");
+  assert.equal(await worker.text(), await readFile(new URL("../../web/mobile/kem-worker.js", import.meta.url), "utf8"));
+  assert.doesNotMatch((await call("/")).headers.get("content-security-policy"), /unsafe-eval/);
   for (const weight of ["Regular", "Bold"]) {
     const file = `SimplonNorm-${weight}-WebXL.woff2`;
     const result = await call("/fonts/" + file);

@@ -8,35 +8,52 @@ export function hasPairingLink() {
 }
 
 export function pairingTranscript(info) {
-  if (info.v === 2) {
-    return encoder.encode(['croptop-pairing-v2', info.origin, info.id, info.ipns, String(info.expiresAt),
-      info.senderPublicKey, info.kemPublicKey, info.receiverPublicKey, info.kemCiphertext].join('\n'));
+  if (info.v !== 2) throw new Error('Update Croptop on both devices and start a new connection.');
+  return encoder.encode(['croptop-pairing-v2', info.origin, info.id, info.ipns, String(info.expiresAt),
+    info.senderPublicKey, info.kemPublicKey, info.receiverPublicKey, info.kemCiphertext].join('\n'));
+}
+
+export async function fetchModule(signal) {
+  const response = await fetch('/kem.bin', {
+    integrity: 'sha256-zh8L+ht3BzseKSW2063YVoLwdiMVboQLkZ9yqoHWOtg=', credentials: 'omit', redirect: 'error', cache: 'no-store', signal
+  });
+  if (!response.ok) throw new Error('Update Croptop and start a new connection.');
+  return response.arrayBuffer();
+}
+
+async function encapsulateInWorker(key, signal) {
+  const wasm = await fetchModule(signal);
+  signal?.throwIfAborted();
+  const worker = new Worker('/kem-worker.js', {type: 'module'});
+  let abort;
+  try {
+    return await new Promise((resolve, reject) => {
+      abort = () => reject(new Error('Cancelled'));
+      signal?.addEventListener('abort', abort, {once: true});
+      worker.onerror = () => reject(new Error('Could not load secure pairing. Update Croptop and try again.'));
+      worker.onmessage = ({data}) => data ? resolve(data) : reject(new Error('Invalid pairing key.'));
+      worker.postMessage({wasm, key}, [wasm]);
+    });
+  } finally {
+    signal?.removeEventListener('abort', abort);
+    worker.terminate();
   }
-  return encoder.encode(['croptop-pairing-v1', info.origin, info.id, info.ipns,
-    String(info.expiresAt), info.senderPublicKey, info.receiverPublicKey].join('\n'));
 }
 
-export async function derivePairingKeys(privateKey, info) {
-  const pub = await crypto.subtle.importKey('raw', decode64(info.senderPublicKey),
-    { name: 'ECDH', namedCurve: 'P-256' }, false, []);
-  const secret = await crypto.subtle.deriveBits({ name: 'ECDH', public: pub }, privateKey, 256);
-  return expandPairingKeys(secret, pairingTranscript(info), 'v1');
-}
-
-async function expandPairingKeys(secret, transcript, version) {
+async function expandPairingKeys(secret, transcript) {
   const root = await crypto.subtle.importKey('raw', secret, 'HKDF', false, ['deriveBits', 'deriveKey']);
   const salt = await crypto.subtle.digest('SHA-256', transcript);
   const algorithm = infoText => ({ name: 'HKDF', hash: 'SHA-256', salt, info: encoder.encode(infoText) });
-  const key = await crypto.subtle.deriveKey(algorithm('croptop-pairing-key-' + version), root,
+  const key = await crypto.subtle.deriveKey(algorithm('croptop-pairing-key-v2'), root,
     { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
-  const codeBytes = await crypto.subtle.deriveBits(algorithm('croptop-pairing-code-' + version), root, 32);
+  const codeBytes = await crypto.subtle.deriveBits(algorithm('croptop-pairing-code-v2'), root, 32);
   const code = String(new DataView(codeBytes).getUint32(0) % 100000000).padStart(8, '0');
   return { key, code };
 }
 
 // onConfirm({code,ipns,origin,expiresAt}) must resolve true only after the person
 // confirms the destination and matching code. No key import happens before it.
-export async function receivePairing({ onStatus = () => {}, onConfirm, signal, encapsulate } = {}) {
+export async function receivePairing({ onStatus = () => {}, onConfirm, signal, encapsulate = encapsulateInWorker } = {}) {
   if (!hasPairingLink()) throw new Error('Open a new Connect phone link from your computer.');
   const [id, capability] = location.hash.slice(6).split('.');
   history.replaceState(null, '', location.pathname + location.search);
@@ -58,10 +75,7 @@ export async function receivePairing({ onStatus = () => {}, onConfirm, signal, e
     return data;
   };
   onStatus('Connecting securely…');
-  // Only a locally supplied provider selects v2. Never retry with v1.
-  const { info, key, code } = encapsulate === undefined
-    ? await claimClassic(request, origin, id)
-    : await claimHybrid(request, origin, id, encapsulate, signal);
+  const { info, key, code } = await claimHybrid(request, origin, id, encapsulate, signal);
   signal?.throwIfAborted();
   const confirmed = await onConfirm({ code, ipns: info.ipns, origin, expiresAt: info.expiresAt });
   if (!confirmed) throw new Error('Connection cancelled. Start a new link to try again.');
@@ -83,8 +97,8 @@ export async function receivePairing({ onStatus = () => {}, onConfirm, signal, e
     }
     validatePairingInfo(envelope, info);
     if (envelope.senderPublicKey !== info.senderPublicKey) throw new Error('Connection details changed.');
-    if (info.v === 2 && (envelope.state !== 'consumed' || envelope.kemPublicKey !== info.kemPublicKey ||
-        envelope.kemCiphertext !== info.kemCiphertext)) throw new Error('Invalid hybrid envelope.');
+    if (envelope.state !== 'consumed' || envelope.kemPublicKey !== info.kemPublicKey ||
+        envelope.kemCiphertext !== info.kemCiphertext) throw new Error('Invalid hybrid envelope.');
     if (encode64(pairingTranscript(envelope)) !== encode64(pairingTranscript(info))) {
       throw new Error('Connection details changed. Start a new link.');
     }
@@ -104,15 +118,6 @@ export async function receivePairing({ onStatus = () => {}, onConfirm, signal, e
   throw new Error('The connection expired. Start a new Connect phone link.');
 }
 
-async function claimClassic(request, origin, id) {
-  const keys = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']);
-  const receiverPublicKey = encode64(await crypto.subtle.exportKey('raw', keys.publicKey));
-  const info = await request('claim', { receiverPublicKey });
-  validatePairingInfo(info, { origin, id, receiverPublicKey });
-  canonicalBytes(info.senderPublicKey, 65);
-  return { info, ...await derivePairingKeys(keys.privateKey, info) };
-}
-
 function canonicalBytes(text, min, max = min) {
   if (typeof text === 'string' && text.length <= Math.ceil(max / 3) * 4) {
     const bytes = decode64(text);
@@ -123,6 +128,7 @@ function canonicalBytes(text, min, max = min) {
 
 async function claimHybrid(request, origin, id, encapsulate, signal) {
   const offer = await request();
+  if (offer.v !== 2) throw new Error('Update Croptop on both devices and start a new connection.');
   validatePairingInfo(offer, { origin, id, v: 2 });
   if (offer.state !== 'waiting' || offer.kemCiphertext !== undefined ||
       offer.nonce !== undefined || offer.ciphertext !== undefined) throw new Error('Invalid hybrid offer.');
@@ -150,7 +156,7 @@ async function claimHybrid(request, origin, id, encapsulate, signal) {
         info.kemCiphertext !== claim.kemCiphertext || info.nonce !== undefined || info.ciphertext !== undefined) {
       throw new Error('Hybrid connection details changed.');
     }
-    return { info, ...await expandPairingKeys(secret, pairingTranscript(info), 'v2') };
+    return { info, ...await expandPairingKeys(secret, pairingTranscript(info)) };
   } finally {
     secret.fill(0);
     if (sharedKey instanceof Uint8Array) sharedKey.fill(0);

@@ -46,7 +46,7 @@ Before signing, clients check operation ID/IPNS/title/caption against the local 
 
 ## Pairing
 
-Pairing is an encrypted single-use relay, not a server-held key or an independently revocable device credential. [The pairing contract](mobile-pairing.md) and `testdata/mobile-pairing-v1.json` define the transport and cryptographic transcript. No plaintext key may appear in the relay, URL, QR code, or logs. Expiry and both-device confirmation are required. Local PEM import remains available.
+Pairing is an encrypted single-use relay, not a server-held key or an independently revocable device credential. [The pairing contract](mobile-pairing.md) and `testdata/mobile-pairing-v2.json` define the transport and cryptographic transcript. No plaintext key may appear in the relay, URL, QR code, or logs. Expiry and both-device confirmation are required. Local PEM import remains available.
 
 ## Lifetime and deployment boundaries
 

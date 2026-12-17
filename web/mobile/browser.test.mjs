@@ -11,7 +11,7 @@ import { join } from 'node:path';
 const playwright = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const root = new URL('../../', import.meta.url);
 const fixture = JSON.parse(await readFile(new URL('docs/design/mobile-protocol-fixture.json', root)));
-const pairingFixture = JSON.parse(await readFile(new URL('testdata/mobile-pairing-v1.json', root)));
+const pairingFixture = JSON.parse(await readFile(new URL('testdata/mobile-pairing-v2.json', root)));
 const image = await readFile(new URL('templates/croptop/dev/fixture/B2000000-0000-4000-8000-000000000002/cover.png', root));
 const publicKey = createPublicKey(createPrivateKey(fixture.privateKeyPEM));
 
@@ -28,8 +28,8 @@ async function fixtureService({ corruptPreview = false, dropCommit = false, defe
         if (!/^\/(?:[a-z.-]+|fonts\/SimplonNorm-(?:Regular|Bold)-WebXL\.woff2)$/.test(path)) return send(res, {}, 404);
         const asset = path.startsWith('/fonts/') ? new URL('templates/croptop/assets/' + path.split('/').at(-1), root) : new URL('web/mobile' + path, root);
         const data = await readFile(asset);
-        const type = path.endsWith('.js') ? 'text/javascript' : path.endsWith('.css') ? 'text/css' : path.endsWith('.svg') ? 'image/svg+xml' : path.endsWith('.woff2') ? 'font/woff2' : path.endsWith('.webmanifest') ? 'application/manifest+json' : 'text/html';
-        res.writeHead(200, { 'Content-Type': type, 'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'" });
+        const type = path === '/kem.bin' ? 'application/wasm' : path.endsWith('.js') ? 'text/javascript' : path.endsWith('.css') ? 'text/css' : path.endsWith('.svg') ? 'image/svg+xml' : path.endsWith('.woff2') ? 'font/woff2' : path.endsWith('.webmanifest') ? 'application/manifest+json' : 'text/html';
+        res.writeHead(200, { 'Content-Type': type, 'Content-Security-Policy': path === '/kem-worker.js' ? "default-src 'none'; script-src 'wasm-unsafe-eval'" : "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'" });
         return res.end(data);
       }
       const bodyParts = [];
@@ -42,11 +42,16 @@ async function fixtureService({ corruptPreview = false, dropCommit = false, defe
       const parsed = () => JSON.parse(body);
       const site = () => ({ ipns: fixture.ipns, name: 'Field notes', url: 'https://crop.top/ipns/' + fixture.ipns, ready: true, enabled: state.enabled });
       if (path === '/config') return send(res, { version: 1, enabled: true, origin, host: fixture.host, maxImageBytes: 20971520, maxImagePixels: 40000000, maxTitleBytes: 1000, maxCaptionBytes: 10000 });
-      const claim = path.match(/^\/pairings\/([A-Za-z0-9_-]{43})\/claim$/);
-      if (claim) {
+      const pairing = path.match(/^\/pairings\/([A-Za-z0-9_-]{43})(\/claim)?$/);
+      if (pairing) {
+        const offer = { id: pairing[1], v: 2, origin, ipns: fixture.ipns, senderPublicKey: pairingFixture.info.senderPublicKey,
+          kemPublicKey: pairingFixture.kemPublicKey, expiresAt: fixture.time + 600, state: 'waiting' };
+        if (!pairing[2]) return send(res, offer);
         state.pairingClaims++;
         if (state.rejectPairing) return send(res, { code: 'pairing_expired', error: 'This connection expired. Start a new link.' }, 410);
-        return send(res, { id: claim[1], origin, ipns: fixture.ipns, senderPublicKey: pairingFixture.info.senderPublicKey, receiverPublicKey: parsed().receiverPublicKey, expiresAt: fixture.time + 600, state: 'claimed' });
+        assert.equal(parsed().v, 2);
+        assert.equal(Buffer.from(parsed().kemCiphertext, 'base64').length, 1088);
+        return send(res, { ...offer, ...parsed(), state: 'claimed' });
       }
       if (path === '/challenge') {
         assert.equal(parsed().ipns, fixture.ipns);

@@ -53,6 +53,12 @@ func Gateway(service *Server, assets fs.FS, fonts fs.FS, publicDomain string, fa
 		}
 		name, ok := MobileAsset(r.URL.Path)
 		if ok {
+			switch name {
+			case "kem-worker.js":
+				w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'wasm-unsafe-eval'")
+			case "kem.bin":
+				w.Header().Set("Content-Type", "application/wasm")
+			}
 			http.ServeFileFS(w, r, assets, name)
 			return
 		}
@@ -74,7 +80,7 @@ func MobileAsset(path string) (string, bool) {
 		return "index.html", true
 	}
 	switch path {
-	case "/index.html", "/app.js", "/style.css", "/protocol.js", "/storage.js", "/pairing.js", "/manifest.webmanifest", "/sw.js", "/icon.svg":
+	case "/index.html", "/app.js", "/style.css", "/protocol.js", "/storage.js", "/pairing.js", "/kem-worker.js", "/kem.bin", "/manifest.webmanifest", "/sw.js", "/icon.svg":
 		return path[1:], true
 	}
 	return "", false
