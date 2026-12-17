@@ -8,11 +8,12 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"github.com/ipfs/boxo/ipns"
 	"math/big"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/ipfs/boxo/ipns"
 )
 
 // Keystore reads and writes kubo's on-disk keystore directly, so keys can be
@@ -63,14 +64,30 @@ func (k *Keystore) ImportRaw(name string, protobuf []byte) error {
 	return k.write(name, priv)
 }
 
-func (k *Keystore) ImportPEM(name string, pemBytes []byte) error {
-	block, _ := pem.Decode(pemBytes)
+func decodeKey(data []byte) (any, []byte, error) {
+	block, rest := pem.Decode(data)
 	if block == nil {
-		return errors.New("not a PEM file")
+		return nil, nil, errors.New("not a PEM file")
 	}
 	key, err := x509.ParsePKCS8PrivateKey(block.Bytes)
 	if err != nil {
-		return fmt.Errorf("parse PKCS8: %w", err)
+		return nil, nil, fmt.Errorf("parse PKCS8: %w", err)
+	}
+	return key, rest, nil
+}
+
+func encodeKey(key any) ([]byte, error) {
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		return nil, err
+	}
+	return pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), nil
+}
+
+func (k *Keystore) ImportPEM(name string, pemBytes []byte) error {
+	key, _, err := decodeKey(pemBytes)
+	if err != nil {
+		return err
 	}
 	priv, ok := key.(ed25519.PrivateKey)
 	if !ok {
@@ -84,11 +101,7 @@ func (k *Keystore) ExportPEM(name string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	der, err := x509.MarshalPKCS8PrivateKey(priv)
-	if err != nil {
-		return nil, err
-	}
-	return pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), nil
+	return encodeKey(priv)
 }
 
 // Name returns the IPNS name (k51...) for the key.
