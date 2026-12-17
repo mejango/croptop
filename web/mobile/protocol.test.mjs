@@ -20,8 +20,12 @@ test('browser key import derives Go IPNS identity and leaves a non-exportable ke
   await assert.rejects(crypto.subtle.exportKey('pkcs8', connection.key));
   assert.deepEqual(await signChallenge(connection, fixture.sessionChallenge, fixture.origin, fixture.time), { signature: fixture.sessionChallenge.signature });
 });
-test('all signed bytes conform to the shared Go fixture', async () => {
+test('all signed bytes conform to the shared Go fixture', async t => {
   const connection = await importSiteKey(fixture.privateKeyPEM);
+  t.mock.method(Date, 'now', () => fixture.time * 1000);
+  assert.deepEqual(await signProposal(connection, operation, draft, config, image), {
+    proposalId: operation.proposal.id, recordSignature: fixture.recordSignature, pushSignature: fixture.pushSignature,
+  });
   const verified = await validateProposal(operation, draft, config, image, fixture.time);
   assert.equal(base64(await crypto.subtle.sign('Ed25519', connection.key, verified.record)), fixture.recordSignature);
   assert.equal(base64(await crypto.subtle.sign('Ed25519', connection.key, verified.push)), fixture.pushSignature);
@@ -60,7 +64,7 @@ test('challenge audience and identity are checked before signing', async () => {
 });
 
 test('bound backups sign sessions and commits with both keys while preserving IPNS', async t => {
-  const { verifyBinding, ml_dsa65 } = await import('./site-identity.js');
+  const { verifyBinding, verifyRecord, ml_dsa65 } = await import('./site-identity.js');
   const { name, pem, binding } = JSON.parse(await readFile(new URL('../../testdata/site-identity-v1.json', import.meta.url)));
   const connection = structuredClone(await importSiteKey(pem));
   assert.equal(connection.ipns, name);
@@ -89,7 +93,15 @@ test('bound backups sign sessions and commits with both keys while preserving IP
   const bound = { ...operation, ipns: name, proposal: { ...operation.proposal, pushPayload: push.toString('base64') } };
   t.mock.method(Date, 'now', () => fixture.time * 1000);
   const proof = await signProposal(connection, bound, { ...draft, ipns: name }, config, image);
-  assert.ok(await verifyEd(Buffer.from(bound.proposal.recordPayload, 'base64'), proof.recordSignature));
+  assert.ok(!('recordSignature' in proof));
+  assert.ok(Buffer.byteLength(JSON.stringify(proof)) <= 32768);
+  const signed = Buffer.from(proof.signedRecord, 'base64');
+  const update = await verifyRecord(signed, name, connection.pq.binding);
+  assert.equal(update.sequence, BigInt(fixture.sequence));
+  assert.equal(update.cid, fixture.cid);
+  assert.ok(Buffer.from(fixture.recordPayload, 'base64').includes(update.validity));
+  signed[signed.length - 1] ^= 1;
+  await assert.rejects(verifyRecord(signed, name, connection.pq.binding));
   await check('croptop-site-push-v1', push, proof);
   new Uint8Array(connection.pq.ciphertext)[0] ^= 1;
   await assert.rejects(session());

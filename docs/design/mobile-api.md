@@ -10,7 +10,7 @@ Implementation contract, 2026-10-09. All clients use the same HTTPS service orig
 - `GET /site` → `{ipns,name,url,ready,enabled,reason?,cid,sequence}`. Validates the published hosted policy and the mobile/template compatibility descriptor. Sequence is a decimal string; clients compare proposals against the current head.
 - `PUT /connection` JSON `{enabled:true|false}` → site response. Explicit service consent, separately from published hosting policy. Disable stops uncommitted work, not previously published posts.
 
-For bound sites, follow the [dual authorization rules](site-identity.md#protocol-v1) for session and commit. Keep the standard IPNS record signature separate. Only legacy unbound sites can omit both additional fields. Key import must not automatically opt into service use.
+For bound sites, follow the [dual authorization rules](site-identity.md#protocol-v1) for session and commit. The IPNS co-signatures are separate from host authorization. Only legacy unbound sites can omit both additional fields. Key import must not automatically opt into service use.
 
 ## Post operations
 
@@ -18,7 +18,7 @@ For bound sites, follow the [dual authorization rules](site-identity.md#protocol
 - `GET /operations/{id}` → operation. A session may access only its own site's operations. Reconciles uncertain commits against the published site.
 - `GET /operations/{id}/image` → normalized image, authenticated and private with `Cache-Control: no-store`. Clients fetch a blob for previews; no public draft URLs.
 - `POST /operations/{id}/prepare` JSON `{}` → operation. Reconcile first, then rebuild/re-sign a stale or failed attempt with the same logical post ID. Never duplicates an already committed post.
-- `POST /operations/{id}/commit` JSON `{proposalId, recordSignature, pushSignature, binding, sig_mldsa}` → operation. Validates the proposal, service consent, site policy, signatures and freshness; persists commit intent before host submission. May return 202 and complete asynchronously.
+- `POST /operations/{id}/commit` uses `{proposalId, signedRecord, pushSignature, binding, sig_mldsa}` for bound sites and `{proposalId, recordSignature, pushSignature}` for unbound sites. Send exactly one record field. Validates the proposal, service consent, site policy, signatures and freshness; persists commit intent before host submission. May return 202 and complete asynchronously.
 
 Operation shape:
 
@@ -42,7 +42,9 @@ States: `preparing`, `needs_signature`, `committing`, `published`, `failed`. A l
 
 Definitive first-attempt input rejection leaves an unaccepted draft editable. A reconciled `draft_expired` tombstone, or `image_invalid`/`heif_unavailable` failure before any proposal or device signing, may offer an explicit corrected copy with a new UUID; preserve the old receipt and recheck authoritative status first. Transport failures, generic preparation errors, and uncertain commits never silently rotate the logical ID.
 
-Before signing, clients check operation ID/IPNS/title/caption against the local draft, validate the normalized preview's SHA-256, verify `pushPayload` exactly equals UTF-8 `croptop-push\n<host>\n<ipns>\n<cid>\n<sequence>\n<time>`, check expiry, and ensure `recordPayload` is the IPNS v2 payload for that CID/sequence (a shared fixture defines its CBOR layout). No arbitrary bytes returned by an API may be signed without validation. The service constructs IPNS v2 using the existing boxo library and verifies the completed record independently.
+Before signing, clients check operation ID/IPNS/title/caption against the local draft, validate the normalized preview's SHA-256, verify `pushPayload` exactly equals UTF-8 `croptop-push\n<host>\n<ipns>\n<cid>\n<sequence>\n<time>`, check expiry, and ensure `recordPayload` is the IPNS v2 payload for that CID/sequence (a shared fixture defines its CBOR layout). No arbitrary bytes returned by an API may be signed without validation. The proposal always carries the canonical five-field IPNS payload.
+
+A bound phone uses the verified CID, sequence and exact UTC validity from the proposal to build the [co-signed IPNS v2 record](ipns-pq-prototype.md). It signs the inner update with ML-DSA-65 and the extended record with Ed25519, then sends the complete protobuf as standard padded base64 in `signedRecord`. The service verifies both signatures against the bound identity and requires the original five fields to match its saved proposal. Unbound phones send only the Ed25519 signature over `recordPayload` in `recordSignature` for the service to complete. Commit requests are limited to 32 KiB.
 
 ## Pairing
 

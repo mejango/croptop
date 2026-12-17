@@ -15,6 +15,12 @@ const pairingFixture = JSON.parse(await readFile(new URL('testdata/mobile-pairin
 const image = await readFile(new URL('templates/croptop/dev/fixture/B2000000-0000-4000-8000-000000000002/cover.png', root));
 const publicKey = createPublicKey(createPrivateKey(fixture.privateKeyPEM));
 
+function testProposal(ipns) {
+  const pushPayload = Buffer.from(Buffer.from(fixture.pushPayload, 'base64').toString().replace(fixture.ipns, ipns)).toString('base64');
+  return { id: 'browser-proposal', cid: fixture.cid, parent: fixture.cid, sequence: fixture.sequence, host: fixture.host,
+    time: fixture.time, expiresAt: fixture.expiresAt, recordPayload: fixture.recordPayload, pushPayload };
+}
+
 async function fixtureService({ corruptPreview = false, dropCommit = false, deferPreparation = false } = {}) {
   const state = { uploads: 0, commits: 0, enableCalls: 0, sessions: 0, signed: 0, pairingClaims: 0, requests: [], operation: null, enabled: false, invalidateSession: false };
   const send = (res, value, status = 200) => { res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(value)); };
@@ -77,7 +83,7 @@ async function fixtureService({ corruptPreview = false, dropCommit = false, defe
         assert.equal(state.enabled, true);
         if (state.operation) assert.equal(state.operation.id, id, 'Retries must retain original identity');
         state.uploads++;
-        state.operation ||= { id, postID: id, ipns: fixture.ipns, title: multipart.get('title'), caption: multipart.get('caption'), state: 'needs_signature', mediaSHA256: createHash('sha256').update(image).digest('hex'), mediaType: 'image/png', proposal: { id: 'browser-proposal', cid: fixture.cid, parent: fixture.cid, sequence: fixture.sequence, host: fixture.host, time: fixture.time, expiresAt: fixture.expiresAt, recordPayload: fixture.recordPayload, pushPayload: fixture.pushPayload } };
+        state.operation ||= { id, postID: id, ipns: fixture.ipns, title: multipart.get('title'), caption: multipart.get('caption'), state: 'needs_signature', mediaSHA256: createHash('sha256').update(image).digest('hex'), mediaType: 'image/png', proposal: testProposal(fixture.ipns) };
         if (deferPreparation) state.operation = { ...state.operation, state: 'preparing', proposal: null };
         return send(res, state.operation, 202);
       }
@@ -438,5 +444,19 @@ if ((process.env.MOBILE_BROWSERS || 'chromium,webkit').split(',').includes('chro
       return [stored.ipns, stored.key.extractable, stored.pq.wrappingKey.extractable,
         atob(proof.signature).length, atob(proof.sig_mldsa).length, proof.binding === btoa(String.fromCharCode(...stored.pq.binding))];
     }), [vector.name, false, false, 64, 3309, true]);
+    const commit = await page.evaluate(async ({ proposal, mediaSHA256 }) => {
+      const { signProposal } = await import('./protocol.js');
+      const { read } = await import('./storage.js');
+      const stored = await read('test-identity');
+      const draft = { id: 'phone-post', ipns: stored.ipns, title: 'Test', caption: '' };
+      const mediaType = 'image/png';
+      const preview = new Blob(['preview'], { type: mediaType });
+      return signProposal(stored, { ...draft, postID: draft.id, proposal, mediaType, mediaSHA256 }, draft, { host: proposal.host }, preview);
+    }, { proposal: testProposal(vector.name), mediaSHA256: createHash('sha256').update('preview').digest('hex') });
+    const { verifyRecord } = await import('./site-identity.js');
+    const update = await verifyRecord(Buffer.from(commit.signedRecord, 'base64'), vector.name, Buffer.from(vector.binding, 'base64'));
+    assert.equal(update.cid, fixture.cid);
+    assert.equal(update.sequence, BigInt(fixture.sequence));
+    assert.equal(commit.recordSignature, undefined);
   });
 }

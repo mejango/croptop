@@ -1,6 +1,6 @@
 // The only browser module allowed to sign service requests. Every payload is
 // reconstructed locally before signing; API data is never a signing oracle.
-import { ml_dsa65, authorization, verifyBinding } from './site-identity.js';
+import { ml_dsa65, authorization, verifyBinding, signRecord } from './site-identity.js';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true });
@@ -49,9 +49,14 @@ async function protectSeed(ipns, der, binding) {
   }
 }
 
-async function signAuthorization(connection, domain, message) {
+async function signAuthorization(connection, domain, message, proposal) {
   const { ipns, key, pq } = connection;
-  if (pq === undefined) return { signature: base64(await crypto.subtle.sign('Ed25519', key, message)) };
+  const signEd = async data => base64(await crypto.subtle.sign('Ed25519', key, data));
+  if (pq === undefined) {
+    const proof = { signature: await signEd(message) };
+    if (proposal) proof.recordSignature = await signEd(proposal.record);
+    return proof;
+  }
   const { binding, wrappingKey, iv, ciphertext } = pq;
   if (!binding?.length || wrappingKey?.extractable !== false) throw new Error('Reconnect with your full site key backup.');
   const payload = await authorization(binding, message);
@@ -61,8 +66,9 @@ async function signAuthorization(connection, domain, message) {
     secretKey = ml_dsa65.keygen(seed).secretKey;
     const context = bytes(domain);
     const signature = ml_dsa65.sign(join(context, Uint8Array.of(0), payload), secretKey, { context });
-    return { signature: base64(await crypto.subtle.sign('Ed25519', key, payload)),
-      binding: base64(binding), sig_mldsa: base64(signature) };
+    const proof = { signature: await signEd(payload), binding: base64(binding), sig_mldsa: base64(signature) };
+    if (proposal) proof.signedRecord = base64(await signRecord(proposal.update, key, secretKey, binding));
+    return proof;
   } finally {
     secretKey?.fill(0);
     seed.fill(0);
@@ -189,15 +195,11 @@ export async function validateProposal(operation, draft, config, normalizedImage
   const push = unbase64(proposal.pushPayload);
   const expectedPush = bytes(`croptop-push\n${proposal.host}\n${draft.ipns}\n${proposal.cid}\n${proposal.sequence}\n${proposal.time}`);
   if (!equal(push, expectedPush)) throw new Error('The host update does not match this post. Nothing was signed.');
-  return { record, push };
+  return { record, push, update: { name: draft.ipns, cid: proposal.cid, sequence: fields.Sequence, validity } };
 }
 export async function signProposal(connection, operation, draft, config, normalizedImage) {
   if (connection.ipns !== draft.ipns) throw new Error('Reconnect the original site before publishing this draft.');
-  const { record, push } = await validateProposal(operation, draft, config, normalizedImage);
-  const { signature: pushSignature, ...proof } = await signAuthorization(connection, 'croptop-site-push-v1', push);
-  return {
-    proposalId: operation.proposal.id,
-    recordSignature: base64(await crypto.subtle.sign('Ed25519', connection.key, record)),
-    pushSignature, ...proof,
-  };
+  const proposal = await validateProposal(operation, draft, config, normalizedImage);
+  const { signature: pushSignature, ...proof } = await signAuthorization(connection, 'croptop-site-push-v1', proposal.push, proposal);
+  return { proposalId: operation.proposal.id, pushSignature, ...proof };
 }
