@@ -3,8 +3,6 @@ package server
 import (
 	"bytes"
 	"context"
-	"crypto/ecdh"
-	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -89,11 +87,7 @@ func phoneHostedFixture(t *testing.T, s *Server, site *store.Site, override func
 			relay.ServeHTTP(w, r, site.IPNS)
 		}
 	}))
-	if s.hybridPairing {
-		relay = mobile.NewHybridPairingRelay(service.URL)
-	} else {
-		relay = mobile.NewPairingRelay(service.URL)
-	}
+	relay = mobile.NewPairingRelay(service.URL)
 	s.MobileOrigin = service.URL
 	t.Cleanup(service.Close)
 	return &calls
@@ -349,28 +343,7 @@ func TestPhonePreparationCancelOrHostingOptOutDuringConfirmationStopsTransfer(t 
 				t.Fatal(err)
 			}
 			capability := strings.SplitN(strings.TrimPrefix(link.Fragment, "pair="), ".", 2)[1]
-			receiver, err := ecdh.P256().GenerateKey(rand.Reader)
-			if err != nil {
-				t.Fatal(err)
-			}
-			body, _ := json.Marshal(map[string]string{"receiverPublicKey": base64.StdEncoding.EncodeToString(receiver.PublicKey().Bytes())})
-			req, _ := http.NewRequest("POST", s.MobileOrigin+"/v0/mobile/pairings/"+status.Connection.ID+"/claim", bytes.NewReader(body))
-			req.Header.Set("Content-Type", "application/json")
-			req.Header.Set("X-Croptop-Pairing", capability)
-			response, err := http.DefaultClient.Do(req)
-			if err != nil {
-				t.Fatal(err)
-			}
-			var info mobile.PairingInfo
-			err = json.NewDecoder(response.Body).Decode(&info)
-			response.Body.Close()
-			if err != nil || response.StatusCode != 200 {
-				t.Fatalf("claim failed: %d %v", response.StatusCode, err)
-			}
-			_, code, err := mobile.PairingSecrets(receiver, info.SenderPublicKey, info)
-			if err != nil {
-				t.Fatal(err)
-			}
+			_, _, code, _ := claimTestPairing(t, t.Context(), s.MobileOrigin, status.Connection.ID, capability)
 			blockStatus.Store(true)
 			result := make(chan *httptest.ResponseRecorder, 1)
 			go func() {

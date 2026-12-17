@@ -386,7 +386,7 @@ func (s *Server) preparePhone(ctx context.Context, siteID string, options phoneP
 	if err := s.phoneAPI(ctx, "PUT", "/connection", token, map[string]bool{"enabled": true}, nil); err != nil {
 		return nil, phoneFailure(502, err)
 	}
-	private, err := mobile.NewPairingSender(s.hybridPairing)
+	private, err := mobile.NewPairingSender()
 	if err != nil {
 		return nil, phoneFailure(500, err)
 	}
@@ -781,10 +781,7 @@ func (s *Server) confirmPhoneConnection(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, 409, errors.New("connection cancelled; start again"))
 		return
 	}
-	completion := map[string]any{"nonce": nonce, "ciphertext": ciphertext}
-	if info.Version != 0 {
-		completion["v"] = info.Version
-	}
+	completion := map[string]any{"nonce": nonce, "ciphertext": ciphertext, "v": info.Version}
 	if err := s.phoneAPI(ctx, "POST", "/pairings/"+info.ID+"/complete", p.Token, completion, nil); err != nil {
 		writeErr(w, 502, err)
 		return

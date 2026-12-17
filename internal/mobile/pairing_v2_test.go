@@ -15,9 +15,9 @@ import (
 	"time"
 )
 
-// Test-only v2 proposal. The desktop offers both keys, the phone encapsulates.
+// V2 cross-client fixture. The desktop offers both keys, the phone encapsulates.
 // These intentionally public seeds and nonce must never be used for real keys.
-func TestPairingV2Proposal(t *testing.T) {
+func TestPairingV2Fixture(t *testing.T) {
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -88,17 +88,17 @@ func TestPairingV2Proposal(t *testing.T) {
 }
 
 func TestHybridPairingRelayVersionAndExpiry(t *testing.T) {
-	sender, err := NewPairingSender(true)
+	sender, err := NewPairingSender()
 	if err != nil {
 		t.Fatal(err)
 	}
 	offer := pairingInput{PairingOffer: sender.Offer()}
 	start := []string{"pairings"}
-	relay := NewHybridPairingRelay("https://app.crop.top")
+	relay := NewPairingRelay("https://app.crop.top")
 	now := time.Unix(2000000000, 0)
 	relay.now = func() time.Time { return now }
-	if status, _ := NewPairingRelay(relay.origin).apply("POST", start, "site", "", offer); status != 400 {
-		t.Fatal("v1 accepted v2 offer")
+	if status, result := relay.apply("POST", start, "site", "", pairingInput{PairingOffer: PairingOffer{SenderPublicKey: "legacy"}}); status != 400 || result.(map[string]string)["code"] != "pairing_version" {
+		t.Fatal("expected an update instruction for old clients")
 	}
 	for _, field := range []string{"version", "kem", "sender"} {
 		invalid := offer
@@ -124,6 +124,12 @@ func TestHybridPairingRelayVersionAndExpiry(t *testing.T) {
 		t.Fatal("invalid link")
 	}
 	path := []string{"pairings", link.ID}
+	for _, action := range []string{"claim", "complete", "consume"} {
+		status, reply := relay.apply("POST", []string{"pairings", link.ID, action}, "site", link.Capability, pairingInput{})
+		if status != 400 || reply.(map[string]string)["code"] != "pairing_version" || relay.entries[link.ID].State != "waiting" {
+			t.Fatalf("legacy %s must be rejected without changing the offer", action)
+		}
+	}
 	if status, _ := relay.apply("GET", path, "", "", pairingInput{}); status != 403 {
 		t.Fatal("unauthorized read")
 	}
@@ -148,7 +154,7 @@ func TestHybridPairingIdleCiphertextExpiry(t *testing.T) {
 		t.Fatal(err)
 	}
 	synctest.Test(t, func(t *testing.T) {
-		relay := NewHybridPairingRelay(vector.Info.Origin)
+		relay := NewPairingRelay(vector.Info.Origin)
 		in := pairingInput{PairingOffer: PairingOffer{Version: hybridVersion, SenderPublicKey: vector.Info.SenderPublicKey, KEMPublicKey: vector.KEMPublicKey}}
 		status, result := relay.apply("POST", []string{"pairings"}, vector.Info.IPNS, "", in)
 		if status != 201 {

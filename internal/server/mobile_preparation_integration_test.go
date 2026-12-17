@@ -5,8 +5,6 @@ import (
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
-	"crypto/ecdh"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -449,37 +447,7 @@ func assertPreparationEncryptedPairing(t *testing.T, ctx context.Context, s *Ser
 	if !ok || id != connection.ID {
 		t.Fatal("invalid pairing fragment")
 	}
-	receiver, err := ecdh.P256().GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	request := func(action string, body any, out any) {
-		t.Helper()
-		b, err := json.Marshal(body)
-		if err != nil {
-			t.Fatal(err)
-		}
-		r, err := http.NewRequestWithContext(ctx, "POST", s.MobileOrigin+"/v0/mobile/pairings/"+id+"/"+action, bytes.NewReader(b))
-		if err != nil {
-			t.Fatal(err)
-		}
-		r.Header.Set("Content-Type", "application/json")
-		r.Header.Set("X-Croptop-Pairing", capability)
-		resp, err := http.DefaultClient.Do(r)
-		if err != nil {
-			t.Fatal("pairing request failed")
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode != 200 || json.NewDecoder(resp.Body).Decode(out) != nil {
-			t.Fatalf("pairing %s failed: %d", action, resp.StatusCode)
-		}
-	}
-	var claimed mobile.PairingInfo
-	request("claim", map[string]string{"receiverPublicKey": base64.StdEncoding.EncodeToString(receiver.PublicKey().Bytes())}, &claimed)
-	key, code, err := mobile.PairingSecrets(receiver, claimed.SenderPublicKey, claimed)
-	if err != nil {
-		t.Fatal(err)
-	}
+	claimed, key, code, consume := claimTestPairing(t, ctx, s.MobileOrigin, id, capability)
 	path := "/v0/croptop/sites/" + site.ID + "/phone/" + id
 	qr := phoneRequest(t, local, "GET", path+"/qr", "", nil)
 	if qr.Code != 200 || qr.Header().Get("Cache-Control") != "no-store" || !bytes.HasPrefix(qr.Body.Bytes(), []byte("\x89PNG\r\n\x1a\n")) {
@@ -488,8 +456,7 @@ func assertPreparationEncryptedPairing(t *testing.T, ctx context.Context, s *Ser
 	if w := phoneRequest(t, local, "POST", path+"/confirm", `{"code":"`+code+`"}`, nil); w.Code != 200 {
 		t.Fatalf("desktop confirmation failed: %d", w.Code)
 	}
-	var envelope mobile.PairingInfo
-	request("consume", map[string]bool{"confirmed": true}, &envelope)
+	envelope := consume()
 	block, err := aes.NewCipher(key)
 	if err != nil {
 		t.Fatal(err)

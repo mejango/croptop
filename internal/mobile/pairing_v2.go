@@ -25,18 +25,12 @@ type PairingSender struct {
 	kem     *mlkem.DecapsulationKey768
 }
 
-func NewPairingSender(hybrid bool) (*PairingSender, error) {
-	curve := ecdh.P256()
-	var kem *mlkem.DecapsulationKey768
-	if hybrid {
-		curve = ecdh.X25519()
-		var err error
-		kem, err = mlkem.GenerateKey768()
-		if err != nil {
-			return nil, err
-		}
+func NewPairingSender() (*PairingSender, error) {
+	kem, err := mlkem.GenerateKey768()
+	if err != nil {
+		return nil, err
 	}
-	private, err := curve.GenerateKey(rand.Reader)
+	private, err := ecdh.X25519().GenerateKey(rand.Reader)
 	if err != nil {
 		return nil, err
 	}
@@ -44,12 +38,7 @@ func NewPairingSender(hybrid bool) (*PairingSender, error) {
 }
 
 func (s *PairingSender) Offer() PairingOffer {
-	offer := PairingOffer{SenderPublicKey: base64.StdEncoding.EncodeToString(s.private.PublicKey().Bytes())}
-	if s.kem != nil {
-		offer.Version = hybridVersion
-		offer.KEMPublicKey = base64.StdEncoding.EncodeToString(s.kem.EncapsulationKey().Bytes())
-	}
-	return offer
+	return PairingOffer{Version: hybridVersion, SenderPublicKey: base64.StdEncoding.EncodeToString(s.private.PublicKey().Bytes()), KEMPublicKey: base64.StdEncoding.EncodeToString(s.kem.EncapsulationKey().Bytes())}
 }
 
 func (i PairingInfo) Offer() PairingOffer {
@@ -68,16 +57,13 @@ func canonicalBytes(value string, size int) ([]byte, error) {
 	return b, nil
 }
 
-func hybridTranscript(i PairingInfo) []byte {
+func PairingTranscript(i PairingInfo) []byte {
 	return []byte(strings.Join([]string{"croptop-pairing-v2", i.Origin, i.ID, i.IPNS, strconv.FormatInt(i.ExpiresAt, 10), i.SenderPublicKey, i.KEMPublicKey, i.ReceiverPublicKey, i.KEMCiphertext}, "\n"))
 }
 
 func (s *PairingSender) Secrets(i PairingInfo) ([]byte, string, error) {
 	if !s.Offer().Matches(i) {
 		return nil, "", errors.New("pairing offer changed")
-	}
-	if s.kem == nil {
-		return PairingSecrets(s.private, i.ReceiverPublicKey, i)
 	}
 	if i.ID == "" || i.IPNS == "" || i.Origin == "" || i.ExpiresAt <= 0 || strings.ContainsAny(i.Origin+i.ID+i.IPNS, "\r\n") {
 		return nil, "", errors.New("invalid pairing context")
@@ -102,7 +88,7 @@ func (s *PairingSender) Secrets(i PairingInfo) ([]byte, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	return derivePairing(append(classic, pq...), hybridTranscript(i), "v2")
+	return derivePairing(append(classic, pq...), PairingTranscript(i), "v2")
 }
 
 func (s *PairingSender) Encrypt(i PairingInfo, plaintext []byte) (string, string, error) {

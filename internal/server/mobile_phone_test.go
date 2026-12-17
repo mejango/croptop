@@ -6,10 +6,15 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/ecdh"
+	"crypto/hkdf"
+	"crypto/mlkem"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -131,11 +136,11 @@ func TestPhonePairingConfirmationEncryptsAndQRIsPrivate(t *testing.T) {
 	defer service.Close()
 	s.MobileOrigin = service.URL
 	relay = mobile.NewPairingRelay(service.URL)
-	sender, err := mobile.NewPairingSender(false)
+	sender, err := mobile.NewPairingSender()
 	if err != nil {
 		t.Fatal(err)
 	}
-	receiver, _ := ecdh.P256().GenerateKey(rand.Reader)
+
 	var created struct {
 		mobile.PairingInfo
 		Capability string `json:"capability"`
@@ -144,23 +149,7 @@ func TestPhonePairingConfirmationEncryptsAndQRIsPrivate(t *testing.T) {
 		t.Fatal(err)
 	}
 	capability := created.Capability
-	receiverRequest := func(action string, body any) *httptest.ResponseRecorder {
-		b, _ := json.Marshal(body)
-		r := httptest.NewRequest("POST", service.URL+"/v0/mobile/pairings/"+created.ID+"/"+action, bytes.NewReader(b))
-		r.Header.Set("X-Croptop-Pairing", capability)
-		w := httptest.NewRecorder()
-		relay.ServeHTTP(w, r, "")
-		return w
-	}
-	claim := receiverRequest("claim", map[string]string{"receiverPublicKey": base64.StdEncoding.EncodeToString(receiver.PublicKey().Bytes())})
-	var info mobile.PairingInfo
-	if err := json.Unmarshal(claim.Body.Bytes(), &info); err != nil || claim.Code != 200 {
-		t.Fatalf("claim %d %s %v", claim.Code, claim.Body, err)
-	}
-	key, code, err := mobile.PairingSecrets(receiver, info.SenderPublicKey, info)
-	if err != nil {
-		t.Fatal(err)
-	}
+	info, key, code, consume := claimTestPairing(t, t.Context(), service.URL, created.ID, capability)
 	s.phoneConnections().entries[info.ID] = &phoneConnection{SiteID: site.ID, Name: site.Name, Token: "session", URL: service.URL + "/#pair=" + info.ID + "." + capability, Info: created.PairingInfo, Private: sender}
 	path := "/v0/croptop/sites/" + site.ID + "/phone/" + info.ID
 	w := phoneRequest(t, handler, "GET", path+"/qr", "", nil)
@@ -186,11 +175,7 @@ func TestPhonePairingConfirmationEncryptsAndQRIsPrivate(t *testing.T) {
 	if bytes.Contains(completionBodies[0], []byte("PRIVATE KEY")) || bytes.Contains(completionBodies[0], []byte("pem")) {
 		t.Fatal("plaintext key sent to service")
 	}
-	consumed := receiverRequest("consume", map[string]bool{"confirmed": true})
-	var envelope mobile.PairingInfo
-	if err := json.Unmarshal(consumed.Body.Bytes(), &envelope); err != nil || consumed.Code != 200 {
-		t.Fatalf("consume %d %s %v", consumed.Code, consumed.Body, err)
-	}
+	envelope := consume()
 	block, _ := aes.NewCipher(key)
 	aead, _ := cipher.NewGCM(block)
 	nonce, _ := base64.StdEncoding.DecodeString(envelope.Nonce)
@@ -346,4 +331,58 @@ func TestPhoneReadyTimeoutPreservesVerificationPhaseAndDeadlineCause(t *testing.
 	if !strings.Contains(err.Error(), "phone service has not verified") || strings.Contains(err.Error(), "still uploading") {
 		t.Fatalf("verification timeout claims an upload is pending: %v", err)
 	}
+}
+
+// Exercise the same capability-only HTTP exchange in every desktop test.
+func claimTestPairing(t *testing.T, ctx context.Context, origin, id, capability string) (mobile.PairingInfo, []byte, string, func() mobile.PairingInfo) {
+	t.Helper()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	request := func(action string, body any) mobile.PairingInfo {
+		t.Helper()
+		method := "GET"
+		var data io.Reader
+		if body != nil {
+			method = "POST"
+			b, err := json.Marshal(body)
+			must(err)
+			data = bytes.NewReader(b)
+		}
+		r, err := http.NewRequestWithContext(ctx, method, origin+"/v0/mobile/pairings/"+id+action, data)
+		must(err)
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("X-Croptop-Pairing", capability)
+		resp, err := http.DefaultClient.Do(r)
+		must(err)
+		defer resp.Body.Close()
+		var info mobile.PairingInfo
+		if resp.StatusCode != 200 || json.NewDecoder(resp.Body).Decode(&info) != nil || info.Version != 2 || info.ID != id || info.Origin != origin {
+			t.Fatalf("invalid pairing %s response %d", action, resp.StatusCode)
+		}
+		return info
+	}
+	offer := request("", nil)
+	decode := func(value string) []byte { b, err := base64.StdEncoding.DecodeString(value); must(err); return b }
+	receiver, err := ecdh.X25519().GenerateKey(rand.Reader)
+	must(err)
+	peer, err := ecdh.X25519().NewPublicKey(decode(offer.SenderPublicKey))
+	must(err)
+	classic, err := receiver.ECDH(peer)
+	must(err)
+	kem, err := mlkem.NewEncapsulationKey768(decode(offer.KEMPublicKey))
+	must(err)
+	pq, ct := kem.Encapsulate()
+	encode := base64.StdEncoding.EncodeToString
+	claimed := request("/claim", map[string]any{"v": 2, "receiverPublicKey": encode(receiver.PublicKey().Bytes()), "kemCiphertext": encode(ct)})
+	salt := sha256.Sum256(mobile.PairingTranscript(claimed))
+	secret := append(classic, pq...)
+	key, err := hkdf.Key(sha256.New, secret, salt[:], "croptop-pairing-key-v2", 32)
+	must(err)
+	code, err := hkdf.Key(sha256.New, secret, salt[:], "croptop-pairing-code-v2", 4)
+	must(err)
+	return claimed, key, fmt.Sprintf("%08d", binary.BigEndian.Uint32(code)%100000000), func() mobile.PairingInfo { return request("/consume", map[string]any{"v": 2, "confirmed": true}) }
 }

@@ -44,7 +44,6 @@ func TestHybridPairingExchange(t *testing.T) {
 	defer cancel()
 	cmd := hybridReceiverCommand(t, ctx)
 	s, site, h := phoneTestServer(t)
-	s.hybridPairing = true
 	markPhoneHosted(t, s, site)
 	phoneHostedFixture(t, s, site, func(w http.ResponseWriter, r *http.Request) bool {
 		if strings.HasSuffix(r.URL.Path, "/complete") {
