@@ -11,6 +11,7 @@ import (
 
 	"github.com/ipfs/boxo/ipns"
 	"github.com/ipfs/go-cid"
+	"github.com/mejango/croptop/internal/ipfs"
 	"github.com/mejango/croptop/internal/siteidentity"
 )
 
@@ -54,7 +55,12 @@ func (h *Host) reconcileRenewal(origin, name string, b []byte) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	e := h.reg.Keys[name]
-	if e == nil || e.CID == "" || e.CID == root || time.Now().Before(h.mirrorCheckAfter[name]) {
+	if e == nil || e.CID == "" || time.Now().Before(h.mirrorCheckAfter[name]) {
+		return
+	}
+	// A missed record-only push changes the sequence without moving the
+	// root. Still require the Worker's signed push proof in confirmMirror.
+	if e.CID == root && (len(e.Binding) == 0 || !ipfs.HasIPNSProof(b)) {
 		return
 	}
 	select {

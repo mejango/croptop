@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -256,15 +257,81 @@ func TestBoundHost(t *testing.T) {
 	r.Header.Set("X-Croptop-Record", base64.StdEncoding.EncodeToString(rec))
 	send(r, 403)
 	send(push(0, binding, nil), 409)
+	// A signed update to an existing root needs no file upload.
+	advance := func(seq uint64) *http.Request {
+		req := push(seq, binding, nil)
+		req.Body = http.NoBody
+		req.ContentLength = 0
+		req.Header.Set("X-Croptop-Record-Only", "1")
+		req.Header.Set("X-Croptop-Parent", root)
+		raw, err := siteNode.SignRecord("old", root, seq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("X-Croptop-Record", base64.StdEncoding.EncodeToString(raw))
+		return req
+	}
+	r = advance(2)
+	r.Header.Del("X-Croptop-Parent")
+	send(r, 400)
+	r = advance(2)
+	r.Header.Set("X-Croptop-Record", base64.StdEncoding.EncodeToString(classicalUpdate(t, keys, "old", root, 2, false)))
+	send(r, 400)
+	r = advance(2)
+	r.Header.Del("X-Croptop-Sig-MLDSA")
+	send(r, 403)
+	r = advance(2)
+	r.Header.Set("X-Croptop-Record", base64.StdEncoding.EncodeToString(rec))
+	send(r, 403)
+	send(advance(2), 200)
+	send(advance(2), 409)
+	if e := h.current(name); e.Sequence != 2 || e.CID != root || !ipfs.HasIPNSProof(e.Record) {
+		t.Fatal("missing record-only update")
+	}
+	// The Worker sends a normal mirror notification. The durable job can
+	// finish offline from the verified local tree even with no remote files.
+	r = advance(3)
+	r.URL.Path = "/v0/host/pull"
+	r.Header.Del("X-Croptop-Record-Only")
+	r.Header.Del("X-Croptop-Parent")
+	raw, _ := json.Marshal(map[string]any{"base": "https://" + root + "." + domain + "/", "files": []string{"index.html", siteidentity.BindingPath}})
+	r.Body = io.NopCloser(bytes.NewReader(raw))
+	r.ContentLength = int64(len(raw))
+	send(r, 202)
+	send(advance(3), 409)
+	h.mirrorTransport = renewalTransport(func(*http.Request) (*http.Response, error) {
+		t.Error("downloaded unchanged tree")
+		return nil, io.ErrUnexpectedEOF
+	})
+	work, cancel := context.WithTimeout(ctx, 5*time.Second)
+	done := make(chan struct{})
+	go func() { defer close(done); h.mirrorWorker(work) }()
+	for work.Err() == nil {
+		h.mu.Lock()
+		ready := h.current(name).Sequence == 3
+		h.mu.Unlock()
+		if ready {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	<-done
+	if err := h.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if e := h.current(name); e.Sequence != 3 || h.reg.Mirrored[name] != root || !ipfs.HasIPNSProof(e.Record) {
+		t.Fatal("missing mirrored update after restart")
+	}
 	move, err := keys.Succession("old", to, next, "rotate")
 	if err != nil {
 		t.Fatal(err)
 	}
-	r = push(2, binding, move)
+	r = push(4, binding, move)
 	r.Header.Del("X-Croptop-Succession")
 	send(r, 400)
-	send(push(2, binding, move), 200)
-	send(push(2, binding, move), 200)
+	send(push(4, binding, move), 200)
+	send(push(4, binding, move), 200)
 	if !bytes.Equal(get(path+"/succession", 200).Body.Bytes(), move) {
 		t.Fatal("wrong move")
 	}
@@ -280,12 +347,12 @@ func TestBoundHost(t *testing.T) {
 		t.Fatal("statement unavailable")
 	}
 	claim("first", now+2, binding, false, 403)
-	send(push(3, binding, nil), 409)
+	send(push(5, binding, nil), 409)
 	second, err := keys.Succession("old", other, otherBinding, "rotate")
 	if err != nil {
 		t.Fatal(err)
 	}
-	send(push(3, binding, second), 409)
+	send(push(5, binding, second), 409)
 	reloaded := &Host{Domain: domain, DataDir: h.DataDir, Engine: offline(t)}
 	if err := reloaded.Start(); err != nil {
 		t.Fatal(err)

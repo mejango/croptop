@@ -896,7 +896,7 @@ test("bound claims and pushes pin both keys, preserve proofs, forward and redire
     const auth = await proofs("croptop-site-claim-v1", `croptop-name\ncrop.test\n${label}\n${name}\n${ts}`, bound);
     return call("/v0/host/names", { method: "POST", body: JSON.stringify({ name: label, ipns: name, time: ts, ...auth }) });
   };
-  const push = async (seq, cid, { bound = true, move = "", file = binding, omitMove = false, record = "" } = {}) => {
+  const push = async (seq, cid, { bound = true, move = "", file = binding, omitMove = false, record = "", refresh = false, parent = cid, withBody = false } = {}) => {
     const auth = await proofs(pushDomain, `croptop-push\ncrop.test\n${name}\n${cid}\n${seq}\n${time}`, bound);
     const headers = { "X-Croptop-Ipns": name, "X-Croptop-Seq": seq, "X-Croptop-Cid": cid, "X-Croptop-Time": time, "X-Croptop-Sig": auth.sig };
     const body = new FormData();
@@ -910,6 +910,11 @@ test("bound claims and pushes pin both keys, preserve proofs, forward and redire
     if (move) {
       if (!omitMove) headers["X-Croptop-Succession"] = move;
       body.append("file:.well-known/croptop/succession.cbor", new Blob([decode(move)]));
+    }
+    if (refresh) {
+      headers["X-Croptop-Record-Only"] = "1";
+      headers["X-Croptop-Parent"] = parent;
+      if (!withBody) return call("/v0/host/push", { method: "POST", headers });
     }
     return call("/v0/host/push", { method: "POST", headers, body });
   };
@@ -934,15 +939,19 @@ test("bound claims and pushes pin both keys, preserve proofs, forward and redire
   assert.equal((await push(1, "bafyfirst", { bound: false })).status, 403);
   assert.equal((await push(1, "bafyfirst", { file: toBinding })).status, 400);
   assert.equal((await push(1, "bafyfirst", { file: "" })).status, 400);
-  const data = Buffer.concat([
-    Buffer.from("\xa5\x63TTL\x01\x65Value\x4f/ipfs/bafyfirst\x68Sequence\x01\x68Validity\x54", "latin1"),
-    Buffer.from("2099-01-01T00:00:00Z\x6cValidityType\x00")
-  ]);
-  const sig = sign(null, Buffer.concat([Buffer.from("ipns-signature:"), data]), pem);
-  const record = encode(Buffer.concat([Buffer.of(0x42, sig.length), sig, Buffer.of(0x4a, data.length), data]));
+  const legacyRecord = seq => {
+    const data = Buffer.concat([
+      Buffer.from("\xa5\x63TTL\x01\x65Value\x4f/ipfs/bafyfirst\x68Sequence" + String.fromCharCode(seq) + "\x68Validity\x54", "latin1"),
+      Buffer.from("2099-01-01T00:00:00Z\x6cValidityType\x00")
+    ]);
+    const sig = sign(null, Buffer.concat([Buffer.from("ipns-signature:"), data]), pem);
+    return encode(Buffer.concat([Buffer.of(0x42, sig.length), sig, Buffer.of(0x4a, data.length), data]));
+  };
+  const record = legacyRecord(1);
   assert.equal((await push(1, "bafyfirst", { record: "gA==" })).status, 403);
   assert.equal((await push(2, "bafyfirst", { record })).status, 403);
   assert.equal((await push(1, "bafyfirst", { record })).status, 200);
+  assert.equal((await push(2, "bafyfirst", { refresh: true, record: legacyRecord(2) })).status, 403);
   assert.equal((await push(1, "bafyother")).status, 409);
   const ed = decode(pem.match(/-----BEGIN PRIVATE KEY-----([^-]+)-----END PRIVATE KEY-----/)[1]);
   const signingKey = await crypto.subtle.importKey("pkcs8", ed, "Ed25519", false, ["sign"]);
@@ -966,20 +975,58 @@ test("bound claims and pushes pin both keys, preserve proofs, forward and redire
   assert.equal(forwarded.length, before, "skip broken or stale registry entries");
   await republish(env, name, signed, true);
   assert.equal(forwarded.length, before + 2);
-  assert.equal((await push(3, "bafysecond", { move: succession, omitMove: true })).status, 400);
-  assert.equal((await push(3, "bafysecond", { move: succession })).status, 200);
-  assert.equal((await push(4, "bafythird")).status, 409);
+
+  // Republish an unchanged version without touching files or replacing its carry list.
+  const refresh = async (sequence, overrides = {}) => {
+    const record = encode(await signRecord({ name, cid, sequence: BigInt(sequence), validity: "2099-01-01T00:00:00Z" }, signingKey, secretKey, decode(binding)));
+    return push(sequence, cid, { refresh: true, record, ...overrides });
+  };
+  const carry = "carry/" + cid + ".json";
+  await env.SITES.put(carry, JSON.stringify({ "photo.jpg": "bafyfirst" }));
+  await env.REGISTRY.put("pushed:" + cid, "manifest");
+  const files = [carry, "sites/" + cid + "/index.html", "sites/" + cid + "/.well-known/croptop/binding.cbor"];
+  const etags = () => Promise.all(files.map(async path => (await env.SITES.head(path)).etag));
+  const previous = await etags();
+  assert.equal((await refresh(3, { withBody: true })).status, 400);
+  assert.equal((await refresh(3, { parent: "bafyfirst" })).status, 409);
+  assert.equal((await refresh(3, { bound: false })).status, 403);
+  assert.equal((await refresh(3, { record: "" })).status, 403);
+  assert.equal((await refresh(3, { record: signed })).status, 403);
+  assert.equal((await refresh(3, { move: succession })).status, 400);
+  assert.equal((await refresh(2)).status, 409);
+  assert.equal(encode(await (await call(routing)).arrayBuffer()), signed);
+  // An intervening conditional head write wins, even if the CID stays the same.
+  env.SITES.put = async (path, ...args) => {
+    if (path === "heads/" + name) await put(path, await (await env.SITES.get(path)).text());
+    return put(path, ...args);
+  };
+  assert.equal((await refresh(3)).status, 409);
+  env.SITES.put = put;
+  assert.equal(encode(await (await call(routing)).arrayBuffer()), signed);
+  assert.equal((await refresh(3)).status, 200);
+  await Promise.all(pending);
+  const pull = forwarded.findLast(r => r.url.endsWith("/v0/host/pull"));
+  assert.equal(pull.headers["X-Croptop-Seq"], "3");
+  assert.equal(encode(await (await call(routing)).arrayBuffer()), pull.headers["X-Croptop-Record"]);
+  assert.equal((await (await call(key)).json()).sequence, 3);
+  assert.equal(await env.REGISTRY.get("pushed:" + cid), "manifest");
+  assert.deepEqual(await etags(), previous);
+  assert.equal((await refresh(2)).status, 409);
+  assert.equal((await refresh(3)).status, 409);
+  assert.equal((await push(4, "bafysecond", { move: succession, omitMove: true })).status, 400);
+  assert.equal((await push(4, "bafysecond", { move: succession })).status, 200);
+  assert.equal((await push(5, "bafythird")).status, 409);
   assert.equal((await claim("grove", time + 2)).status, 409);
   await Promise.all(pending);
   assert.equal(forwarded.at(-1).url, "https://node.test/v0/host/pull");
   assert.equal(forwarded.at(-1).headers["X-Croptop-Binding"], binding);
   assert.ok(forwarded.at(-1).headers["X-Croptop-Sig-MLDSA"]);
   assert.equal(forwarded.at(-1).headers["X-Croptop-Succession"], succession);
-  const mirror = await (await call(key + "?mirror=bafysecond&sequence=3")).json();
+  const mirror = await (await call(key + "?mirror=bafysecond&sequence=4")).json();
   assert.equal(mirror.binding, binding);
   assert.equal(mirror.succession, succession);
   assert.equal(mirror.time, time);
-  assert.ok(await verifyRequest(name, pushDomain, `croptop-push\ncrop.test\n${name}\nbafysecond\n3\n${time}`, mirror.sig, mirror.binding, mirror.sig_mldsa, binding));
+  assert.ok(await verifyRequest(name, pushDomain, `croptop-push\ncrop.test\n${name}\nbafysecond\n4\n${time}`, mirror.sig, mirror.binding, mirror.sig_mldsa, binding));
   const meta = await (await call(key)).json();
   assert.ok(meta.acceptsBinding && meta.bound && meta.movedTo === to);
   for (const [path, expected] of [[key + "/binding", binding], [key + "/succession", succession],

@@ -404,11 +404,12 @@ const maxRecordBytes = 10240;
 // The signed five-field profile remains compatible with older publishers.
 // A co-signature must verify against the approved binding, never a key
 // carried by the IPNS record. Do not retry failed extensions as classical.
-async function hostedRecord(encoded, name, head) {
+async function hostedRecord(encoded, name, head, requireCoSignature = false) {
   if (!encoded || encoded.length > 4 * Math.ceil(maxRecordBytes / 3)) return null;
   const raw = fromBase64(encoded);
   if (!raw || !raw.length || raw.length > maxRecordBytes) return null;
   const record = parseRecord(raw);
+  if (requireCoSignature && (!head?.binding || record.data?.[0] === 0xa5)) return null;
   if (!head?.binding) {
     // Pre-head KV entries and V1-only records may have no V2 data.
     if (!record.data) return (!head || record.value !== undefined) ? raw : null;
@@ -683,7 +684,16 @@ async function push(request, url, env, ctx) {
   const binding = h("Binding"), succession = h("Succession");
   const msg = pushMessage(signingHost(request, url, env), ipns, cid, seq, t);
   if (!await verifyRequest(ipns, "croptop-site-push-v1", msg, h("Sig"), binding, h("Sig-MLDSA"), cur?.binding)) return text("bad signature", 403);
-  if (h("Record") && !await hostedRecord(h("Record"), ipns, { cid, sequence: seq, binding })) {
+  const recordOnly = request.headers.has("X-Croptop-Record-Only");
+  if (recordOnly) {
+    if (h("Record-Only") !== "1" || h("File") || h("Part") || h("Chunk") || h("Upload") || succession ||
+        (request.body && !(await request.body.getReader().read()).done)) return text("expected an empty record update", 400);
+    // A renewal cannot establish or rotate a binding, change content, or move a site.
+    if (!binding || binding !== cur?.binding || cur.movedTo || parent !== cid || cid !== cur.cid || !(seq > cur.sequence)) {
+      return text("record update requires the current bound version and a newer sequence", 409);
+    }
+  }
+  if ((recordOnly || h("Record")) && !await hostedRecord(h("Record"), ipns, { cid, sequence: seq, binding }, recordOnly)) {
     return text("record does not match signed version", 403);
   }
   let move;
@@ -699,23 +709,26 @@ async function push(request, url, env, ctx) {
   if (binding && cur?.cid && seq === cur.sequence && cur.cid !== cid) return text("conflicting sequence", 409);
   const conflict = pushConflict(cur, seq, cid, parent);
   if (conflict) return text(conflict, 409);
-  if (!(await claimVersion(env, cid, ipns))) return text("that version belongs to another site", 409);
-  if (Number(request.headers.get("content-length") || 0) > MAX_PUSH) return text("push too large", 413);
-  if (proofKind(h("File"))) return text("identity files cannot be chunked", 400);
-  if (h("File")) return pushChunk(request, env, ctx, cid, h, signingHost(request, url, env));
-  const form = await request.formData();
-  for (const [field, file] of form) {
-    if (!field.startsWith("file:")) continue;
-    const kind = proofKind(field.slice(5));
-    if (!kind) continue;
-    const expected = kind === "binding" ? binding : succession;
-    if (!expected || !(file instanceof Blob) || file.size > 24576 || toBase64(await file.arrayBuffer()) !== expected) {
-      return text("invalid identity file", 400);
+  let manifest = null, n = 0;
+  if (!recordOnly) {
+    if (!(await claimVersion(env, cid, ipns))) return text("that version belongs to another site", 409);
+    if (Number(request.headers.get("content-length") || 0) > MAX_PUSH) return text("push too large", 413);
+    if (proofKind(h("File"))) return text("identity files cannot be chunked", 400);
+    if (h("File")) return pushChunk(request, env, ctx, cid, h, signingHost(request, url, env));
+    const form = await request.formData();
+    for (const [field, file] of form) {
+      if (!field.startsWith("file:")) continue;
+      const kind = proofKind(field.slice(5));
+      if (!kind) continue;
+      const expected = kind === "binding" ? binding : succession;
+      if (!expected || !(file instanceof Blob) || file.size > 24576 || toBase64(await file.arrayBuffer()) !== expected) {
+        return text("invalid identity file", 400);
+      }
     }
+    manifest = typeof form.get("manifest") === "string" ? form.get("manifest") : null;
+    n = await stageMultipart(env, cid, form);
+    if (n === 0) return text("no files", 400);
   }
-  const manifest = typeof form.get("manifest") === "string" ? form.get("manifest") : null;
-  const n = await stageMultipart(env, cid, form);
-  if (n === 0) return text("no files", 400);
   // a site bigger than one request arrives as "i/n" parts; the last one commits
   const [partNo, partCount] = (h("Part") || "1/1").split("/").map(Number);
   const final = !partCount || partNo >= partCount;
@@ -730,7 +743,7 @@ async function push(request, url, env, ctx) {
       if (!parent || !Array.isArray(carry)) return text("a manifest needs a parent and a carry list", 400);
       const bad = await saveManifestCarry(env, cid, parent, carry);
       if (bad) return text(bad, 400);
-    } else if (parent) await saveCarry(env, cid, parent);
+    } else if (parent && !recordOnly) await saveCarry(env, cid, parent);
     // every push moves the head only from the one it began on: an agent's post
     // that landed while this push ran is never overwritten unseen. A push
     // without a parent that finds the head moved checks again, and goes ahead
@@ -769,7 +782,7 @@ async function push(request, url, env, ctx) {
     e.cid = cid; e.sequence = seq; e.updated = new Date().toISOString();
     if (h("Record")) e.record = h("Record");
     await saveEntry(env, e);
-    await env.REGISTRY.put("pushed:" + cid, manifest !== null ? "manifest" : "1");
+    if (!recordOnly) await env.REGISTRY.put("pushed:" + cid, manifest !== null ? "manifest" : "1");
     if (e.record) ctx.waitUntil(republish(env, ipns, e.record));
   }
   await env.REGISTRY.put("lastpush:" + ipns, JSON.stringify(Object.fromEntries(["Ipns", "Cid", "Seq", "Time", "Sig", "Record"].map((k) => ["X-Croptop-" + k, request.headers.get("X-Croptop-" + k) || ""]))), { expirationTtl: 3600 });

@@ -759,6 +759,21 @@ func (h *Host) push(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, msg, 409)
 		return
 	}
+	if mode := r.Header.Get("X-Croptop-Record-Only"); mode != "" {
+		if mode != "1" || parent != c || r.ContentLength != 0 || len(proof.binding) == 0 || !ipfs.HasIPNSProof(rec) || len(proof.succession) > 0 {
+			http.Error(w, "expected only a co-signed record for the current root", 400)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), h.rebuildTimeout)
+		defer cancel()
+		name, status, err := h.commit(ctx, ipnsName, c, seq, parent, rec, proof, true)
+		if err != nil {
+			http.Error(w, err.Error(), status)
+			return
+		}
+		writeJSON(w, 200, map[string]any{"cid": c, "sequence": seq, "blocks": 0, "name": name})
+		return
+	}
 	// The files land in a staging dir for this cid; a big site arrives in
 	// "i/n" parts. On the last part they are added like any site and the root
 	// must hash to the cid the request was signed for. If a file was too big
@@ -871,7 +886,7 @@ func (h *Host) push(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	name, status, err := h.commit(cctx, ipnsName, c, seq, parent, rec, proof)
+	name, status, err := h.commit(cctx, ipnsName, c, seq, parent, rec, proof, false)
 	if err != nil {
 		http.Error(w, err.Error(), status)
 		return

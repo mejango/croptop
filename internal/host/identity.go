@@ -261,12 +261,20 @@ func (h *Host) checkFiles(ctx context.Context, cid string, proof pushProof) erro
 
 // A succession is terminal for the source. Claimed aliases retain the old
 // owner so it cannot be reclaimed and follow the same verified redirect.
-func (h *Host) commit(ctx context.Context, name, cid string, seq uint64, parent string, rec []byte, proof pushProof) (string, int, error) {
+func (h *Host) commit(ctx context.Context, name, cid string, seq uint64, parent string, rec []byte, proof pushProof, recordOnly bool) (string, int, error) {
 	if err := h.checkFiles(ctx, cid, proof); err != nil {
 		return "", 400, err
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if recordOnly {
+		// commitLocked rechecks the parent and terminal moves. A record-only
+		// push must also retain the exact pin and advance the sequence.
+		e, pending := h.current(name), h.mirrorJobs[name]
+		if seq <= e.Sequence || !bytes.Equal(e.Binding, proof.binding) || (pending != nil && pending.Sequence >= seq) {
+			return "", 409, errors.New("record cannot advance current version")
+		}
+	}
 	alias, status, err := h.commitLocked(name, cid, seq, parent, rec, proof)
 	if pending := h.mirrorJobs[name]; err == nil && pending != nil && conflict(h.reg.Keys[name], pending.Sequence, pending.CID, "") != "" {
 		h.dropMirror(pending)

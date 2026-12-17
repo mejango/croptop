@@ -180,6 +180,13 @@ sites can still use the original Ed25519 signature alone.
   version (`croptop post --key`): the host adds the files on top of it, and
   refuses the push (409) unless that version is still the one it holds, so
   two posts never drop each other.
+- For unchanged content, send an empty `POST /v0/host/push` with
+  `X-Croptop-Record-Only: 1`. Set both the parent and CID to the current
+  root. Include both push signatures, the existing binding and a co-signed
+  IPNS record at a higher sequence. The host keeps the files and manifest.
+  This request cannot move a site, change the root or replace either key.
+  The desktop app retries missed updates on its periodic check for hosted
+  sites. Deploy the host and gateway before upgrading publishers.
 - `GET /v0/host/names/<name>`, `GET /v0/host/keys/<ipns>`: what the host knows;
   for a key, the version it holds (`cid`, `sequence`), `acceptsParent`
   from hosts that understand `X-Croptop-Parent`, and `acceptsManifest` from

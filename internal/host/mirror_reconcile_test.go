@@ -211,8 +211,23 @@ func TestBoundMirrorRenewalAndRecovery(t *testing.T) {
 	if h.mirrorJobs[name] != nil {
 		t.Fatal("recovered invalid signed record")
 	}
-	if err := attempt(); err != nil {
+	// Recover a missed notification via the Worker's authenticated
+	// inventory even though the replica already holds the same files.
+	h.Trust = []string{domain}
+	e := h.current(name)
+	e.CID, e.Sequence = cid, 6
+	if err := h.save(e); err != nil {
 		t.Fatal(err)
+	}
+	h.reconcileRenewal(domain, name, rec)
+	select {
+	case h.mirrorChecks <- struct{}{}: // the single inventory check completed
+		<-h.mirrorChecks
+	case <-time.After(5 * time.Second):
+		t.Fatal("missed update check timed out")
+	}
+	if h.mirrorJobs[name] == nil {
+		t.Fatal("missed same-root update was not queued")
 	}
 	if err := h.Start(); err != nil {
 		t.Fatal(err)
@@ -224,7 +239,7 @@ func TestBoundMirrorRenewalAndRecovery(t *testing.T) {
 	if err := h.Start(); err != nil {
 		t.Fatal(err)
 	}
-	e := h.current(name)
+	e = h.current(name)
 	if e.CID != cid || e.ClaimTime != 12 || e.Name != "alias" || !bytes.Equal(e.Binding, binding) || !h.mirrored(job) {
 		t.Fatal("mirror lost identity or registry state")
 	}
