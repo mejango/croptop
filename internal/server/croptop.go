@@ -232,7 +232,12 @@ func (s *Server) routesCroptop(mux *http.ServeMux) {
 		if !ok {
 			return
 		}
-		pem, err := s.Node.Keystore().ExportPEM(site.ID)
+		ks := s.Node.Keystore()
+		if _, err := ks.EnsureSite(site.ID, site.IPNS, s.Store.PublicDir(site.ID)); err != nil {
+			writeErr(w, 409, errors.New("cannot verify both site keys, restore a complete backup"))
+			return
+		}
+		pem, err := ks.ExportPEM(site.ID)
 		if err != nil {
 			writeErr(w, 404, errors.New("no key for this site on this machine"))
 			return
@@ -252,13 +257,8 @@ func (s *Server) routesCroptop(mux *http.ServeMux) {
 			return
 		}
 		ks := s.Node.Keystore()
-		if err := ks.ImportPEM(site.ID, []byte(in.PEM)); err != nil {
+		if err := ks.RestoreSite(site.ID, site.IPNS, s.Store.PublicDir(site.ID), []byte(in.PEM)); err != nil {
 			writeErr(w, 400, err)
-			return
-		}
-		if name, _ := ks.Name(site.ID); name != site.IPNS {
-			ks.Delete(site.ID)
-			writeErr(w, 400, errors.New("that key does not belong to this site"))
 			return
 		}
 		writeJSON(w, 200, map[string]string{"ipns": site.IPNS})
@@ -281,6 +281,7 @@ func (s *Server) routesCroptop(mux *http.ServeMux) {
 		s.Pub.Render.Render(ctx, id)
 		writeJSON(w, 200, map[string]string{"id": id})
 	})
+	handleConsole(mux, "POST /v0/croptop/sites/{id}/move", s.moveSite)
 	handleConsole(mux, "POST /v0/croptop/sites/{id}/sync", func(w http.ResponseWriter, r *http.Request) {
 		site, ok := s.site(w, r)
 		if !ok {

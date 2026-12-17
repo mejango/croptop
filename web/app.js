@@ -225,7 +225,7 @@
       h("label", {}, "About", h("input", { type: "text", name: "about" }), h("span", { class: "help" }, "Shown under the site name. Markdown works.")),
       h("label", {}, "Avatar", h("input", { type: "file", name: "avatar", accept: "image/*" })),
       h("div", { class: "row" }, h("button", { class: "btn hot", type: "submit" }, "Create site")));
-    m.replaceChildren(h("div", { class: "head" }, h("div", {}, h("h1", {}, "New site"), h("p", {}, "A new IPNS key is generated on this machine. Export it from the site's settings before you switch computers."))), form);
+    m.replaceChildren(h("div", { class: "head" }, h("div", {}, h("h1", {}, "New site"), h("p", {}, "Croptop creates two signing keys on this machine. Back up both in site settings before you switch computers."))), form);
   };
 
   views.adopt = async () => {
@@ -721,7 +721,7 @@
       } catch (err) { toast(err.message, true); }
     };
     const keySection = h("fieldset", {}, h("legend", {}, "Move to another machine"),
-      h("p", { style: "margin:0" }, "The key is the only thing IPFS cannot give back to you. Keep a copy somewhere safe. To publish from another computer, install Croptop there, choose Adopt a site, and paste this key with ", h("code", {}, site.ipns), "."),
+      h("p", { style: "margin:0" }, "This file contains both private keys in plain text. Anyone with it can publish. Save an encrypted copy. If you lose either key, you cannot move the site. On another computer, choose Adopt a site and paste the full file with ", h("code", {}, site.ipns), "."),
       h("div", { class: "row" },
         h("button", { class: "btn", type: "button", onclick: () => exportKey(false) }, "Show key"),
         h("button", { class: "btn quiet", type: "button", onclick: async () => { if (!keyBox.value) return; await navigator.clipboard.writeText(keyBox.value); toast("Key copied"); } }, "Copy"),

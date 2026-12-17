@@ -604,7 +604,7 @@ struct SiteSettingsView: View {
             }.font(Theme.formText)
             DisclosureGroup {
                 VStack(alignment: .leading, spacing: 16) {
-                    Labeled(title: "Back up your publishing key", help: "Anyone with this key can post to your site. Keep it private. You’ll need it to publish from another computer.") {
+                    Labeled(title: "Back up your publishing keys", help: "This file contains both private keys in plain text. Anyone with it can publish. Save an encrypted copy. If you lose either key, you cannot move the site.") {
                         Button("Save key backup…") { Task { await exportKey() } }.buttonStyle(BorderedButton()).disabled(busy)
                     }
                     Divider()
@@ -794,7 +794,7 @@ struct SiteSettingsView: View {
     private func exportKey() async {
         let panel = NSSavePanel(); panel.nameFieldStringValue = name.replacingOccurrences(of: "/", with: "-") + ".pem"
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        do { try await API.shared.exportKey(siteID).write(to: url, options: .atomic); notice = "Publishing key backup saved." }
+        do { try await API.shared.exportKey(siteID).write(to: url, options: .atomic); notice = "Both publishing keys saved in plain text. Keep an encrypted copy." }
         catch { self.error = error.localizedDescription }
     }
     private func removeSite() async {

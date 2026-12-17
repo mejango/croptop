@@ -44,6 +44,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
+      - name: Check the pinned site signature verifier
+        run: |
+          npm ci --prefix worker --ignore-scripts
+          node web/mobile/build-identity.mjs --check
       - name: Browser signing and encrypted pairing conformance
         run: node --test web/mobile/protocol.test.mjs web/mobile/pairing.test.mjs web/mobile/pairing-v2.test.mjs web/mobile/sw-cache.test.mjs
       - name: Live smoke safety and commit-dispatch recovery guards

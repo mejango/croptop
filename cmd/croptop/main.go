@@ -45,7 +45,9 @@ const usage = `croptop — publish Croptop sites to IPFS
                            permanently redirect a site after backing up both key pairs
   croptop sync <site>      merge what another machine published, then publish
   croptop publish <site>   render, add to IPFS, update the IPNS name
-  croptop key export <site>   print the site's private key (PEM)
+  croptop key backup <site> <file.age>   encrypt both site keys with a passphrase
+  croptop key restore <site> <file.age>  restore both keys from an encrypted backup
+  croptop key export <site>   print both private keys in plain text (PEM)
   croptop key import <site> <file.pem>
   croptop passcode set     required before listening on a non-loopback address
   croptop follow <name>    keep, serve, and re-provide someone else's site
@@ -252,15 +254,24 @@ func run(args []string) error {
 		return nil
 	case "key":
 		if len(rest) < 2 {
-			return fmt.Errorf("usage: croptop key export <site> | key import <site> <file.pem>")
+			return fmt.Errorf("usage: croptop key backup|restore <site> <file.age> | export <site> | import <site> <file.pem>")
 		}
 		site, err := a.findSite(rest[1])
 		if err != nil {
 			return err
 		}
 		switch rest[0] {
+		case "backup", "restore":
+			if len(rest) != 3 {
+				return fmt.Errorf("usage: croptop key %s <site> <file.age>", rest[0])
+			}
+			return a.keyBackup(site, rest[2], rest[0] == "restore")
 		case "export":
-			pem, err := a.keystore().ExportPEM(site.ID)
+			ks := a.keystore()
+			if _, err := ks.EnsureSite(site.ID, site.IPNS, a.store.PublicDir(site.ID)); err != nil {
+				return err
+			}
+			pem, err := ks.ExportPEM(site.ID)
 			if err != nil {
 				return fmt.Errorf("no key for %s on this machine", site.Name)
 			}
@@ -275,12 +286,8 @@ func run(args []string) error {
 				return err
 			}
 			ks := a.keystore()
-			if err := ks.ImportPEM(site.ID, b); err != nil {
+			if err := ks.RestoreSite(site.ID, site.IPNS, a.store.PublicDir(site.ID), b); err != nil {
 				return err
-			}
-			if name, _ := ks.Name(site.ID); name != site.IPNS {
-				ks.Delete(site.ID)
-				return fmt.Errorf("that key belongs to %s, not %s", name, site.IPNS)
 			}
 			fmt.Println("key imported for", site.Name)
 			return nil
@@ -581,6 +588,22 @@ func (a *app) serve(listen string, noOpen bool) error {
 		return err
 	}
 	defer a.engine.Stop()
+	sites, err := a.store.Sites()
+	if err != nil {
+		return err
+	}
+	ks := a.keystore()
+	for _, site := range sites {
+		if !ks.Has(site.ID) {
+			continue
+		}
+		prior, _ := ks.StoredBinding(site.ID)
+		if _, err := ks.EnsureSite(site.ID, site.IPNS, a.store.PublicDir(site.ID)); err != nil {
+			fmt.Fprintf(os.Stderr, "Site %s needs key recovery: %v\n", site.ID, err)
+		} else if len(prior) == 0 {
+			fmt.Fprintf(os.Stderr, "Site %s now has two signing keys. Save a new encrypted backup with croptop key backup.\n", site.ID)
+		}
+	}
 	ui, _ := fs.Sub(web.FS, ".")
 	srv := &server.Server{
 		Store: a.store, Pub: a.pub, Follow: a.follow, Tpl: a.tpl, Node: a.engine, Cfg: a.cfg, UI: ui, Templates: a.tmpl,

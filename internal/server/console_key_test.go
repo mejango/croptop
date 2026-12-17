@@ -19,6 +19,24 @@ func TestConsoleKeyRoundTrip(t *testing.T) {
 	if code != 200 {
 		t.Fatalf("export status %d", code)
 	}
+	ks := s.Node.Keystore()
+	if _, err := ks.Generate("other"); err != nil {
+		t.Fatal(err)
+	}
+	other, err := ks.ExportPEM("other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrong, err := json.Marshal(map[string]string{"pem": string(other)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := do(t, "POST", url, bytes.NewReader(wrong), "application/json"); code != 400 {
+		t.Fatalf("wrong backup status %d", code)
+	}
+	if code, after := do(t, "GET", url, nil, ""); code != 200 || after["_raw"] != out["_raw"] {
+		t.Fatal("failed import changed site keys")
+	}
 	payload, err := json.Marshal(map[string]any{"pem": out["_raw"]})
 	if err != nil {
 		t.Fatal(err)

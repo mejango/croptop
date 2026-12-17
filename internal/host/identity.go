@@ -137,12 +137,6 @@ func matchesHead(name, cid string, seq uint64, raw []byte) bool {
 	return err == nil && v.String() == "/ipfs/"+cid
 }
 
-// Accept alternate signatures for the same statement, but no transition
-// during a move. A rebind is only valid in one direction.
-func sameBinding(name string, a, b []byte) bool {
-	return bytes.Equal(a, b) || (siteidentity.CheckBinding(name, a, b) == nil && siteidentity.CheckBinding(name, b, a) == nil)
-}
-
 type pushProof struct{ binding, succession []byte }
 
 func readProof(r *http.Request) (pushProof, []byte, error) {
@@ -173,7 +167,7 @@ func (h *Host) checkProof(e Entry, proof pushProof, cid string, seq uint64) (*si
 	}
 	var move *siteidentity.Succession
 	if len(proof.succession) > 0 {
-		if len(e.Binding) == 0 || !sameBinding(e.IPNS, proof.binding, e.Binding) {
+		if len(e.Binding) == 0 || !siteidentity.SameBinding(e.IPNS, proof.binding, e.Binding) {
 			return nil, errors.New("move requires existing binding")
 		}
 		var err error
@@ -186,7 +180,7 @@ func (h *Host) checkProof(e Entry, proof pushProof, cid string, seq uint64) (*si
 			if err != nil {
 				return nil, err
 			}
-			if first.To != move.To || !sameBinding(move.To, first.ToBinding, move.ToBinding) {
+			if first.To != move.To || !siteidentity.SameBinding(move.To, first.ToBinding, move.ToBinding) {
 				e.MoveConflict = true
 				if err := h.save(e); err != nil {
 					return nil, err
