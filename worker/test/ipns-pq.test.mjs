@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { ml_dsa65 } from '@noble/post-quantum/ml-dsa.js';
-import { signRecord, verifyRecord, selectHead } from '../experimental/ipns-pq.mjs';
+import { signRecord, verifyRecord, selectHead } from '../src/ipns-pq.js';
 
 const fixture = JSON.parse(readFileSync(new URL('../../testdata/ipns-pq-v1.json', import.meta.url)));
 const { name, cid, validity, pem } = fixture;
@@ -28,7 +28,8 @@ test('Go and JavaScript records advance the same checkpoint', async () => {
 test('signer preserves nanoseconds and large sequences and checks the pinned key', async () => {
   const latest = { name, cid: cid.replace('kre', 'ybe'), validity: '2099-01-02T03:04:05.123456789Z', sequence: (1n << 63n) - 1n };
   const raw = await signRecord(latest, edKey, secretKey, pin);
-  assert.deepEqual(await verifyRecord(raw, name, pin, update), latest);
+  assert.equal(raw.constructor, Uint8Array);
+  assert.deepEqual(await verifyRecord(raw, name, Uint8Array.from(pin), update), latest);
   await assert.rejects(signRecord(update, edKey, ml_dsa65.keygen().secretKey, pin));
 });
 
