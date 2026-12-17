@@ -76,11 +76,15 @@ CROPTOP_TEST_MLKEM_WASM="$out/kem.wasm" go test -race ./internal/server -run '^T
 
 Confirm the exchange actually ran. Go skips the cross-runtime test without Node. A changed hash requires review of the compiler, source and resulting artifact before updating the pin.
 
+## Relay retention
+
+Run `go test -race ./internal/mobile -run TestHybridPairing` to check expiry on access and while idle. The idle test uses Go’s simulated clock and the shared public fixture. It completes a transfer nine minutes after creation, checks that the envelope remains ready at 9 minutes 59 seconds and checks that the relay table is empty at ten minutes without making another request. This verifies removal from relay state. It makes no claim about physical memory erasure.
+
 ## Opt-in receiver integration
 
 The browser and Swift receivers select v2 only when the test supplies an encapsulation provider. Android uses a separate Kotlin receiver with the existing Bouncy Castle dependency. All shipping entry points still use v1. A failed v2 exchange ends without a v1 retry.
 
-After building the artifacts above, select one receiver per invocation. The browser harness intercepts local assets, checks the Wasm digest in Node and passes the bytes to a short-lived worker. Only pairing requests reach the loopback relay. The Swift executable runs on macOS. See the [Android JVM instructions](../../apps/android/README.md) for the fourth receiver.
+After building the artifacts above, select one receiver per invocation. The browser harness intercepts local assets, checks the Wasm digest in Node and supplies the same build pin to browser Fetch integrity verification before passing bytes to a short-lived worker. Chromium and WebKit each rejected a response altered after the Node check. The pin comes from kem.sha256, independently of the fetched response. Only pairing requests reach the loopback relay. The Swift executable runs on macOS. See the [Android JVM instructions](../../apps/android/README.md) for the fourth receiver.
 
 ```sh
 for engine in chromium webkit; do

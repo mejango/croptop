@@ -1,6 +1,6 @@
 // Only disposable Go loopback fixtures. Write the code and PEM digest to stdout.
 import { createInterface } from 'node:readline';
-import { chromium, webkit, read, serveAssets } from './browser-assets.mjs';
+import { chromium, webkit, read, moduleLoader, serveAssets } from './browser-assets.mjs';
 import { loadModule } from './load.mjs';
 
 const lines = createInterface({ input: process.stdin })[Symbol.asyncIterator]();
@@ -18,9 +18,10 @@ const test = `
   };
 `;
 const harness = `
+  ${moduleLoader}
   import { receivePairing } from '/pairing.js';
   async function encapsulate(key, signal) {
-    const wasm = await (await fetch('/kem.wasm', {signal})).arrayBuffer();
+    const wasm = await fetchModule(signal);
     signal?.throwIfAborted();
     const worker = new Worker('/kem-worker.mjs', {type: 'module'});
     let abort;

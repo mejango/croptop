@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"os"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -130,4 +131,61 @@ func TestHybridPairingRelayVersionAndExpiry(t *testing.T) {
 	if status, _ := relay.apply("GET", path, "", link.Capability, pairingInput{}); status != 404 || len(relay.entries) != 0 {
 		t.Fatal("retained expired offer")
 	}
+}
+
+// A late completion must not extend the original deadline. Check the map
+// directly because a request would also run the relay's lazy cleanup.
+func TestHybridPairingIdleCiphertextExpiry(t *testing.T) {
+	var vector struct {
+		Info                                           PairingInfo
+		KEMPublicKey, KEMCiphertext, Nonce, Ciphertext string
+	}
+	data, err := os.ReadFile("../../testdata/mobile-pairing-v2.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &vector); err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		relay := NewHybridPairingRelay(vector.Info.Origin)
+		in := pairingInput{PairingOffer: PairingOffer{Version: hybridVersion, SenderPublicKey: vector.Info.SenderPublicKey, KEMPublicKey: vector.KEMPublicKey}}
+		status, result := relay.apply("POST", []string{"pairings"}, vector.Info.IPNS, "", in)
+		if status != 201 {
+			t.Fatal(status)
+		}
+		link := result.(struct {
+			PairingInfo
+			Capability string `json:"capability"`
+		})
+		if link.ExpiresAt != time.Now().Unix()+600 {
+			t.Fatal("unexpected expiry")
+		}
+		time.Sleep(9 * time.Minute)
+		claim := pairingInput{ReceiverPublicKey: vector.Info.ReceiverPublicKey, KEMCiphertext: vector.KEMCiphertext}
+		claim.Version = hybridVersion
+		if status, _ := relay.apply("POST", []string{"pairings", link.ID, "claim"}, "", link.Capability, claim); status != 200 {
+			t.Fatal(status)
+		}
+		complete := pairingInput{Nonce: vector.Nonce, Ciphertext: vector.Ciphertext}
+		complete.Version = hybridVersion
+		if status, _ := relay.apply("POST", []string{"pairings", link.ID, "complete"}, link.IPNS, "", complete); status != 200 {
+			t.Fatal(status)
+		}
+		time.Sleep(59 * time.Second)
+		relay.mu.Lock()
+		entry := relay.entries[link.ID]
+		ready := entry != nil && entry.State == "ready" && entry.Ciphertext == vector.Ciphertext
+		relay.mu.Unlock()
+		if !ready {
+			t.Fatal("encrypted envelope missing before deadline")
+		}
+		time.Sleep(time.Second)
+		synctest.Wait()
+		relay.mu.Lock()
+		defer relay.mu.Unlock()
+		if len(relay.entries) != 0 {
+			t.Fatal("idle relay retained ciphertext at deadline")
+		}
+	})
 }

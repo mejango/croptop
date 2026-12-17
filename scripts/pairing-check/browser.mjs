@@ -2,7 +2,7 @@
 // on an external module script, including compilation of the actual Wasm.
 import { loadModule } from './load.mjs';
 import assert from 'node:assert/strict';
-import { chromium, webkit, read, serveAssets } from './browser-assets.mjs';
+import { chromium, webkit, read, moduleLoader, serveAssets } from './browser-assets.mjs';
 const wasm = await loadModule(process.argv[2]);
 const fixture = JSON.parse(await read('../../testdata/mobile-pairing-v2.json'));
 const source = await read('./encapsulate.mjs');
@@ -30,7 +30,8 @@ const test = `
   };
 `;
 const harness = `
-  const wasm = await (await fetch('/kem.wasm')).arrayBuffer();
+  ${moduleLoader}
+  const wasm = await fetchModule();
   let blocked = false;
   try { await WebAssembly.compile(wasm); } catch (e) { blocked = e.name === 'CompileError'; }
   const worker = new Worker('/kem-worker.mjs', {type: 'module'});
@@ -44,6 +45,18 @@ const harness = `
 for (const engine of [chromium, webkit]) {
   const browser = await engine.launch(engine === webkit ? { executablePath: process.env.WEBKIT_PATH } : {});
   try {
+    const altered = Buffer.from(wasm);
+    altered[altered.length - 1] ^= 1;
+    const check = await browser.newPage();
+    await serveAssets(check, { allow: true, wasm: altered, harness: `
+      ${moduleLoader}
+      try { await fetchModule(); document.title = 'accepted'; }
+      catch (error) { document.title = error.name; }
+    ` });
+    await check.goto('http://127.0.0.1/');
+    await check.waitForFunction(() => document.title.length > 0, null, { timeout: 5000 });
+    assert.equal(await check.title(), 'TypeError', 'Browser must reject an altered Wasm response');
+    await check.close();
     for (const allow of [false, true]) {
       const page = await browser.newPage();
       await serveAssets(page, { allow, harness, test, wasm });
