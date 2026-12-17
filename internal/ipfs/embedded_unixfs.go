@@ -58,13 +58,17 @@ func addFile(ctx context.Context, dag ipld.DAGService, path string, rawLeaves bo
 		return nil, err
 	}
 	defer f.Close()
+	return addReader(dag, f, rawLeaves, builder)
+}
+
+func addReader(dag ipld.DAGService, r io.Reader, rawLeaves bool, builder cid.Builder) (ipld.Node, error) {
 	params := uih.DagBuilderParams{
 		Maxlinks:   uih.DefaultLinksPerBlock,
 		RawLeaves:  rawLeaves,
 		CidBuilder: builder,
 		Dagserv:    dag,
 	}
-	db, err := params.New(chunker.NewSizeSplitter(f, chunkSize))
+	db, err := params.New(chunker.NewSizeSplitter(r, chunkSize))
 	if err != nil {
 		return nil, err
 	}

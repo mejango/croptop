@@ -58,6 +58,9 @@ type Embedded struct {
 	// /dns4/host.proxy.rlwy.net/tcp/12345. A node that announces is treated as
 	// publicly reachable and serves the DHT.
 	Announce []string
+	// Hosting disables IPNS pubsub and limits repeated tree announcements on
+	// always-on gateway nodes. Desktop publishers keep both behaviors.
+	Hosting bool
 	// RoutingPuts are Delegated Routing endpoints (…/routing/v1/ipns/) each
 	// published record is also sent to, in the background. Empty for a host:
 	// it is the endpoint.
@@ -84,6 +87,7 @@ type Embedded struct {
 	bserv   blockservice.BlockService
 	dag     ipld.DAGService
 	port    int
+	trees   map[cid.Cid]time.Time
 }
 
 func NewEmbedded(dataDir string) *Embedded {
@@ -225,7 +229,7 @@ func (e *Embedded) Start(ctx context.Context) error {
 
 	runCtx, cancel := context.WithCancel(context.Background())
 	e.cancel = cancel
-	if !e.Offline {
+	if !e.Offline && !e.Hosting {
 		// IPNS over pubsub: gateways that resolve names this way only see updates
 		// as pubsub messages, so publish there as well as in the DHT. Peers on a
 		// record's topic are found through DHT rendezvous, as kubo does.
@@ -471,8 +475,37 @@ func (e *Embedded) Provide(ctx context.Context, c string) error {
 	if err := e.dht.Provide(pctx, id, true); err != nil {
 		return err
 	}
-	go e.provideTree(id)
+	if e.claimTree(id, time.Now()) {
+		go e.provideTree(id)
+	}
 	return nil
+}
+
+// treeReprovide is how often one version's blocks are all announced again:
+// kubo's reprovide interval, well inside the DHT's 48-hour record expiry.
+const treeReprovide = 22 * time.Hour
+
+// claimTree reports whether root's blocks are due to be announced, and if so
+// marks them announced now. The root itself is cheap and provided every call.
+func (e *Embedded) claimTree(root cid.Cid, now time.Time) bool {
+	if !e.Hosting {
+		return true
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if at, ok := e.trees[root]; ok && now.Sub(at) < treeReprovide {
+		return false
+	}
+	if e.trees == nil {
+		e.trees = map[cid.Cid]time.Time{}
+	}
+	for c, at := range e.trees { // old versions drop out once due
+		if now.Sub(at) >= treeReprovide {
+			delete(e.trees, c)
+		}
+	}
+	e.trees[root] = now
+	return true
 }
 
 // provideTree announces every block under root, as kubo's reprovider does,

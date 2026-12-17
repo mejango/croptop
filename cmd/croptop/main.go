@@ -654,6 +654,7 @@ func (a *app) host(domain, listen, root, announce, trust string) error {
 	if announce != "" {
 		e.Announce = strings.Split(announce, ",")
 	}
+	e.Hosting = true
 	e.RoutingPuts, e.PeersURL = nil, "" // a host is the routing endpoint and a bootstrap peer
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
@@ -668,7 +669,9 @@ func (a *app) host(domain, listen, root, announce, trust string) error {
 	if err := h.Start(); err != nil {
 		return err
 	}
-	go h.Run(ctx)
+	done := make(chan struct{})
+	go func() { defer close(done); h.Run(ctx) }()
+	defer func() { cancel(); <-done }()
 	// app.<domain> is a permanent trust boundary, even after the mobile
 	// service is switched off or moved to a different dedicated origin.
 	var handler http.Handler = mobile.Gateway(&mobile.Server{Origin: "https://app." + h.Domain}, nil, nil, h.Domain, h)
