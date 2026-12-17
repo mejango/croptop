@@ -101,7 +101,31 @@ func (e *Embedded) AnnounceRecord(ctx context.Context, key, c string, rec []byte
 // returns it afterwards. A post pushes the record to its host before anything
 // on the network points at the new version.
 func (e *Embedded) SignRecord(key, c string, seq uint64) ([]byte, error) {
-	sk, _, err := e.siteKey(key)
+	keys, err := e.Keystore().keys(key, false)
+	if err != nil {
+		return nil, err
+	}
+	var b []byte
+	if keys.pq != nil {
+		b, err = keys.signUpdate(keys.ipns(), c, seq)
+	} else {
+		// An ephemeral legacy import has no binding. Never create an identity for it.
+		b, err = legacyRecord(keys, c, seq)
+	}
+	if err != nil {
+		return nil, err
+	}
+	e.mu.Lock()
+	if e.records == nil {
+		e.records = map[string][]byte{}
+	}
+	e.records[key] = b
+	e.mu.Unlock()
+	return b, nil
+}
+
+func legacyRecord(keys siteKeys, c string, seq uint64) ([]byte, error) {
+	sk, err := crypto.UnmarshalEd25519PrivateKey(keys.ed)
 	if err != nil {
 		return nil, err
 	}
@@ -113,17 +137,7 @@ func (e *Embedded) SignRecord(key, c string, seq uint64) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	b, err := ipns.MarshalRecord(rec)
-	if err != nil {
-		return nil, err
-	}
-	e.mu.Lock()
-	if e.records == nil {
-		e.records = map[string][]byte{}
-	}
-	e.records[key] = b
-	e.mu.Unlock()
-	return b, nil
+	return ipns.MarshalRecord(rec)
 }
 
 // GetRecord returns the newest valid signed IPNS record for name the DHT has,
@@ -190,6 +204,10 @@ func (e *Embedded) NetworkRecord(ctx context.Context, nameStr string) (*Record, 
 	if err != nil {
 		return nil, err
 	}
+	return parseNetworkRecord(b)
+}
+
+func parseNetworkRecord(b []byte) (*Record, error) {
 	rec, err := ipns.UnmarshalRecord(b)
 	if err != nil {
 		return nil, err
@@ -199,7 +217,7 @@ func (e *Embedded) NetworkRecord(ctx context.Context, nameStr string) (*Record, 
 	if err != nil {
 		return nil, err
 	}
-	r := &Record{Value: value.String(), Sequence: seq}
+	r := &Record{Value: value.String(), Sequence: seq, HasProof: rec.MetadataExists(pqRecordField)}
 	r.Validity, _ = rec.Validity()
 	return r, nil
 }

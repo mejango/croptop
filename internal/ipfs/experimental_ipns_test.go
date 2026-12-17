@@ -271,3 +271,28 @@ func TestExperimentalIPNSOfflineRouting(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// These records were emitted by the native signers using the public site
+// fixture and the same five-field proposal that the phone service retains.
+func TestNativeSignedProposals(t *testing.T) {
+	f, _ := fixturePQ(t, vectorPath)
+	unsigned, _, err := newUnsignedRecordAt(f.Name, f.CID, f.Sequence, f.Validity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, platform := range []string{"ios", "android"} {
+		t.Run(platform, func(t *testing.T) {
+			b, err := os.ReadFile("../../testdata/ipns-pq-" + platform + ".b64")
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(b)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := VerifySignedProposal(f.Name, f.Binding, unsigned, raw); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

@@ -1,7 +1,7 @@
 package ipfs
 
-// Experimental, offline only. Nothing in the production publisher or resolver
-// selects this profile. The caller has to supply a previously trusted binding.
+// IPNS co-signature profile for embedded publishers and upgraded readers.
+// The caller supplies an independently trusted binding.
 import (
 	"bytes"
 	"crypto/ed25519"
@@ -199,4 +199,27 @@ func verifyPQCandidate(name string, pin, raw []byte) (PQHead, time.Time, error) 
 		return empty, time.Time{}, errPQRecord
 	}
 	return h, expiry, nil
+}
+
+// HasIPNSProof reports field presence only. Callers must validate the record
+// and verify the proof against the site's authenticated binding.
+func HasIPNSProof(raw []byte) bool {
+	rec, err := ipns.UnmarshalRecord(raw)
+	return err == nil && rec.MetadataExists(pqRecordField)
+}
+
+// SignBoundRecord is used for an authenticated site move as well as publishing.
+func (k *Keystore) SignBoundRecord(key, name, root string, sequence uint64) ([]byte, error) {
+	keys, err := k.keys(key, false)
+	if err != nil {
+		return nil, err
+	}
+	if keys.pq == nil {
+		return nil, errMissingIdentity
+	}
+	return keys.signUpdate(name, root, sequence)
+}
+
+func (keys siteKeys) signUpdate(name, root string, sequence uint64) ([]byte, error) {
+	return SignExperimentalIPNS(name, keys.binding, keys.ed, keys.pq, PQHead{CID: root, Sequence: sequence}, time.Now().Add(ipnsLifetime))
 }

@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -27,28 +28,45 @@ var (
 
 const recordMediaType = "application/vnd.ipfs.ipns-record"
 
-// ResolveExperimentalIPNS accepts only caller-configured routing service origins.
-// It never reads a pin or a list of services from the site being resolved.
-// A successful lookup commits the checkpoint before returning the destination.
+// ResolveFollowerIPNS lets a pinned pre-upgrade site publish its first
+// co-signed record. Once authenticated, no classical fallback is possible.
+func (e *Embedded) ResolveFollowerIPNS(ctx context.Context, name string, pin []byte, origins ...string) (*Record, error) {
+	records, err := e.ipnsCandidates(ctx, name, pin, origins...)
+	if err != nil {
+		return nil, err
+	}
+	return e.selectUpdate(ctx, name, pin, records, true)
+}
+
+// ResolveExperimentalIPNS is the strict entry point, including on first use.
 func (e *Embedded) ResolveExperimentalIPNS(ctx context.Context, name string, pin []byte, origins ...string) (PQHead, error) {
-	if err := ctx.Err(); err != nil {
+	records, err := e.ipnsCandidates(ctx, name, pin, origins...)
+	if err != nil {
 		return PQHead{}, err
+	}
+	return e.acceptPQRecords(ctx, name, pin, records)
+}
+
+// Use only caller-configured service origins, never sources supplied by a site.
+func (e *Embedded) ipnsCandidates(ctx context.Context, name string, pin []byte, origins ...string) ([][]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	n, _, err := mobileRecordKey(name)
 	if err != nil || n.String() != name || len(origins) > 4 || e.dht == nil || e.ds == nil {
-		return PQHead{}, errPQRecord
+		return nil, errPQRecord
 	}
 	if _, err = siteidentity.VerifyBinding(name, pin); err != nil {
-		return PQHead{}, err
+		return nil, err
 	}
 	for _, origin := range origins {
 		u, err := url.Parse(origin)
 		if err != nil || u.Hostname() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
-			return PQHead{}, errPQRecord
+			return nil, errPQRecord
 		}
 		local := net.ParseIP(u.Hostname()).IsLoopback()
 		if (e.Offline && !local) || (u.Scheme != "https" && !(local && u.Scheme == "http")) {
-			return PQHead{}, errPQRecord
+			return nil, errPQRecord
 		}
 	}
 
@@ -66,7 +84,7 @@ func (e *Embedded) ResolveExperimentalIPNS(ctx context.Context, name string, pin
 		return len(candidates) < 16 && ctx.Err() == nil
 	})
 	wg.Wait()
-	return e.acceptPQRecords(ctx, name, pin, append(candidates, results...))
+	return append(candidates, results...), nil
 }
 
 func readPQRecord(ctx context.Context, origin, name string) []byte {
@@ -99,21 +117,44 @@ type pqCheckpoint struct {
 	Head PQHead
 }
 
+func (e *Embedded) acceptPQRecords(ctx context.Context, name string, pin []byte, records [][]byte) (PQHead, error) {
+	rec, err := e.selectUpdate(ctx, name, pin, records, false)
+	if err != nil {
+		return PQHead{}, err
+	}
+	return PQHead{CID: strings.TrimPrefix(rec.Value, "/ipfs/"), Sequence: rec.Sequence}, nil
+}
+
 // Never rank by an unverified sequence. A newer authenticated sequence
 // supersedes disagreements about older history.
-func (e *Embedded) acceptPQRecords(ctx context.Context, name string, pin []byte, records [][]byte) (PQHead, error) {
+func (e *Embedded) selectUpdate(ctx context.Context, name string, pin []byte, records [][]byte, allowLegacy bool) (*Record, error) {
+	var legacy *Record
+	var badProof bool
 	var best PQHead
 	var conflict bool
 	var expires time.Time
 	for _, raw := range records {
 		if err := ctx.Err(); err != nil {
-			return PQHead{}, err
+			return nil, err
 		}
 		if len(raw) == 0 {
 			continue
 		}
 		h, end, err := verifyPQCandidate(name, pin, raw)
-		if err != nil || h.Sequence < best.Sequence {
+		if err != nil {
+			if allowLegacy && ValidateRecord(name, raw) == nil {
+				if HasIPNSProof(raw) {
+					badProof = true
+					continue
+				}
+				rec, err := parseNetworkRecord(raw)
+				if err == nil && (legacy == nil || rec.Sequence > legacy.Sequence) {
+					legacy = rec
+				}
+			}
+			continue
+		}
+		if h.Sequence < best.Sequence {
 			continue
 		}
 		if h.Sequence == best.Sequence && best.CID != h.CID {
@@ -127,44 +168,67 @@ func (e *Embedded) acceptPQRecords(ctx context.Context, name string, pin []byte,
 		}
 	}
 	if err := ctxlock.Lock(ctx, &e.mu); err != nil {
-		return PQHead{}, err
+		return nil, err
 	}
 	defer e.mu.Unlock()
-	key := datastore.NewKey("/croptop/experimental/ipns-v1/" + name)
+	key := checkpointKey(name)
 	next := pqCheckpoint{sha256.Sum256(pin), best}
 	data, err := e.ds.Get(ctx, key)
 	var saved pqCheckpoint
 	switch {
 	case err == nil:
 		if json.Unmarshal(data, &saved) != nil || saved.Pin != next.Pin {
-			return PQHead{}, ErrPQCheckpoint
+			return nil, ErrPQCheckpoint
 		}
 		if saved.Head == (PQHead{}) {
-			return PQHead{}, ErrPQCheckpoint
+			return nil, ErrPQCheckpoint
 		}
 	case !errors.Is(err, datastore.ErrNotFound):
-		return PQHead{}, err
+		return nil, err
+	}
+	if saved.Head.Sequence == 0 && best.Sequence == 0 && !badProof && legacy != nil && legacy.Validity.After(time.Now()) {
+		return legacy, nil
 	}
 	if !expires.After(time.Now()) {
-		return PQHead{}, ErrPQUnavailable
+		return nil, ErrPQUnavailable
 	}
 	if err := best.checkFloor(saved.Head); err != nil {
-		return PQHead{}, err
+		return nil, err
 	}
 	if conflict {
-		return PQHead{}, ErrPQConflict
+		return nil, ErrPQConflict
 	}
 	if best != saved.Head {
 		b, err := json.Marshal(next)
 		if err != nil {
-			return PQHead{}, err
+			return nil, err
 		}
 		if err = e.ds.Put(ctx, key, b); err != nil {
-			return PQHead{}, err
+			return nil, err
 		}
 		if err = e.ds.Sync(ctx, key); err != nil {
-			return PQHead{}, err
+			return nil, err
 		}
 	}
-	return best, nil
+	return &Record{HasProof: true, CoSigned: true, Value: "/ipfs/" + best.CID, Sequence: best.Sequence, Validity: expires}, nil
+}
+
+func checkpointKey(name string) datastore.Key {
+	return datastore.NewKey("/croptop/experimental/ipns-v1/" + name)
+}
+
+// HasFollowerCheckpoint prevents re-following an authenticated name as unbound.
+func (e *Embedded) HasFollowerCheckpoint(ctx context.Context, name string) (bool, error) {
+	n, err := ipns.NameFromString(name)
+	if err != nil {
+		return false, errPQRecord
+	}
+	if err := ctxlock.Lock(ctx, &e.mu); err != nil {
+		return false, err
+	}
+	defer e.mu.Unlock()
+	if e.ds == nil {
+		return false, ErrPQCheckpoint
+	}
+	return e.ds.Has(ctx, checkpointKey(n.String()))
 }

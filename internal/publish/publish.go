@@ -683,6 +683,16 @@ func (p *Publisher) Keepalive(ctx context.Context, siteID string) error {
 	if site.LastPublishedCID == nil || !p.Node.Keystore().Has(site.ID) {
 		return nil
 	}
+	// A renewal bypasses rendering, so check the saved pin before signing.
+	if len(site.Raw[store.PublishedBindingKey]) != 0 {
+		binding, err := p.Node.Keystore().StoredBinding(site.ID)
+		if err != nil {
+			return err
+		}
+		if err = site.CheckPublishedBinding(binding); err != nil {
+			return err
+		}
+	}
 	rec, err := p.latestRecord(ctx, site)
 	if err != nil {
 		return err // offline: try again next time

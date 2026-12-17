@@ -151,3 +151,20 @@ func (c *recordSigningCapture) Sign(payload []byte) ([]byte, error) {
 	c.payload = bytes.Clone(payload)
 	return nil, nil
 }
+
+// VerifySignedProposal binds the phone's complete co-signed record to the
+// server's saved unsigned proposal, including its exact expiration time.
+func VerifySignedProposal(name string, pin, unsigned, signed []byte) error {
+	head, expiry, err := verifyPQCandidate(name, pin, signed)
+	if err != nil {
+		return err
+	}
+	expected, _, err := newUnsignedRecordAt(name, head.CID, head.Sequence, expiry)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(unsigned, expected) {
+		return errors.New("signed update does not match the saved IPNS proposal")
+	}
+	return nil
+}

@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -160,5 +162,25 @@ func TestMoveHosted(t *testing.T) {
 	head, err := r.entry()
 	if err != nil || head.CID != res.CID || head.Sequence != res.Sequence {
 		t.Fatalf("host head: %+v %v", head, err)
+	}
+
+	resp, err := http.Get(r.srv.URL + "/routing/v1/ipns/" + r.ipns)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hosted := r.verifyCoSigned(t, raw)
+	if announced := r.verifyCoSigned(t, r.laptop.Record(fixtureID)); announced != hosted {
+		t.Fatal("move head mismatch")
+	}
+	if err = r.p.Keepalive(ctx, fixtureID); err != nil {
+		t.Fatal(err)
+	}
+	if renewed := r.verifyCoSigned(t, r.laptop.Record(fixtureID)); renewed != hosted {
+		t.Fatal("renewal changed move head")
 	}
 }

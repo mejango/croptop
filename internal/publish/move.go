@@ -280,15 +280,7 @@ func (p *Publisher) Move(ctx context.Context, id, from, to string, backedUp bool
 		}
 	}
 	if host != "" && !committed {
-		record, payload, err := ipfs.NewUnsignedRecord(from, cid, plan.Sequence)
-		if err != nil {
-			return Result{}, err
-		}
-		sig, err := p.Node.Keystore().Sign(id, payload)
-		if err != nil {
-			return Result{}, err
-		}
-		record, err = ipfs.CompleteRecord(from, record, sig)
+		record, err := p.Node.Keystore().SignBoundRecord(id, from, cid, plan.Sequence)
 		if err != nil {
 			return Result{}, err
 		}

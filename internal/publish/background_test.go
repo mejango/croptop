@@ -432,3 +432,43 @@ func (r *changesRig) foreignOnHost() {
 		r.t.Fatal(err)
 	}
 }
+
+func (r *changesRig) verifyCoSigned(t *testing.T, raw []byte) ipfs.PQHead {
+	t.Helper()
+	site, err := r.store.Site(fixtureID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pin, err := r.laptop.Keystore().StoredBinding(fixtureID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	head, err := ipfs.VerifyExperimentalIPNS(r.ipns, pin, raw, ipfs.PQHead{})
+	if err != nil || head.CID != deref(site.LastPublishedCID) || head.Sequence != site.IPNSSequence {
+		t.Fatalf("wrong signed head %+v: %v", head, err)
+	}
+	return head
+}
+
+func TestPublishAndRenewCoSigned(t *testing.T) {
+	r := newChangesRig(t)
+	first := r.verifyCoSigned(t, r.laptop.Record(fixtureID))
+	if err := r.p.Keepalive(t.Context(), fixtureID); err != nil {
+		t.Fatal(err)
+	}
+	next := r.verifyCoSigned(t, r.laptop.Record(fixtureID))
+	if next.CID != first.CID || next.Sequence <= first.Sequence {
+		t.Fatal(first, next)
+	}
+	site, err := r.store.Site(fixtureID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	site.Raw[store.PublishedBindingKey] = []byte("null")
+	if err = r.store.SaveSite(site); err != nil {
+		t.Fatal(err)
+	}
+	if err = r.p.Keepalive(t.Context(), fixtureID); err == nil {
+		t.Fatal("renewed with corrupt saved pin")
+	}
+}

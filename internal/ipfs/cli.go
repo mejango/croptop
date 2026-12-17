@@ -38,6 +38,8 @@ func (n *Node) AddDir(ctx context.Context, dir string) (string, error) {
 }
 
 type Record struct {
+	HasProof bool // extension present, possibly unverified
+	CoSigned bool // true only after verification against a trusted binding
 	Value    string
 	Sequence uint64
 	Validity time.Time

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/mldsa"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -109,7 +110,7 @@ func TestExperimentalIPNSRecovery(t *testing.T) {
 	if _, err = e.ResolveExperimentalIPNS(ctx, f.Name, changed, newer); !errors.Is(err, ErrPQCheckpoint) {
 		t.Fatal("pin silently replaced", err)
 	}
-	if err = e.ds.Put(ctx, datastore.NewKey("/croptop/experimental/ipns-v1/"+f.Name), []byte("{")); err != nil {
+	if err = e.ds.Put(ctx, checkpointKey(f.Name), []byte("{")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = e.ResolveExperimentalIPNS(ctx, f.Name, f.Binding, newer); !errors.Is(err, ErrPQCheckpoint) {
@@ -200,5 +201,67 @@ func TestExperimentalIPNSFailedWrite(t *testing.T) {
 	e := &Embedded{ds: failingCheckpoint{datastore.NewMapDatastore()}}
 	if got, err := e.acceptPQRecords(t.Context(), f.Name, f.Binding, [][]byte{f.Record}); err == nil || err.Error() != "checkpoint write failed" || got != (PQHead{}) {
 		t.Fatal(got, err)
+	}
+}
+
+func TestFollowerIPNSTransition(t *testing.T) {
+	f, k := fixturePQ(t, vectorPath)
+	ctx := t.Context()
+	dir := t.TempDir()
+	e := startPQNode(t, dir)
+	defer func() {
+		if e != nil {
+			e.Stop()
+		}
+	}()
+	_ = e.PutRecord(ctx, f.Name, f.Legacy)
+	rec, err := e.ResolveFollowerIPNS(ctx, f.Name, f.Binding)
+	if err != nil || rec.CoSigned || rec.HasProof || rec.Sequence != 42 {
+		t.Fatal(rec, err)
+	}
+	if ok, err := e.HasFollowerCheckpoint(ctx, f.Name); ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	// A different binding with a different key must not allow an invalid
+	// extension to be reinterpreted as a classical record during migration.
+	otherKey, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := siteidentity.NewBinding(k.ed, otherKey, time.Now().Unix())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = e.selectUpdate(ctx, f.Name, other, [][]byte{f.Legacy, f.Record}, true); !errors.Is(err, ErrPQUnavailable) {
+		t.Fatal(err)
+	}
+	signed, err := SignExperimentalIPNS(f.Name, f.Binding, k.ed, k.pq, PQHead{f.CID, 43}, f.Validity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = e.PutRecord(ctx, f.Name, signed)
+	rec, err = e.ResolveFollowerIPNS(ctx, f.Name, f.Binding)
+	if err != nil || !rec.CoSigned || !rec.HasProof || rec.Sequence != 43 {
+		t.Fatal(rec, err)
+	}
+	if err = e.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	e = nil
+	e = startPQNode(t, dir)
+	if ok, err := e.HasFollowerCheckpoint(ctx, f.Name); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	unsigned, payload, err := newUnsignedRecordAt(f.Name, f.CID, 44, f.Validity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	classical, err := CompleteRecord(f.Name, unsigned, ed25519.Sign(k.ed, payload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = e.PutRecord(ctx, f.Name, classical)
+	if rec, err = e.ResolveFollowerIPNS(ctx, f.Name, f.Binding); rec != nil || !errors.Is(err, ErrPQUnavailable) {
+		t.Fatal("accepted downgrade after restart", rec, err)
 	}
 }
