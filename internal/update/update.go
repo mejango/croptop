@@ -112,33 +112,9 @@ func Apply(ctx context.Context, r *Release, log func(string)) (string, error) {
 	if runtime.GOOS == "windows" {
 		ext = ".zip"
 	}
-	want := fmt.Sprintf("croptop_%s_%s_%s%s", r.Version(), runtime.GOOS, runtime.GOARCH, ext)
-	var asset, sums *Asset
-	for i := range r.Assets {
-		switch r.Assets[i].Name {
-		case want:
-			asset = &r.Assets[i]
-		case "checksums.txt":
-			sums = &r.Assets[i]
-		}
-	}
-	if asset == nil {
-		return "", fmt.Errorf("release %s has no build for %s/%s", r.Tag, runtime.GOOS, runtime.GOARCH)
-	}
-	if sums == nil {
-		return "", fmt.Errorf("release %s has no checksums.txt", r.Tag)
-	}
-	log("downloading " + asset.Name)
-	archive, err := fetch(ctx, asset.URL)
+	archive, err := download(ctx, r, ext, log)
 	if err != nil {
 		return "", err
-	}
-	list, err := fetch(ctx, sums.URL)
-	if err != nil {
-		return "", err
-	}
-	if !checksumMatches(list, archive, asset.Name) {
-		return "", fmt.Errorf("checksum of %s does not match the release", asset.Name)
 	}
 	bin, err := extract(archive, ext)
 	if err != nil {
@@ -162,6 +138,38 @@ func Apply(ctx context.Context, r *Release, log func(string)) (string, error) {
 	}
 	log("installed croptop " + r.Version())
 	return exe, nil
+}
+
+func download(ctx context.Context, r *Release, ext string, log func(string)) ([]byte, error) {
+	want := fmt.Sprintf("croptop_%s_%s_%s%s", r.Version(), runtime.GOOS, runtime.GOARCH, ext)
+	var asset, sums *Asset
+	for i := range r.Assets {
+		switch r.Assets[i].Name {
+		case want:
+			asset = &r.Assets[i]
+		case "checksums.txt":
+			sums = &r.Assets[i]
+		}
+	}
+	if asset == nil {
+		return nil, fmt.Errorf("release %s has no build for %s/%s", r.Tag, runtime.GOOS, runtime.GOARCH)
+	}
+	if sums == nil {
+		return nil, fmt.Errorf("release %s has no checksums.txt", r.Tag)
+	}
+	log("downloading " + asset.Name)
+	archive, err := fetch(ctx, asset.URL)
+	if err != nil {
+		return nil, err
+	}
+	list, err := fetch(ctx, sums.URL)
+	if err != nil {
+		return nil, err
+	}
+	if !checksumMatches(list, archive, asset.Name) {
+		return nil, fmt.Errorf("checksum of %s does not match the release", asset.Name)
+	}
+	return archive, nil
 }
 
 func checksumMatches(list, archive []byte, name string) bool {
