@@ -56,7 +56,10 @@ class HybridPairingTest {
             change(action, response)
             return response
         }
-        receiver().receive(origin, id, ::request, confirm)
+        receiver().claim(origin, id, ::request).use { pending ->
+            require(confirm(pending.details))
+            pending.consumeConfirmed()
+        }
     }
 
     @Test fun matchesFixtureAndStopsOnCancellation() {

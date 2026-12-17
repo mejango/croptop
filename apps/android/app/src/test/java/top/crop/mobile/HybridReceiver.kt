@@ -26,9 +26,10 @@ fun main() {
             connection.disconnect()
         }
     }
-    val pem = HybridPairing().receive(origin, id, ::request) {
-        println(it.confirmationCode)
-        readln() == "confirmed"
+    val pem = HybridPairing().claim(origin, id, ::request).use { pending ->
+        println(pending.details.confirmationCode)
+        require(readln() == "confirmed")
+        pending.consumeConfirmed()
     }
     println(Protocol.sha256(pem.toByteArray()))
 }

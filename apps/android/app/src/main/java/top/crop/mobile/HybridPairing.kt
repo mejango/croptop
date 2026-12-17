@@ -13,12 +13,11 @@ internal class HybridPairing(
     private val random: SecureRandom = SecureRandom(),
     private val now: () -> Long = { Instant.now().epochSecond },
 ) {
-    fun receive(
+    fun claim(
         origin: String,
         id: String,
         request: (String, JSONObject?) -> JSONObject,
-        confirm: (PairingProtocol.Claim) -> Boolean,
-    ): String {
+    ): Pending {
         require(origin.isNotBlank() && !origin.contains('\n') && !origin.contains('\r') && PairingProtocol.validIdentifier(id))
         val offer = request("", null)
         require(PairingProtocol.integer(offer, "v") == 2L && offer.get("state") == "waiting")
@@ -57,12 +56,39 @@ internal class HybridPairing(
             val claim = JSONObject().put("v", 2).put("receiverPublicKey", receiver)
                 .put("kemCiphertext", ciphertext)
             verify(request("/claim", claim), "claimed")
-            require(confirm(PairingProtocol.Claim(transcript, code, ipns, expires)))
-            PairingProtocol.validateExpiry(expires, now())
+            val details = PairingProtocol.Claim(transcript, code, ipns, expires)
+            return Pending(details, key, now, request) { response ->
+                verify(response, "consumed")
+                PairingProtocol.decryptSite(response, key, transcript, origin, ipns)
+            }
+        } catch (error: Exception) {
+            key.fill(0)
+            throw error
+        }
+    }
+
+    /** Keep the claim through a pending response. Never hold a lock across network IO. */
+    class Pending(
+        val details: PairingProtocol.Claim,
+        private val key: ByteArray,
+        private val now: () -> Long,
+        private val request: (String, JSONObject?) -> JSONObject,
+        private val decrypt: (JSONObject) -> String,
+    ) : AutoCloseable {
+        @Volatile private var closed = false
+
+        fun consumeConfirmed(): String {
+            check(!closed)
+            PairingProtocol.validateExpiry(details.expiresAt, now())
             val response = request("/consume", JSONObject().put("v", 2).put("confirmed", true))
-            verify(response, "consumed")
-            return PairingProtocol.decryptSite(response, key, transcript, origin, ipns)
-        } finally {
+            return synchronized(this) {
+                check(!closed)
+                try { decrypt(response) } finally { close() }
+            }
+        }
+
+        @Synchronized override fun close() {
+            closed = true
             key.fill(0)
         }
     }
