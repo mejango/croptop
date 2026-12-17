@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -22,6 +23,7 @@ import (
 	"github.com/mejango/croptop/internal/gateway"
 	"github.com/mejango/croptop/internal/ipfs"
 	"github.com/mejango/croptop/internal/render"
+	"github.com/mejango/croptop/internal/siteidentity"
 	"github.com/mejango/croptop/internal/store"
 )
 
@@ -66,6 +68,9 @@ func fetchSiteFromURLs(ctx context.Context, node ipfs.Engine, cid, dest string, 
 	cancel()
 	if err == nil {
 		if _, statErr := os.Stat(filepath.Join(dest, "planet.json")); statErr == nil {
+			return nil
+		}
+		if _, statErr := os.Stat(filepath.Join(dest, siteidentity.SuccessionPath)); statErr == nil {
 			return nil
 		}
 		err = errors.New("fetched tree has no planet.json")
@@ -236,7 +241,20 @@ func fetchTreeHTTP(ctx context.Context, base, root, dest string, allowed func() 
 	if err != nil {
 		return err
 	}
+	files, err := identityLinks(ctx, top, links)
+	if err != nil {
+		return err
+	}
+	for _, file := range []string{siteidentity.BindingPath, siteidentity.SuccessionPath} {
+		folder, name := path.Split(file)
+		if err := save(ctx, folder, name, files[name]); err != nil {
+			return err
+		}
+	}
 	if top["planet.json"] == "" {
+		if files[path.Base(siteidentity.SuccessionPath)] != "" {
+			return nil
+		}
 		return errors.New("fetched tree has no planet.json")
 	}
 	for _, name := range []string{"planet.json", "templateSettings.json", "avatar.png", "favicon.ico"} {

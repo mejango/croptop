@@ -20,6 +20,7 @@ import (
 
 	"github.com/mejango/croptop/internal/host"
 	"github.com/mejango/croptop/internal/ipfs"
+	"github.com/mejango/croptop/internal/render"
 	"github.com/mejango/croptop/internal/store"
 )
 
@@ -374,12 +375,16 @@ func TestPublishHostedFirstHeadRequiresKnownFreshIdentity(t *testing.T) {
 				t.Fatal(err)
 			}
 			r.ipns = name
+			if err := os.RemoveAll(r.store.PublicDir(fixtureID)); err != nil {
+				t.Fatal(err)
+			}
 			r.p.Render.CIDs = r.laptop
 			if err := r.p.saveSite(fixtureID, func(site *store.Site) {
 				site.IPNS = name
 				site.LastPublishedCID, site.LastPublished = nil, nil
 				site.IPNSSequence, site.PublishedElsewhere = 0, false
 				delete(site.Raw, VersionsKey)
+				delete(site.Raw, render.PublishedBindingKey)
 				delete(site.Raw, "lastPublishedCID")
 				delete(site.Raw, "lastPublished")
 			}); err != nil {

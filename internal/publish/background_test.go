@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/mejango/croptop/internal/ipfs"
+	"github.com/mejango/croptop/internal/siteidentity"
 	"github.com/mejango/croptop/internal/store"
 )
 
@@ -402,6 +403,10 @@ func (r *changesRig) foreignOnHost() {
 		r.t.Fatal(err)
 	}
 	dir := r.t.TempDir()
+	// The host requires the owner's binding even for a non-Croptop tree.
+	if err := copyFile(filepath.Join(r.store.PublicDir(fixtureID), siteidentity.BindingPath), filepath.Join(dir, siteidentity.BindingPath)); err != nil {
+		r.t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("not a croptop site"), 0o644); err != nil {
 		r.t.Fatal(err)
 	}

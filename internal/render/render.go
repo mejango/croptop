@@ -3,9 +3,11 @@
 package render
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"image"
 	_ "image/gif"
@@ -24,6 +26,8 @@ import (
 	_ "golang.org/x/image/webp"
 
 	"github.com/mejango/croptop/internal/ctxlock"
+	"github.com/mejango/croptop/internal/ipfs"
+	"github.com/mejango/croptop/internal/siteidentity"
 	"github.com/mejango/croptop/internal/store"
 )
 
@@ -89,6 +93,16 @@ func (r *Renderer) Render(ctx context.Context, siteID string) error {
 	pub := r.Store.PublicDir(siteID)
 	if err := os.MkdirAll(pub, 0o755); err != nil {
 		return err
+	}
+	// Incremental phone posts inherit the parent's binding. Never use
+	// the service's local keys for a site ID supplied by another author.
+	if engine, ok := r.CIDs.(interface{ Keystore() *ipfs.Keystore }); ok && r.Only == "" {
+		ks := engine.Keystore()
+		if ks.Has(siteID) {
+			if err := renderBinding(pub, ks, site); err != nil {
+				return err
+			}
+		}
 	}
 	if err := copyFS(tfs, "assets", filepath.Join(pub, "assets")); err != nil {
 		return err
@@ -755,4 +769,63 @@ func firstNonEmpty(a, b string) string {
 		return a
 	}
 	return b
+}
+
+// PublishedBindingKey is private site metadata. Preserve the pin across
+// deletion or regeneration of the rendered public directory.
+const PublishedBindingKey = "croptopPublishedBinding"
+
+// CheckPublishedBinding protects a local publisher's last accepted
+// identity, even when the rendered tree is absent.
+func CheckPublishedBinding(site *store.Site, incoming []byte) error {
+	raw := site.Raw[PublishedBindingKey]
+	if len(raw) == 0 {
+		return nil
+	}
+	var pin []byte
+	if err := json.Unmarshal(raw, &pin); err != nil {
+		return err
+	}
+	return siteidentity.CheckBinding(site.IPNS, pin, incoming)
+}
+
+// OwnerBinding creates a binding only for sites with no previous pin.
+func OwnerBinding(site *store.Site, ks *ipfs.Keystore, previous []byte) ([]byte, error) {
+	var binding []byte
+	var err error
+	if len(site.Raw[PublishedBindingKey]) > 0 || len(previous) > 0 {
+		binding, err = ks.StoredBinding(site.ID)
+	} else {
+		binding, err = ks.Binding(site.ID)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := CheckPublishedBinding(site, binding); err != nil {
+		return nil, err
+	}
+	return binding, siteidentity.CheckBinding(site.IPNS, previous, binding)
+}
+
+func renderBinding(dir string, ks *ipfs.Keystore, site *store.Site) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	previous, err := root.ReadFile(siteidentity.BindingPath)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	binding, err := OwnerBinding(site, ks, previous)
+	if err != nil {
+		return err
+	}
+	if bytes.Equal(previous, binding) {
+		return nil
+	}
+	if err := root.MkdirAll(filepath.Dir(siteidentity.BindingPath), 0755); err != nil {
+		return err
+	}
+	return root.WriteFile(siteidentity.BindingPath, binding, 0644)
 }

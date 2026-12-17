@@ -67,6 +67,10 @@ func (p *Publisher) pull(ctx context.Context, site *store.Site, rec *ipfs.Record
 	if err != nil {
 		return 0, 0, err
 	}
+	binding, err := p.checkOwner(site.ID, site.IPNS, pub, site)
+	if err != nil {
+		return 0, 0, err
+	}
 	remote := &store.Store{Root: filepath.Join(tmp, "store")}
 	if err := rebuildSource(remote, site.ID, pub); err != nil {
 		return 0, 0, fmt.Errorf("remote site: %w", err)
@@ -114,6 +118,7 @@ func (p *Publisher) pull(ctx context.Context, site *store.Site, rec *ipfs.Record
 	return added, updated, p.saveSite(site.ID, func(s *store.Site) {
 		rememberVersion(s, deref(s.LastPublishedCID))
 		rememberVersion(s, cid)
+		rememberBinding(s, binding)
 		s.LastPublishedCID, s.IPNSSequence, s.PublishedElsewhere = &cid, max(s.IPNSSequence, rec.Sequence), false
 	})
 }
@@ -125,6 +130,9 @@ func (p *Publisher) readListing(ctx context.Context, eng postEngine, hostURL, c,
 	root, err := p.links(ctx, eng, hostURL, c, policy...)
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", c, err)
+	}
+	if err := p.readIdentity(ctx, eng, hostURL, c, dest, root, policy...); err != nil {
+		return nil, err
 	}
 	for _, name := range []string{"planet.json", "index.html"} {
 		if want, ok := root[name]; ok {

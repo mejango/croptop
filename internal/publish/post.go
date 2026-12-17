@@ -75,6 +75,19 @@ func (p *Publisher) Post(ctx context.Context, hostURL string, key []byte, np New
 		return Posted{}, err
 	}
 	defer os.RemoveAll(prepared.workDir)
+	remote, err := p.checkOwner(keyName, ipnsName, filepath.Join(prepared.workDir, "published"), nil)
+	if err != nil {
+		return Posted{}, err
+	}
+	if remote == nil {
+		stored, err := ks.StoredBinding(keyName)
+		if err != nil {
+			return Posted{}, err
+		}
+		if len(stored) > 0 {
+			return Posted{}, errRepublishBinding
+		}
+	}
 	if _, err := eng.SignRecord(keyName, prepared.CID, prepared.Sequence); err != nil {
 		return Posted{}, err
 	}
@@ -144,8 +157,13 @@ func (p *Publisher) preparePost(ctx context.Context, eng postEngine, hostURL, ip
 	if err != nil {
 		return preparedPost{}, err
 	}
+	if workDir == "" {
+		if err := p.readIdentity(ctx, eng, hostURL, entry.CID, published, links); err != nil {
+			return preparedPost{}, err
+		}
+	}
 	var head store.Site
-	if b, err := os.ReadFile(filepath.Join(published, "planet.json")); err != nil || json.Unmarshal(b, &head) != nil || head.ID == "" {
+	if b, err := os.ReadFile(filepath.Join(published, "planet.json")); err != nil || json.Unmarshal(b, &head) != nil || !safeIdentity(head.ID) {
 		return preparedPost{}, fmt.Errorf("%s is not a Croptop site (no planet.json with an id)", entry.CID)
 	}
 	if head.IPNS != ipnsName {
@@ -223,6 +241,8 @@ func validateNewPost(np NewPost) error {
 }
 
 type hostKey struct {
+	Bound           bool `json:"bound"`
+	missingBinding  bool
 	CID             string `json:"cid"`
 	Sequence        uint64 `json:"sequence"`
 	Name            string `json:"name"`

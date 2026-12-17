@@ -197,6 +197,9 @@ type publicationVersion struct {
 // prepareVersion owns rendering, content addressing and sequence/conflict
 // selection. It does not announce or upload the version.
 func (p *Publisher) prepareVersion(ctx context.Context, siteID string, force bool, base string, progress func(HostedStage)) (publicationVersion, *ipfs.Record, error) {
+	if p.moveLocked(siteID) {
+		return publicationVersion{}, nil, errors.New("site move in progress or completed")
+	}
 	site, err := p.Store.Site(siteID)
 	if err != nil {
 		return publicationVersion{}, nil, err
@@ -640,10 +643,15 @@ func (p *Publisher) publishChanges(ctx context.Context, site *store.Site, cid st
 // published records a version as this machine's latest. The version it
 // replaces stays known as this machine's, which its host may still hold.
 func (p *Publisher) published(siteID, cid string, seq uint64) error {
+	binding, err := p.Node.Keystore().StoredBinding(siteID)
+	if err != nil {
+		return err
+	}
 	now := store.Now()
 	return p.saveSite(siteID, func(s *store.Site) {
 		rememberVersion(s, deref(s.LastPublishedCID))
 		rememberVersion(s, cid)
+		rememberBinding(s, binding)
 		s.IPNSSequence, s.LastPublishedCID, s.LastPublished, s.PublishedElsewhere = seq, &cid, &now, false
 	})
 }
@@ -665,6 +673,9 @@ func (p *Publisher) warm(site *store.Site, cid string) {
 func (p *Publisher) Keepalive(ctx context.Context, siteID string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.moveLocked(siteID) {
+		return p.renewMove(ctx, siteID)
+	}
 	site, err := p.Store.Site(siteID)
 	if err != nil {
 		return err
@@ -711,6 +722,9 @@ func (p *Publisher) Keepalive(ctx context.Context, siteID string) error {
 func (p *Publisher) CatchUp(ctx context.Context, siteID string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.moveLocked(siteID) {
+		return nil
+	}
 	site, err := p.Store.Site(siteID)
 	if err != nil {
 		return err

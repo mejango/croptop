@@ -67,15 +67,21 @@ func fakePublisher(t *testing.T) (*Publisher, *store.Store, string) {
 		t.Fatal(err)
 	}
 	s := &store.Store{Root: root}
-	site, _ := s.Site(fixtureID)
+	site, err := s.Site(fixtureID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	enableHosting(t, site)
 	SetHost(site, "http://127.0.0.1:1") // nothing listens: tests never ask crop.top for the site
-	s.SaveSite(site)
 	log := filepath.Join(root, "calls.log")
 	t.Setenv("FAKE_LOG", log)
 	script, _ := filepath.Abs("testdata/fake-ipfs")
 	node := ipfs.NewNode(script, filepath.Join(root, "ipfs"))
-	if _, err := node.Keystore().Generate(fixtureID); err != nil {
+	site.IPNS, err = node.Keystore().Generate(fixtureID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveSite(site); err != nil {
 		t.Fatal(err)
 	}
 	r := &render.Renderer{Store: s, Templates: templates.FS, CIDs: node}

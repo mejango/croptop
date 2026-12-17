@@ -17,6 +17,7 @@ import (
 	"github.com/mejango/croptop/internal/host"
 	"github.com/mejango/croptop/internal/ipfs"
 	"github.com/mejango/croptop/internal/render"
+	"github.com/mejango/croptop/internal/siteidentity"
 	"github.com/mejango/croptop/internal/store"
 	"github.com/mejango/croptop/templates"
 )
@@ -101,7 +102,7 @@ func (f preparedFixture) authorize(t *testing.T, prepared PreparedPost) PostAuth
 	t.Helper()
 	u, _ := url.Parse(f.hostURL)
 	at := time.Now().Unix()
-	sig, err := f.laptop.Keystore().Sign(fixtureID, host.PushMessage(u.Hostname(), f.ipns, prepared.CID, prepared.Sequence, at))
+	sig, pq, err := signAuthorization(f.laptop.Keystore(), fixtureID, prepared.Binding, siteidentity.PushDomain, host.PushMessage(u.Hostname(), f.ipns, prepared.CID, prepared.Sequence, at))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +110,7 @@ func (f preparedFixture) authorize(t *testing.T, prepared PreparedPost) PostAuth
 	if err != nil {
 		t.Fatal(err)
 	}
-	return PostAuthorization{Timestamp: at, Signature: sig, Record: record}
+	return PostAuthorization{Binding: prepared.Binding, SignatureMLDSA: pq, Timestamp: at, Signature: sig, Record: record}
 }
 
 // Only the laptop has the root key. A fresh service process can recover the
@@ -276,6 +277,9 @@ func TestPreparedPostRejectsMismatchedAuthorization(t *testing.T) {
 	}{
 		{"expired", func(_ *PreparedPost, a *PostAuthorization) { a.Timestamp -= 601 }},
 		{"future clock", func(_ *PreparedPost, a *PostAuthorization) { a.Timestamp += 601 }},
+		{"missing ML-DSA signature", func(_ *PreparedPost, a *PostAuthorization) { a.SignatureMLDSA = nil }},
+		{"mismatched ML-DSA signature", func(_ *PreparedPost, a *PostAuthorization) { a.SignatureMLDSA = []byte("invalid") }},
+		{"stripped binding", func(_ *PreparedPost, a *PostAuthorization) { a.SignatureMLDSA = nil; a.Binding = nil }},
 		{"missing signature", func(_ *PreparedPost, a *PostAuthorization) { a.Signature = nil }},
 		{"missing record", func(_ *PreparedPost, a *PostAuthorization) { a.Record = nil }},
 		{"record CID", func(_ *PreparedPost, a *PostAuthorization) { a.Record = wrongCIDRecord }},

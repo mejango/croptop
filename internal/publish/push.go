@@ -20,6 +20,8 @@ import (
 
 	"github.com/mejango/croptop/internal/host"
 	"github.com/mejango/croptop/internal/ipfs"
+	"github.com/mejango/croptop/internal/render"
+	"github.com/mejango/croptop/internal/siteidentity"
 	"github.com/mejango/croptop/internal/store"
 )
 
@@ -109,6 +111,7 @@ var (
 // version's own blocks, so an upload sends exactly that version even if the
 // site is rendered again while it runs.
 type pushSpec struct {
+	Succession    []byte
 	Parent        string             // the version the host must still hold for the push to apply
 	Files         []string           // the version's files to send; nil sends them all
 	Carry         []string           // non-nil makes a manifest push: the version is Files plus these paths of Parent
@@ -393,10 +396,24 @@ func (p *Publisher) pushDir(ctx context.Context, site *store.Site, key, cid stri
 	if err != nil {
 		return err
 	}
+	var binding []byte
+	if spec.Authorization != nil {
+		binding = spec.Authorization.Binding
+	} else {
+		binding, err = p.Node.Keystore().StoredBinding(key)
+		if err != nil {
+			return err
+		}
+	}
 	var record string
 	rec := spec.Record
 	if rec == nil {
 		rec = recordOf(p.Node, key)
+		// A direct Push may be for a newly staged version while the
+		// engine still holds the record for its previous publication.
+		if len(rec) > 0 && validateHeadRecord(site.IPNS, cid, seq, rec) != nil {
+			rec = p.signFor(key, cid, seq)
+		}
 	}
 	if len(rec) > 0 {
 		record = base64.StdEncoding.EncodeToString(rec)
@@ -424,18 +441,25 @@ func (p *Publisher) pushDir(ctx context.Context, site *store.Site, key, cid stri
 			return err
 		}
 		t := pushClock().Unix()
-		var sig []byte
+		var sig, pq []byte
 		if spec.Authorization != nil {
-			t, sig = spec.Authorization.Timestamp, spec.Authorization.Signature
+			t, sig, pq = spec.Authorization.Timestamp, spec.Authorization.Signature, spec.Authorization.SignatureMLDSA
 			if !host.FreshTimestamp(t) {
 				return ErrAuthorizationExpired
 			}
 		} else {
 			var err error
-			sig, err = p.Node.Keystore().Sign(key, host.PushMessage(domain, site.IPNS, cid, seq, t))
+			sig, pq, err = signAuthorization(p.Node.Keystore(), key, binding, siteidentity.PushDomain, host.PushMessage(domain, site.IPNS, cid, seq, t))
 			if err != nil {
 				return err
 			}
+		}
+		if len(binding) > 0 {
+			req.Header.Set("X-Croptop-Binding", base64.StdEncoding.EncodeToString(binding))
+			req.Header.Set("X-Croptop-Sig-MLDSA", base64.StdEncoding.EncodeToString(pq))
+		}
+		if len(spec.Succession) > 0 {
+			req.Header.Set("X-Croptop-Succession", base64.StdEncoding.EncodeToString(spec.Succession))
 		}
 		req.Header.Set("X-Croptop-Ipns", site.IPNS)
 		req.Header.Set("X-Croptop-Cid", cid)
@@ -624,11 +648,16 @@ func (p *Publisher) Claim(ctx context.Context, site *store.Site, name string) er
 	}
 	name = strings.ToLower(strings.TrimSpace(name))
 	now := time.Now().Unix()
-	sig, err := p.Node.Keystore().Sign(site.ID, host.ClaimMessage(domain, name, site.IPNS, now))
+	ks := p.Node.Keystore()
+	binding, err := render.OwnerBinding(site, ks, nil)
 	if err != nil {
 		return err
 	}
-	body, _ := json.Marshal(map[string]any{"name": name, "ipns": site.IPNS, "time": now, "sig": base64.StdEncoding.EncodeToString(sig)})
+	sig, pq, err := signAuthorization(ks, site.ID, binding, siteidentity.ClaimDomain, host.ClaimMessage(domain, name, site.IPNS, now))
+	if err != nil {
+		return err
+	}
+	body, _ := json.Marshal(map[string]any{"name": name, "ipns": site.IPNS, "time": now, "sig": sig, "binding": binding, "sig_mldsa": pq})
 	req, err := http.NewRequestWithContext(ctx, "POST", base+"/v0/host/names", strings.NewReader(string(body)))
 	if err != nil {
 		return err
@@ -651,4 +680,13 @@ func (p *Publisher) Claim(ctx context.Context, site *store.Site, name string) er
 	}
 	setRaw(requested, NameKey, name)
 	return nil
+}
+
+func signAuthorization(ks *ipfs.Keystore, key string, binding []byte, domain string, msg []byte) (ed, pq []byte, err error) {
+	msg = siteidentity.Authorization(binding, msg)
+	ed, err = ks.Sign(key, msg)
+	if err == nil && len(binding) > 0 {
+		pq, err = ks.SignMLDSA(key, domain, msg)
+	}
+	return
 }

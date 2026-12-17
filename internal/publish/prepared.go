@@ -1,6 +1,7 @@
 package publish
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,10 +17,12 @@ import (
 	"github.com/mejango/croptop/internal/host"
 	"github.com/mejango/croptop/internal/ipfs"
 	"github.com/mejango/croptop/internal/render"
+	"github.com/mejango/croptop/internal/siteidentity"
 	"github.com/mejango/croptop/internal/store"
 )
 
 var (
+	errRepublishBinding     = errors.New("republish the site with its binding before posting")
 	ErrPostExists           = errors.New("a post with this identity is already published")
 	ErrAuthorizationExpired = errors.New("publishing authorization expired; sign this operation again")
 	ErrParentChanged        = errors.New("the site changed; prepare this operation again on the current version")
@@ -29,6 +32,7 @@ var (
 // retained across service restarts. It contains no private key. Only trusted
 // server storage may supply this descriptor to CommitPreparedPost.
 type PreparedPost struct {
+	Binding    []byte      `json:"binding,omitempty"`
 	Site       *store.Site `json:"site"`
 	Parent     string      `json:"parent"`
 	CID        string      `json:"cid"`
@@ -43,18 +47,22 @@ type PreparedPost struct {
 // authorize the host's existing PushMessage, and Record is its signed IPNS
 // record. The service cannot extend either authorization.
 type PostAuthorization struct {
-	Timestamp int64  `json:"timestamp"`
-	Signature []byte `json:"signature"`
-	Record    []byte `json:"record"`
+	Binding        []byte `json:"binding,omitempty"`
+	SignatureMLDSA []byte `json:"sig_mldsa,omitempty"`
+	Timestamp      int64  `json:"timestamp"`
+	Signature      []byte `json:"signature"`
+	Record         []byte `json:"record"`
 }
 
 // SiteSnapshot is CID-verified metadata reached through a valid signed IPNS
 // record. Raw fields include the publication's compatibility descriptor.
 type SiteSnapshot struct {
-	Site          *store.Site `json:"site"`
-	CID           string      `json:"cid"`
-	Sequence      uint64      `json:"sequence"`
-	AcceptsParent bool        `json:"acceptsParent"`
+	Binding        []byte      `json:"binding,omitempty"`
+	Site           *store.Site `json:"site"`
+	CID            string      `json:"cid"`
+	Sequence       uint64      `json:"sequence"`
+	MissingBinding bool        `json:"missingBinding,omitempty"`
+	AcceptsParent  bool        `json:"acceptsParent"`
 }
 
 // PreparePost uses the same renderer and incremental tree builder as Post,
@@ -84,15 +92,18 @@ func (p *Publisher) PreparePost(ctx context.Context, hostURL, ipnsName string, n
 	if err := os.MkdirAll(workDir, 0o700); err != nil {
 		return PreparedPost{}, err
 	}
-	_, entry, err := p.inspectSite(ctx, hostURL, ipnsName)
+	snapshot, entry, err := p.inspectSite(ctx, hostURL, ipnsName)
 	if err != nil {
 		return PreparedPost{}, err
+	}
+	if entry.missingBinding {
+		return PreparedPost{}, errRepublishBinding
 	}
 	prepared, err := p.preparePost(ctx, eng, hostURL, ipnsName, np, workDir, entry)
 	if err != nil {
 		return PreparedPost{}, err
 	}
-	return PreparedPost{Site: prepared.site, Parent: prepared.parent, CID: prepared.CID, Sequence: prepared.Sequence,
+	return PreparedPost{Binding: snapshot.Binding, Site: prepared.site, Parent: prepared.parent, CID: prepared.CID, Sequence: prepared.Sequence,
 		URL: prepared.URL, PostID: prepared.postID, ChangedDir: prepared.changed, WorkDir: prepared.workDir}, nil
 }
 
@@ -123,7 +134,7 @@ func (p *Publisher) CommitPreparedPost(ctx context.Context, prepared PreparedPos
 	if HostOf(snapshot.Site) != base {
 		return Posted{}, errHostChanged
 	}
-	if snapshot.CID != prepared.Parent || snapshot.Sequence >= prepared.Sequence {
+	if !bytes.Equal(snapshot.Binding, prepared.Binding) || snapshot.CID != prepared.Parent || snapshot.Sequence >= prepared.Sequence {
 		return Posted{}, ErrParentChanged
 	}
 	eng, ok := p.Node.(postEngine)
@@ -169,7 +180,16 @@ func validatePostAuthorization(prepared PreparedPost, auth PostAuthorization) er
 	if err != nil {
 		return err
 	}
-	if !ipfs.VerifyIPNS(prepared.Site.IPNS, host.PushMessage(domain, prepared.Site.IPNS, prepared.CID, prepared.Sequence, auth.Timestamp), auth.Signature) {
+	if !bytes.Equal(auth.Binding, prepared.Binding) || (len(auth.Binding) == 0 && len(auth.SignatureMLDSA) != 0) {
+		return errors.New("invalid device publishing binding")
+	}
+	msg := siteidentity.Authorization(auth.Binding, host.PushMessage(domain, prepared.Site.IPNS, prepared.CID, prepared.Sequence, auth.Timestamp))
+	if len(auth.Binding) > 0 {
+		if err := siteidentity.Verify(prepared.Site.IPNS, auth.Binding, siteidentity.PushDomain, msg, auth.SignatureMLDSA); err != nil {
+			return err
+		}
+	}
+	if !ipfs.VerifyIPNS(prepared.Site.IPNS, msg, auth.Signature) {
 		return errors.New("invalid device publishing signature")
 	}
 	return validateHeadRecord(prepared.Site.IPNS, prepared.CID, prepared.Sequence, auth.Record)
@@ -262,7 +282,11 @@ func (p *Publisher) inspectSite(ctx context.Context, hostURL, ipnsName string) (
 	if NameOf(&site) == "" && entry.Name != "" {
 		setRaw(&site, NameKey, entry.Name)
 	}
-	return SiteSnapshot{Site: &site, CID: entry.CID, Sequence: entry.Sequence, AcceptsParent: entry.AcceptsParent}, entry, nil
+	binding, err := p.inspectBinding(ctx, eng, hostURL, ipnsName, tmp, entry, links)
+	if err != nil {
+		return SiteSnapshot{}, nil, err
+	}
+	return SiteSnapshot{Binding: binding, MissingBinding: entry.missingBinding, Site: &site, CID: entry.CID, Sequence: entry.Sequence, AcceptsParent: entry.AcceptsParent}, entry, nil
 }
 
 // InspectPost finds an operation's stable identity in the current verified

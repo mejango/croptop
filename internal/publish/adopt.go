@@ -22,7 +22,7 @@ import (
 // the network again; the key must be the same one.
 func (p *Publisher) Adopt(ctx context.Context, nameOrENS string, pemBytes []byte, force bool) (string, error) {
 	name := strings.TrimPrefix(strings.TrimSpace(nameOrENS), "/ipns/")
-	if strings.HasSuffix(name, ".eth") {
+	if strings.HasSuffix(strings.TrimRight(strings.ToLower(name), "."), ".eth") {
 		p.log("resolving %s", name)
 		resolved, err := p.Node.Resolve(ctx, "/ipns/"+name)
 		if err != nil {
@@ -50,33 +50,22 @@ func (p *Publisher) Adopt(ctx context.Context, nameOrENS string, pemBytes []byte
 	}
 	pubDir := filepath.Join(tmp, "site")
 	var head struct {
-		ID string `json:"id"`
+		ID   string `json:"id"`
+		IPNS string `json:"ipns"`
 	}
 	b, err := os.ReadFile(filepath.Join(pubDir, "planet.json"))
 	if err != nil {
 		return "", fmt.Errorf("%s is not a Planet/Croptop site (no planet.json)", name)
 	}
-	if err := json.Unmarshal(b, &head); err != nil || head.ID == "" {
+	if err := json.Unmarshal(b, &head); err != nil || !safeIdentity(head.ID) {
 		return "", fmt.Errorf("planet.json has no id")
+	}
+	if head.IPNS != "" && head.IPNS != name {
+		return "", fmt.Errorf("published site identifies a different IPNS name")
 	}
 	ks := p.Node.Keystore()
 	if ks.Has(head.ID) && !force {
 		return "", fmt.Errorf("a key for %s already exists on this machine (use --force to rebuild the site from the network)", head.ID)
-	}
-	if !ks.Has(head.ID) {
-		if err := importKey(ks, head.ID, pemBytes); err != nil {
-			return "", err
-		}
-	}
-	derived, err := ks.Name(head.ID)
-	if err != nil {
-		return "", err
-	}
-	if derived != name {
-		if !force {
-			ks.Delete(head.ID)
-		}
-		return "", fmt.Errorf("that key belongs to %s, not %s", derived, name)
 	}
 	if _, err := os.Stat(p.Store.SiteDir(head.ID)); err == nil && !force {
 		return "", fmt.Errorf("site %s already exists here", head.ID)
@@ -86,6 +75,32 @@ func (p *Publisher) Adopt(ctx context.Context, nameOrENS string, pemBytes []byte
 	// current choice and the private endpoint/name paired with it.
 	local, err := p.Store.Site(head.ID)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return "", err
+	}
+	imported := !ks.Has(head.ID)
+	if imported {
+		if err := importKey(ks, head.ID, pemBytes); err != nil {
+			return "", err
+		}
+	}
+	derived, err := ks.Name(head.ID)
+	if err != nil {
+		if imported {
+			ks.Delete(head.ID)
+		}
+		return "", err
+	}
+	if derived != name {
+		if imported {
+			ks.Delete(head.ID)
+		}
+		return "", fmt.Errorf("that key belongs to %s, not %s", derived, name)
+	}
+	binding, err := p.checkOwner(head.ID, name, pubDir, local)
+	if err != nil {
+		if imported {
+			ks.Delete(head.ID)
+		}
 		return "", err
 	}
 	os.RemoveAll(p.Store.PublicDir(head.ID))
@@ -113,6 +128,7 @@ func (p *Publisher) Adopt(ctx context.Context, nameOrENS string, pemBytes []byte
 	}
 	site.LastPublishedCID = &cid
 	rememberVersion(site, cid)
+	rememberBinding(site, binding)
 	if rec, err := p.Node.NetworkRecord(ctx, name); err == nil {
 		site.IPNSSequence = rec.Sequence
 	}
@@ -138,6 +154,7 @@ func rebuildSource(st *store.Store, siteID, pubDir string, configure ...func(*st
 		}
 	}
 	delete(pub, "articles")
+	delete(pub, render.PublishedBindingKey)
 	pub["templateName"] = json.RawMessage(`"Croptop"`)
 	siteJSON, _ := json.Marshal(pub)
 	var site store.Site
