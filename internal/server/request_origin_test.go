@@ -19,6 +19,7 @@ func TestConsoleOrigin(t *testing.T) {
 		{"DELETE", "/v0/planets/my/missing/articles/post", 404},
 		{"DELETE", "/v0/croptop/quick/missing", 204},
 		{"POST", "/v0/croptop/sites/missing/publish", 404},
+		{"POST", "/v0/croptop/sites/missing/move", 400},
 	} {
 		for _, tc := range []struct {
 			name, header, value string
