@@ -3,6 +3,7 @@ package publish
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -218,14 +219,30 @@ func TestFetchHostedTree(t *testing.T) {
 	}
 	for name, tc := range map[string]struct {
 		folder, file string
+		mode         string
 		ok           bool
 	}{
-		"valid":         {string(block), planet, true},
-		"bad file":      {string(block), "{}", false},
-		"bad directory": {"bad", planet, false},
+		"valid":         {string(block), planet, store.StorageHosted, true},
+		"bad file":      {string(block), "{}", store.StorageHosted, false},
+		"bad directory": {"bad", planet, store.StorageHosted, false},
+		"P2P only":      {string(block), planet, store.StorageP2P, false},
 	} {
 		t.Run(name, func(t *testing.T) {
+			site := &store.Site{IPNS: "k51example"}
+			if err := site.SetStorage(tc.mode); err != nil {
+				t.Fatal(err)
+			}
+			p := &Publisher{Node: &storageFullTreeNode{get: func(context.Context, string, string) error { return errors.New("no peers") }}}
+			var public, hosted int
 			storageTransport(t, func(r *http.Request) (*http.Response, error) {
+				if r.URL.Hostname() == root+".eth.sucks" || r.URL.Hostname() == site.IPNS+".eth.sucks" {
+					if r.Header.Get("Accept") != "application/vnd.ipld.car" || r.URL.Query().Get("format") != "car" {
+						t.Error("missing CAR negotiation")
+					}
+					public++
+					return storageResponse(500, "gateway unavailable"), nil
+				}
+				hosted++
 				if r.URL.String() == DefaultHost+"/v0/host/blocks/"+root && r.Header.Get("Accept") == "application/vnd.ipld.raw" {
 					return storageResponse(200, tc.folder), nil
 				}
@@ -234,9 +251,17 @@ func TestFetchHostedTree(t *testing.T) {
 				}
 				return storageResponse(200, tc.file), nil
 			})
-			err := fetchTreeHTTP(ctx, "https://"+root+".crop.top/", root, t.TempDir(), func() bool { return true })
-			if (err == nil) != tc.ok {
-				t.Fatalf("host fetch returned %v", err)
+			dest := filepath.Join(t.TempDir(), "site")
+			err := p.fetchSite(ctx, site.IPNS, root, dest, site)
+			if (err == nil) != tc.ok || public == 0 || (hosted > 0) != site.HostingEnabled() {
+				t.Fatalf("fetch error %v, public requests %d, hosted requests %d", err, public, hosted)
+			}
+			if tc.ok {
+				if data, err := os.ReadFile(filepath.Join(dest, "planet.json")); err != nil || string(data) != planet {
+					t.Fatalf("verified site missing: %v", err)
+				}
+			} else if _, err := os.Stat(dest); !os.IsNotExist(err) {
+				t.Fatal("failed fetch left a partial site")
 			}
 		})
 	}
