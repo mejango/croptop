@@ -2,6 +2,7 @@
 // of the Go fixture. This does not imply browser support for ML-KEM.
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { derivePairingV2 } from '../../testdata/pairing-v2-crypto.mjs';
 import { test } from 'node:test';
 
 const f = JSON.parse(await readFile(new URL('../../testdata/mobile-pairing-v2.json', import.meta.url)));
@@ -19,18 +20,9 @@ async function open(v) {
   const classic = await subtle.deriveBits({ name: 'X25519', public: peer }, priv, 256);
   const kem = await subtle.importKey('raw-seed', bytes(v.kemSeed), 'ML-KEM-768', false, ['decapsulateBits']);
   const pq = await subtle.decapsulateBits('ML-KEM-768', kem, bytes(v.kemCiphertext));
-  const aad = Buffer.from(['croptop-pairing-v2', i.origin, i.id, i.ipns, i.expiresAt,
-    i.senderPublicKey, v.kemPublicKey, i.receiverPublicKey, v.kemCiphertext].join('\n'));
-  const salt = await subtle.digest('SHA-256', aad);
-  const ikm = await subtle.importKey('raw', Buffer.concat([Buffer.from(classic), Buffer.from(pq)]), 'HKDF', false, ['deriveBits']);
-  const derive = (label, bits) => subtle.deriveBits({
-    name: 'HKDF', hash: 'SHA-256', salt, info: Buffer.from('croptop-pairing-' + label + '-v2'),
-  }, ikm, bits);
-  const key = await derive('key', 256);
-  const code = new DataView(await derive('code', 32)).getUint32(0) % 100000000;
-  const aes = await subtle.importKey('raw', key, 'AES-GCM', false, ['decrypt']);
-  const plaintext = await subtle.decrypt({ name: 'AES-GCM', iv: bytes(v.nonce), additionalData: aad }, aes, bytes(v.ciphertext));
-  return { plaintext: Buffer.from(plaintext).toString(), code: String(code).padStart(8, '0'), key, classic, pq };
+  const { decrypt, code, key } = await derivePairingV2({ ...i, v: v.v,
+    kemPublicKey: v.kemPublicKey, kemCiphertext: v.kemCiphertext }, classic, pq);
+  return { plaintext: await decrypt(v), code, key, classic, pq };
 }
 
 test('v2 proposal agrees on both secrets, envelope and confirmation code', async () => {
