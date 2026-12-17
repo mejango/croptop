@@ -6,8 +6,10 @@ articles=Path(sys.argv[1])/'sites/DFF00C4E-05B8-4DD3-8CF4-95DF628F4C95/Articles'
 download=(root/'download/post.md').read_text()
 def save(id,content,files):
  path=articles/f'{id}.json';post=json.loads(path.read_text())
- if post['content']==content:return
- post['content']=content;post['modified']=time.time()-978307200
+ # Only listed attachments are published with the post.
+ attached=post.setdefault('attachments',[]);missing=[f.name for f in files if f.name not in attached]
+ if post['content']==content and not missing:return
+ post['content']=content;post['modified']=time.time()-978307200;attached+=missing
  post.pop('contentRendered',None)
  for f in files:shutil.copyfile(f,articles/id/f.name)
  path.write_text(json.dumps(post,ensure_ascii=False,indent=2));print('updated',post['title'])
