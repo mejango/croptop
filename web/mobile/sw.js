@@ -7,7 +7,7 @@ const ASSET_DIGESTS = {
   "/index.html": "8925655532f0394f5f902f8f4bd1446cdd7cff3d7a0939dbd39f656c70513f6d",
   "/app.js": "01950036cc00207e6beed9640eee393adeca52e2220ac53d611bc5034d0ed7ec",
   "/protocol.js": "8e8d1ab67c9cd1be70dc88d9044a0c1868479d9d7cfa3f51589af051ade577ea",
-  "/site-identity.js": "6ea1b67e90ea671145863fec2f71ccbd650fb0680f410cbf6f6022c3c7cc920a",
+  "/site-identity.js": "d792de4db3db6497f1c4cd52f895460b18147716e4988b17b05ce8beed3377ad",
   "/pairing.js": "994dbde56e51292a9b2e336f6f78b5bd2aedf9b7d11c17a2c0e6cbc8f043bfc1",
   "/kem-worker.js": "edaaa8cf6c6cae5e9f9942a5ff74bbdf0fdb72cf50476e1a1151755543248869",
   "/kem.bin": "ce1f0bfa1b77073b1e2925b6d3add85682f07623156e840b919f72aa81d63ad8",
