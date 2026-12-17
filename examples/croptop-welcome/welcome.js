@@ -4,7 +4,7 @@
 const CT={paper:'#ffffff',ink:'#0a0a0a'};
 
 function drawCroptopArt(ctx, options) {
- const {kind,width,height,phase=0,density=12,peers=4,online=true,yaw=0,pitch=0,face=null}=options;
+ const {kind,width,height,phase=0,density=12,peers=4,online=true,yaw=0,pitch=0,face=null,photo=null}=options;
  const {paper:white,ink}=CT;
  ctx.save();const scale=Math.min(width,height)/200;ctx.translate((width-200*scale)/2,(height-200*scale)/2);ctx.scale(scale,scale);ctx.lineCap='round';ctx.lineJoin='round';
  // `gap` cuts a white margin around a shape where it crosses another.
@@ -97,14 +97,16 @@ function drawCroptopArt(ctx, options) {
   const connect=(a,b)=>{if(a.id===b.id)return;const key=Math.min(a.id,b.id)+':'+Math.max(a.id,b.id);edges.set(key,[a,b])};
   live.forEach((node,i)=>{if(live.length<2)return;connect(node,live[(i+1)%live.length]);const nearby=live.filter(n=>n!==node).sort((a,b)=>{const d=n=>(n.world.x-node.world.x)**2+(n.world.y-node.world.y)**2+(n.world.z-node.world.z)**2;return d(a)-d(b)});nearby.slice(0,2).forEach(n=>connect(node,n));});
   [...edges.values()].sort((a,b)=>(a[0].z+a[1].z)-(b[0].z+b[1].z)).forEach(([a,b])=>{
-   bar(a.x,a.y,b.x,b.y,count>20?.9:2.6);
-   const t=(phase*.16+(a.id+b.id)*.17)%1;const packet=project({x:a.world.x+(b.world.x-a.world.x)*t,y:a.world.y+(b.world.y-a.world.y)*t,z:a.world.z+(b.world.z-a.world.z)*t});oval(packet.x,packet.y,count>20?1.6:4.4,count>20?1.6:4.4);
+   bar(a.x,a.y,b.x,b.y,photo?(count>20?.5:1.1):count>20?.9:2.6);
+   const t=(phase*.16+(a.id+b.id)*.17)%1;const packet=project({x:a.world.x+(b.world.x-a.world.x)*t,y:a.world.y+(b.world.y-a.world.y)*t,z:a.world.z+(b.world.z-a.world.z)*t});const pr=photo?(count>20?1.1:2.4):count>20?1.6:4.4;oval(packet.x,packet.y,pr,pr);
   });
   const size=Math.max(.3,1-Math.max(0,count-8)*.017);
   nodes.sort((a,b)=>a.z-b.z).forEach(({id,x,y,z,f})=>{
    ctx.save();ctx.translate(x,y);ctx.scale(size*f,size*f);
-   oval(0,0,13.5,13);if(id===0)oval(.6,-.4,8.2,7.6,white);if(id===0&&!online)bar(-13,13,13,-13,3);
-   if(id===0){ctx.fillStyle=ink;ctx.font='700 10px sans-serif';ctx.textAlign='center';ctx.fillText('you',0,26)}ctx.restore();
+   // With a photograph, every peer holds a copy of it; yours is framed heavier.
+   if(photo){const pw=photo.width||photo.naturalWidth,ph=photo.height||photo.naturalHeight,s=Math.min(pw/4,ph/3)*.9;if(id===0&&!online)ctx.globalAlpha=.25;ctx.drawImage(photo,(pw-s*4)/2,(ph-s*3)/2,s*4,s*3,-22,-16.5,44,33);ctx.globalAlpha=1;ctx.strokeStyle=ink;ctx.lineWidth=id===0?2.4:1;ctx.strokeRect(-22,-16.5,44,33);if(id===0&&!online)bar(-22,16.5,22,-16.5,2);}
+   else{oval(0,0,13.5,13);if(id===0)oval(.6,-.4,8.2,7.6,white);if(id===0&&!online)bar(-13,13,13,-13,3);}
+   if(id===0){ctx.fillStyle=ink;ctx.font='700 10px sans-serif';ctx.textAlign='center';ctx.fillText('you',0,photo?29:26)}ctx.restore();
   });
  }else{
   // A question.
@@ -354,16 +356,9 @@ async function mountCroptopEmbed(root) {
     a.href = url; a.download = filename; a.click(); setTimeout(() => URL.revokeObjectURL(url), 30000);
   };
   if (mode === 'start') {
-    const canvas=$('[data-start-art]'), ctx=canvas.getContext('2d');
     const examples={writing:'9CB0B19C-061C-4378-9D27-9E434C796B76',music:'C7215628-0976-4CC6-AC20-7950C93A83F3',video:'77E6E2AE-B847-4BF2-B904-93E59021712E',studio:'71E4547B-9F51-490B-B8CB-7FEA4FBF9DA7'};
-    canvas.width=600;canvas.height=440;
-    const show=kind=>{ctx.clearRect(0,0,600,440);ctx.save();ctx.translate(80,0);drawCroptopArt(ctx,{kind,width:440,height:440});ctx.restore();$('[data-start-link]').href=new URL('../'+examples[kind]+'/',scriptURL).href;root.querySelectorAll('[data-start-kind]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.startKind===kind)));};
+    const show=kind=>{root.querySelectorAll('[data-start-photo]').forEach(photo=>photo.hidden=photo.dataset.startPhoto!==kind);$('[data-start-link]').href=new URL('../'+examples[kind]+'/',scriptURL).href;root.querySelectorAll('[data-start-kind]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.startKind===kind)));};
     root.querySelectorAll('[data-start-kind]').forEach(b=>b.onclick=()=>show(b.dataset.startKind));show('writing');
-  }
-  if (mode === 'writing') {
-    const art=$('[data-poem-art]');
-    const paint=()=>{const w=art.clientWidth,h=art.clientHeight,d=Math.min(devicePixelRatio||1,2);if(!w)return;art.width=w*d;art.height=h*d;const c=art.getContext('2d');c.scale(d,d);const narrow=w<500,m=narrow?210:Math.min(h*.82,w*.46);c.translate(w-m*(narrow?1.04:1.1),-m*.13);drawCroptopArt(c,{kind:'moon',width:m,height:m});};
-    new ResizeObserver(paint).observe(art);paint();
   }
   if (mode === 'faq') {
     $('[data-help-copy]').onclick=async()=>{
@@ -375,7 +370,14 @@ async function mountCroptopEmbed(root) {
   }
   if (mode === 'art') mountCroptopEmbed(root);
   if (mode === 'bots') mountCroptopBots(root);
-  if (mode === 'studio') mountCroptopRhythm($('[data-rhythm]'));
+  if (mode === 'studio') {
+    // The steps are tiles of one photograph: each shows its own piece, washed out until it is on.
+    const host=$('[data-rhythm]'),img=$('[data-step-photo]');mountCroptopRhythm(host);host.classList.add('ct-photo-steps');
+    const tile=()=>{const steps=[...host.querySelectorAll('.ct-rhythm-step')];if(!steps.length||!img.naturalWidth)return;const first=steps[0],last=steps[steps.length-1];
+      const gw=last.offsetLeft+last.offsetWidth-first.offsetLeft,gh=last.offsetTop+last.offsetHeight-first.offsetTop,s=Math.max(gw/img.naturalWidth,gh/img.naturalHeight),iw=img.naturalWidth*s,ih=img.naturalHeight*s;
+      steps.forEach(b=>{const set=(k,v)=>b.style.setProperty(k,v,'important');set('background-image',`url("${img.src}")`);set('background-size',`${iw}px ${ih}px`);set('background-position',`${-(b.offsetLeft-first.offsetLeft+(iw-gw)/2)}px ${-(b.offsetTop-first.offsetTop+(ih-gh)*.4)}px`);});};
+    if(img.complete)tile();else img.onload=tile;new ResizeObserver(tile).observe(host);
+  }
   if (mode !== 'network') { root.dataset.ready = 'true'; return; }
   const canvas = $('canvas'), ctx = canvas.getContext('2d');
   if (!ctx) { $('[data-status]').textContent = 'Canvas unavailable in this browser.'; return; }
@@ -392,7 +394,7 @@ async function mountCroptopEmbed(root) {
   const draw = () => {
     ctx.clearRect(0,0,width,height);
     if(mode==='art')drawCroptopGarden(ctx,{width,height,phase,garden,density});
-    else drawCroptopArt(ctx,{kind:'network',width,height,phase,density,peers:readers,online,yaw,pitch});
+    else drawCroptopArt(ctx,{kind:'network',width,height,phase,density,peers:readers,online,yaw,pitch,photo:peerCopy()});
   };
   const tick = t => {
     if(!root.isConnected){observer.disconnect();return;}
@@ -400,6 +402,10 @@ async function mountCroptopEmbed(root) {
     frame=requestAnimationFrame(tick);
   };
   const observer = new ResizeObserver(size);observer.observe(canvas);
+  // Each peer's copy is the photograph at its card's crop: zoomed past the mat, cut where the card cuts it.
+  const peerPhoto=$('[data-peer-photo]');let copy=null;
+  const peerCopy=()=>{if(copy||!peerPhoto||!peerPhoto.naturalWidth)return copy;const c=document.createElement('canvas');c.width=400;c.height=300;const z=+peerPhoto.dataset.zoom||1,f=+peerPhoto.dataset.focus||.5,s=Math.max(400/peerPhoto.naturalWidth,300/peerPhoto.naturalHeight)*z,iw=peerPhoto.naturalWidth*s,ih=peerPhoto.naturalHeight*s;c.getContext('2d').drawImage(peerPhoto,(400-iw)/2,(300-ih)*f,iw,ih);return copy=c;};
+  if(peerPhoto&&!peerPhoto.complete)peerPhoto.onload=()=>draw();
   $('[data-pause]').textContent=running?'Pause motion':'Play motion';
   $('[data-pause]').onclick=()=>{running=!running;$('[data-pause]').textContent=running?'Pause motion':'Play motion';};
   if(mode==='art'){
