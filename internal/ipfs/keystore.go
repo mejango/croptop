@@ -1,6 +1,7 @@
 package ipfs
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/x509"
@@ -48,26 +49,30 @@ func (k *Keystore) private(name string) (ed25519.PrivateKey, error) {
 	return parsePrivProto(b)
 }
 
-func (k *Keystore) write(name string, priv ed25519.PrivateKey) error {
-	if err := os.MkdirAll(k.Dir, 0o700); err != nil {
-		return err
-	}
-	return os.WriteFile(k.path(name), marshalPrivProto(priv), 0o600)
-}
-
 // ImportRaw copies a kubo keystore file's bytes under name.
 func (k *Keystore) ImportRaw(name string, protobuf []byte) error {
 	priv, err := parsePrivProto(protobuf)
 	if err != nil {
 		return err
 	}
-	return k.write(name, priv)
+	return k.install(name, siteKeys{ed: priv}, false)
+}
+
+func decodeBlock(data []byte, label string) (*pem.Block, []byte, error) {
+	data = bytes.TrimSpace(data)
+	block, rest := pem.Decode(data)
+	if block == nil || block.Type != label || len(block.Headers) != 0 ||
+		!bytes.HasPrefix(data, []byte("-----BEGIN "+label+"-----")) ||
+		bytes.Count(data[:len(data)-len(rest)], []byte("-----BEGIN ")) != 1 {
+		return nil, nil, fmt.Errorf("expected PEM block %s", label)
+	}
+	return block, bytes.TrimSpace(rest), nil
 }
 
 func decodeKey(data []byte) (any, []byte, error) {
-	block, rest := pem.Decode(data)
-	if block == nil {
-		return nil, nil, errors.New("not a PEM file")
+	block, rest, err := decodeBlock(data, "PRIVATE KEY")
+	if err != nil {
+		return nil, nil, err
 	}
 	key, err := x509.ParsePKCS8PrivateKey(block.Bytes)
 	if err != nil {
@@ -85,7 +90,19 @@ func encodeKey(key any) ([]byte, error) {
 }
 
 func (k *Keystore) ImportPEM(name string, pemBytes []byte) error {
-	key, _, err := decodeKey(pemBytes)
+	return k.importPEM(name, "", pemBytes)
+}
+
+// ImportSitePEM checks the supplied site's IPNS name before writing either key.
+func (k *Keystore) ImportSitePEM(name, expectedIPNS string, pemBytes []byte) error {
+	if expectedIPNS == "" {
+		return errors.New("missing expected IPNS name")
+	}
+	return k.importPEM(name, expectedIPNS, pemBytes)
+}
+
+func (k *Keystore) importPEM(name, expectedIPNS string, pemBytes []byte) error {
+	key, rest, err := decodeKey(pemBytes)
 	if err != nil {
 		return err
 	}
@@ -93,15 +110,32 @@ func (k *Keystore) ImportPEM(name string, pemBytes []byte) error {
 	if !ok {
 		return errors.New("IPNS keys must be ed25519")
 	}
-	return k.write(name, priv)
+	s := siteKeys{ed: priv}
+	if expectedIPNS != "" && s.ipns() != expectedIPNS {
+		return errors.New("backup key does not match site IPNS name")
+	}
+	if len(rest) > 0 {
+		if err := s.decodeIdentity(rest); err != nil {
+			return err
+		}
+	}
+	return k.install(name, s, false)
 }
 
 func (k *Keystore) ExportPEM(name string) ([]byte, error) {
-	priv, err := k.private(name)
+	s, err := k.keys(name, true)
 	if err != nil {
 		return nil, err
 	}
-	return encodeKey(priv)
+	first, err := encodeKey(s.ed)
+	if err != nil {
+		return nil, err
+	}
+	extra, err := s.encodeIdentity()
+	if err != nil {
+		return nil, err
+	}
+	return append(first, extra...), nil
 }
 
 // Name returns the IPNS name (k51...) for the key.
@@ -121,13 +155,24 @@ func (k *Keystore) Generate(name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := k.write(name, priv); err != nil {
+	s := siteKeys{ed: priv}
+	if err := s.generateIdentity(); err != nil {
+		return "", err
+	}
+	if err := k.install(name, s, true); err != nil {
 		return "", err
 	}
 	return ipnsName(pub), nil
 }
 
-func (k *Keystore) Delete(name string) error { return os.Remove(k.path(name)) }
+func (k *Keystore) Delete(name string) error {
+	keyChanges.Lock()
+	defer keyChanges.Unlock()
+	if err := os.Remove(k.path(name)); err != nil {
+		return err
+	}
+	return k.removeIdentity(name)
+}
 
 func marshalPrivProto(priv ed25519.PrivateKey) []byte {
 	return append([]byte{0x08, 0x01, 0x12, 0x40}, priv...)
@@ -137,7 +182,11 @@ func parsePrivProto(b []byte) (ed25519.PrivateKey, error) {
 	if len(b) != 68 || b[0] != 0x08 || b[1] != 0x01 || b[2] != 0x12 || b[3] != 0x40 {
 		return nil, errors.New("not an ed25519 kubo key file")
 	}
-	return ed25519.PrivateKey(append([]byte(nil), b[4:]...)), nil
+	key := ed25519.NewKeyFromSeed(b[4 : 4+ed25519.SeedSize])
+	if !bytes.Equal(key, b[4:]) {
+		return nil, errors.New("inconsistent ed25519 key")
+	}
+	return key, nil
 }
 
 // ipnsName encodes the public key the way kubo names IPNS keys: protobuf

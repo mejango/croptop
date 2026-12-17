@@ -1,12 +1,17 @@
 package ipfs
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/x509"
 	"encoding/pem"
 	"os"
 	"path/filepath"
+	"runtime"
+	"sync"
 	"testing"
+
+	"github.com/mejango/croptop/internal/siteidentity"
 )
 
 func TestKeystoreFilename(t *testing.T) {
@@ -30,8 +35,8 @@ func TestPEMRoundTripAndName(t *testing.T) {
 		t.Fatalf("bad protobuf: %x", raw[:4])
 	}
 	out, err := ks.ExportPEM("site")
-	if err != nil || string(out) != string(p) {
-		t.Fatalf("export mismatch: %v\n%s\n%s", err, out, p)
+	if err != nil || !bytes.HasPrefix(out, p) || len(out) <= len(p) {
+		t.Fatalf("legacy key was not preserved in upgraded backup: %v", err)
 	}
 	name, err := ks.Name("site")
 	if err != nil || len(name) != 62 || name[:3] != "k51" {
@@ -64,5 +69,193 @@ func TestNameMatchesKubo(t *testing.T) {
 	}
 	if name != "k51qzi5uqu5dhxiwvl4xx3sco13y50yoo28rbhe3sneirnj2qatinx75qpsqtb" {
 		t.Fatalf("derived %s", name)
+	}
+}
+
+func TestKeystoreDualBackup(t *testing.T) {
+	ks := &Keystore{Dir: filepath.Join(t.TempDir(), "keystore")}
+	name, err := ks.Generate("site")
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding, err := ks.StoredBinding("site")
+	if err != nil || len(binding) == 0 {
+		t.Fatalf("missing binding: %v", err)
+	}
+	backup, err := ks.ExportPEM("site")
+	if err != nil || len(backup) > 12288 {
+		t.Fatalf("backup size %d: %v", len(backup), err)
+	}
+	dst := &Keystore{Dir: filepath.Join(t.TempDir(), "keystore")}
+	if err := dst.ImportSitePEM("restored", name, backup); err != nil {
+		t.Fatal(err)
+	}
+	ed, rest := pem.Decode(backup)
+	pq, pin := pem.Decode(rest)
+	if ed.Type != "PRIVATE KEY" || pq.Type != "PRIVATE KEY" || len(pin) == 0 {
+		t.Fatal("missing backup material")
+	}
+	if err := dst.ImportPEM("restored", pem.EncodeToMemory(ed)); err != nil {
+		t.Fatal(err)
+	}
+	copyBackup, err := dst.ExportPEM("restored")
+	if err != nil || !bytes.Equal(backup, copyBackup) {
+		t.Fatalf("changed on restore: %v", err)
+	}
+	msg := siteidentity.Authorization(binding, []byte("claim"))
+	sig, err := dst.SignMLDSA("restored", siteidentity.ClaimDomain, msg)
+	if err != nil || siteidentity.Verify(name, binding, siteidentity.ClaimDomain, msg, sig) != nil {
+		t.Fatalf("invalid restored signature: %v", err)
+	}
+	to, err := ks.Generate("next")
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := ks.Binding("next")
+	if err != nil {
+		t.Fatal(err)
+	}
+	move, err := dst.Succession("restored", to, next, "rotate")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := siteidentity.VerifySuccession(name, binding, move); err != nil {
+		t.Fatal(err)
+	}
+	other, err := ks.ExportPEM("next")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, otherRest := pem.Decode(other)
+	otherPQ, _ := pem.Decode(otherRest)
+	for _, bad := range [][]byte{
+		other,
+		append(pem.EncodeToMemory(ed), otherRest...),
+		append(append(pem.EncodeToMemory(ed), pem.EncodeToMemory(otherPQ)...), pin...),
+		append(pem.EncodeToMemory(ed), pem.EncodeToMemory(pq)...),
+		append(bytes.Clone(backup), '!'),
+		backup[:len(backup)-60],
+	} {
+		if err := dst.ImportSitePEM("new", name, bad); err == nil || dst.Has("new") {
+			t.Fatal("imported invalid or mismatched backup")
+		}
+		if _, err := os.Stat(dst.identityDir("new")); !os.IsNotExist(err) {
+			t.Fatal("rejected import left companion files")
+		}
+		if err := dst.ImportPEM("restored", bad); err == nil {
+			t.Fatal("accepted invalid or conflicting backup")
+		}
+		if after, err := dst.ExportPEM("restored"); err != nil || !bytes.Equal(backup, after) {
+			t.Fatalf("failed import damaged existing identity: %v", err)
+		}
+	}
+	file := filepath.Join(dst.identityDir("restored"), "identity.pem")
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dst.Binding("restored"); err == nil {
+		t.Fatal("generated a replacement after key loss")
+	}
+	if err := dst.ImportPEM("restored", backup); err != nil {
+		t.Fatal(err)
+	}
+	if err := dst.Delete("restored"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(file); !os.IsNotExist(err) || dst.Has("restored") {
+		t.Fatal("incomplete deletion")
+	}
+}
+
+func TestKeystoreConcurrentBackfill(t *testing.T) {
+	ks := &Keystore{Dir: filepath.Join(t.TempDir(), "keystore")}
+	_, ed, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ks.ImportRaw("site", marshalPrivProto(ed)); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := ks.StoredBinding("site"); err != nil || b != nil {
+		t.Fatal("raw import changed authority")
+	}
+	var wg sync.WaitGroup
+	var bindings [8][]byte
+	for i := range bindings {
+		wg.Go(func() {
+			k := &Keystore{Dir: ks.Dir}
+			b, err := k.Binding("site")
+			if err != nil {
+				t.Error(err)
+			}
+			bindings[i] = b
+		})
+	}
+	wg.Wait()
+	for _, b := range bindings {
+		if len(b) == 0 || !bytes.Equal(bindings[0], b) {
+			t.Fatal("concurrent migration changed identity")
+		}
+	}
+	if err := os.WriteFile(filepath.Join(ks.identityDir("site"), "identity.pem"), []byte("bad"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ks.ExportPEM("site"); err == nil {
+		t.Fatal("damaged sidecar silently replaced")
+	}
+}
+
+func TestKeystoreGenerateNoOverwrite(t *testing.T) {
+	ks := &Keystore{Dir: filepath.Join(t.TempDir(), "keystore")}
+	var wg sync.WaitGroup
+	var names [8]string
+	for i := range names {
+		wg.Go(func() {
+			k := &Keystore{Dir: ks.Dir}
+			name, err := k.Generate("site")
+			if err == nil {
+				names[i] = name
+			}
+		})
+	}
+	wg.Wait()
+	name, err := ks.Name("site")
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := 0
+	for _, created := range names {
+		if created == "" {
+			continue
+		}
+		count++
+		if created != name {
+			t.Fatal("concurrent generation replaced Kubo key")
+		}
+	}
+	if count != 1 {
+		t.Fatalf("%d creators succeeded", count)
+	}
+	if _, err := ks.StoredBinding("site"); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{ks.path("site"), ks.identityDir("site"), filepath.Join(ks.identityDir("site"), "identity.pem")} {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if runtime.GOOS != "windows" && info.Mode().Perm()&0077 != 0 {
+			t.Errorf("insecure permissions on %s", path)
+		}
+	}
+}
+
+func TestKeystoreGenerateFailureLeavesNoKuboKey(t *testing.T) {
+	ks := &Keystore{Dir: filepath.Join(t.TempDir(), "keystore")}
+	if err := os.WriteFile(filepath.Dir(ks.identityDir("site")), []byte("blocked"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ks.Generate("site"); err == nil || ks.Has("site") {
+		t.Fatal("registered a partial identity")
 	}
 }
