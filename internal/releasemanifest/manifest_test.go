@@ -64,3 +64,31 @@ func TestSignedRelease(t *testing.T) {
 		delete(m.SHA256, bad)
 	}
 }
+
+func TestRecoverReleaseKeys(t *testing.T) {
+	seeds := make([]byte, SeedSize)
+	rand.Read(seeds)
+	backup := append([]byte(nil), seeds...)
+	original, err := NewSigner(seeds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinned := original.Public()
+	clear(seeds)
+	original = nil
+	restored, err := NewSigner(backup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clear(backup)
+	body, sig, err := restored.Sign(Manifest{Repo, "v1.2.3", strings.Repeat("a", 40), map[string]string{"checksums.txt": strings.Repeat("0", 64)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pinned.Verify("v1.2.3", body, sig); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewSigner(backup[:32]); err == nil {
+		t.Fatal("accepted incomplete recovery data")
+	}
+}
