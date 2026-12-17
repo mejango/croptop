@@ -136,6 +136,34 @@ func (e *Embedded) GetRecord(ctx context.Context, nameStr string) ([]byte, error
 	if err != nil {
 		return nil, err
 	}
+	var best []byte
+	var bestSeq uint64
+	err = e.visitRecords(ctx, name, func(b []byte) bool {
+		rec, err := ipns.UnmarshalRecord(b)
+		if err != nil || ipns.ValidateWithName(rec, name) != nil {
+			return true
+		}
+		seq, err := rec.Sequence()
+		if err != nil {
+			return true
+		}
+		if best == nil || seq > bestSeq {
+			best, bestSeq = b, seq
+		}
+		return true
+	})
+	if err != nil {
+		return nil, err
+	}
+	if best == nil {
+		return nil, ErrNoRecord
+	}
+	return best, nil
+}
+
+// visitRecords passes through each candidate the DHT exposes, in arrival order.
+// Returning false stops the lookup. The DHT itself may suppress alternatives.
+func (e *Embedded) visitRecords(ctx context.Context, name ipns.Name, visit func([]byte) bool) error {
 	if !e.Offline {
 		e.waitForRoutingTable(ctx, 4, 20*time.Second)
 	}
@@ -144,29 +172,16 @@ func (e *Embedded) GetRecord(ctx context.Context, nameStr string) ([]byte, error
 	ch, err := e.dht.SearchValue(sctx, string(name.RoutingKey()))
 	if err != nil {
 		if errors.Is(err, routing.ErrNotFound) {
-			return nil, ErrNoRecord
+			return ErrNoRecord
 		}
-		return nil, err
+		return err
 	}
-	var best []byte
-	var bestSeq uint64
 	for b := range ch {
-		rec, err := ipns.UnmarshalRecord(b)
-		if err != nil || ipns.ValidateWithName(rec, name) != nil {
-			continue
-		}
-		seq, err := rec.Sequence()
-		if err != nil {
-			continue
-		}
-		if best == nil || seq > bestSeq {
-			best, bestSeq = b, seq
+		if !visit(b) {
+			break
 		}
 	}
-	if best == nil {
-		return nil, ErrNoRecord
-	}
-	return best, nil
+	return nil
 }
 
 // NetworkRecord is the newest record for name, parsed.
