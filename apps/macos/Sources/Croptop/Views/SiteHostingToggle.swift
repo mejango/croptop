@@ -6,6 +6,7 @@ struct SiteHostingToggle: View {
     let changed: Bool
     let busy: Bool
     let canSave: Bool
+    var saving = false
     let save: () -> Void
 
     var body: some View {
@@ -17,7 +18,7 @@ struct SiteHostingToggle: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.leading, 20)
             if changed {
-                Button("Save and publish", action: save)
+                Button(saving ? "Saving…" : "Save and publish", action: save)
                     .buttonStyle(BorderedButton(kind: .quiet))
                     .disabled(busy || !canSave)
                     .padding(.leading, 20)

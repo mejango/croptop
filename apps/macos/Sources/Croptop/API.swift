@@ -269,8 +269,11 @@ final class API {
     func follow(_ name: String) async throws { _ = try await send("POST", "/v0/croptop/following", json: ["name": name], timeout: 900) }
     func unfollow(_ ipns: String) async throws { _ = try await send("DELETE", "/v0/croptop/following/\(ipns)") }
     func refreshFollowing(_ ipns: String) async throws { _ = try await send("POST", "/v0/croptop/following/\(ipns)/refresh") }
+    // Site writes queue behind publishes on the console's shared render lock.
+    private static let publishTimeout: TimeInterval = 600
+
     func publish(site: String) async throws -> [String: Any] {
-        let d = try await send("POST", "/v0/croptop/sites/\(site)/publish", json: [:], timeout: 600)
+        let d = try await send("POST", "/v0/croptop/sites/\(site)/publish", json: [:], timeout: Self.publishTimeout)
         return (try? JSONSerialization.jsonObject(with: d) as? [String: Any]) ?? [:]
     }
     func update() async throws { _ = try await send("POST", "/v0/croptop/update", json: [:]) }
@@ -284,10 +287,10 @@ final class API {
         return values
     }
     func saveSite(_ id: String, values: [String: Any]) async throws {
-        _ = try await send("PUT", "/v0/croptop/sites/\(id)", json: values)
+        _ = try await send("PUT", "/v0/croptop/sites/\(id)", json: values, timeout: Self.publishTimeout)
     }
     func saveTemplateSettings(_ id: String, values: [String: Any]) async throws {
-        _ = try await send("PATCH", "/v0/croptop/sites/\(id)/settings", json: values)
+        _ = try await send("PATCH", "/v0/croptop/sites/\(id)/settings", json: values, timeout: Self.publishTimeout)
     }
     func openShop(_ id: String) async throws -> URL {
         var request = URLRequest(url: url("/v0/croptop/sites/\(id)/shop"))
@@ -318,7 +321,7 @@ final class API {
     }
     func saveAvatar(_ id: String, file: URL) async throws {
         let f = Multipart(); f.file("avatar", filename: file.lastPathComponent, data: try Data(contentsOf: file))
-        _ = try await send("POST", "/v0/planets/my/\(id)", form: f)
+        _ = try await send("POST", "/v0/planets/my/\(id)", form: f, timeout: Self.publishTimeout)
     }
     func claimName(_ id: String, name: String) async throws -> Site {
         try decoder.decode(Site.self, from: try await send("POST", "/v0/croptop/sites/\(id)/name", json: ["name": name]))

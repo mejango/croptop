@@ -9,7 +9,7 @@ final class SiteHostingToggleTests: XCTestCase {
                                  save: @escaping () -> Void = {}) -> NSHostingView<AnyView> {
         _ = NSApplication.shared
         AppFonts.register()
-        let content = SiteHostingToggle(isOn: .constant(isOn), changed: changed, busy: busy, canSave: canSave, save: save)
+        let content = SiteHostingToggle(isOn: .constant(isOn), changed: changed, busy: busy, canSave: canSave, saving: busy, save: save)
             .padding(20).frame(width: 600, height: 180, alignment: .topLeading)
             .foregroundColor(Theme.ink).background(Theme.paper)
         let view = NSHostingView(rootView: AnyView(content))
@@ -26,8 +26,8 @@ final class SiteHostingToggleTests: XCTestCase {
 
     @MainActor func testRenderedCheckboxHasConciseHelpAndOnlyChangedChoicesOfferSave() throws {
         for isOn in [false, true] {
-            for changed in [false, true] {
-                let view = host(isOn: isOn, changed: changed)
+            for (changed, saving) in [(false, false), (true, false), (true, true)] {
+                let view = host(isOn: isOn, changed: changed, busy: saving)
                 let rendered = try bitmap(view)
                 let request = VNRecognizeTextRequest()
                 request.recognitionLevel = .accurate
@@ -40,9 +40,10 @@ final class SiteHostingToggleTests: XCTestCase {
                 XCTAssertTrue(text.contains("when this computer is offline"), text)
                 XCTAssertFalse(text.contains("Save and publish to send your content there"), text)
                 XCTAssertFalse(text.contains("Publishing host"), text)
-                XCTAssertEqual(lines.contains("Save and publish"), changed, text)
+                XCTAssertEqual(lines.contains("Save and publish"), changed && !saving, text)
+                XCTAssertEqual(text.contains("Saving"), saving, text)
 
-                if let directory = ProcessInfo.processInfo.environment["CROPTOP_HOSTING_TOGGLE_SNAPSHOT_DIR"] {
+                if !saving, let directory = ProcessInfo.processInfo.environment["CROPTOP_HOSTING_TOGGLE_SNAPSHOT_DIR"] {
                     try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
                     let data = try XCTUnwrap(rendered.representation(using: .png, properties: [:]))
                     let name = "\(isOn ? "on" : "off")-\(changed ? "changed" : "saved").png"

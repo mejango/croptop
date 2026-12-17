@@ -79,7 +79,8 @@ struct SiteSettingsView: View {
     @State private var shopTestnets = false
     @State private var openingShop = false
     @State private var connectionTestnets = false
-    @State private var busy = false
+    @State private var savingSettings = false
+    @State private var managingSite = false
     @State private var claiming = false
     @State private var claimNotice: String?
     @State private var claimError: String?
@@ -186,6 +187,8 @@ struct SiteSettingsView: View {
         return Color(hex: hex)
     }
 
+    private var busy: Bool { savingSettings || managingSite || claiming }
+
     private var settingsActions: some View {
         HStack(spacing: 16) {
             if section == "Contributors" {
@@ -199,11 +202,11 @@ struct SiteSettingsView: View {
                 HStack(spacing: 8) {
                     IconActionButton("Cancel", systemImage: "xmark") { model.screen = .site(siteID) }
                         .disabled(busy)
-                    IconActionButton(busy && !claiming ? "Saving…" : "Save settings", systemImage: "checkmark") { save(publish: false) }
+                    IconActionButton(savingSettings ? "Saving…" : "Save settings", systemImage: "checkmark") { save(publish: false) }
                         .disabled(saveDisabled).keyboardShortcut("s")
                 }
                 Button { save(publish: true) } label: {
-                    Text("Save & publish")
+                    Text(savingSettings ? "Saving…" : "Save & publish")
                 }.buttonStyle(BorderedButton(kind: .hot))
                     .disabled(saveDisabled)
             }
@@ -377,7 +380,7 @@ struct SiteSettingsView: View {
                 let choice = SiteStorage.choosingCroptop(enabled, original: original)
                 storage = choice.storage; storageChoiceChanged = choice.changed
             }), changed: storageChoiceChanged, busy: siteOperationInProgress,
-                canSave: !saveDisabled,
+                canSave: !saveDisabled, saving: savingSettings,
                 save: { save(publish: true) })
             if let original, !SiteStorage.isCroptopHost(original.croptopHost) {
                 Text("This site has a custom publishing host. Turn on crop.top and save to switch hosts. Any free site name must be claimed again on crop.top.")
@@ -654,10 +657,10 @@ struct SiteSettingsView: View {
     private func copy(_ text: String) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(text, forType: .string); notice = "Address copied." }
 
     private func moveSite(_ site: Site, to target: String) async {
-        busy = true
+        managingSite = true
         error = nil
         notice = nil
-        defer { busy = false }
+        defer { managingSite = false }
         do {
             try await API.shared.moveSite(site.id, from: site.ipns, to: target)
             moveTarget = ""
@@ -710,9 +713,9 @@ struct SiteSettingsView: View {
     }
     private func save(publish: Bool) {
         guard let original, !saveDisabled else { return }
-        busy = true; error = nil; notice = nil
+        savingSettings = true; error = nil; notice = nil
         Task {
-            defer { busy = false }
+            defer { savingSettings = false }
             do {
                 for key in ["backgroundColor", "foregroundColor"] {
                     guard let value = values[key] as? String else { continue }
@@ -779,10 +782,10 @@ struct SiteSettingsView: View {
     }
     private func claim() async {
         guard !saveDisabled, usesCroptop, original.map({ $0.storage.usesCroptop(original: $0) }) == true else { return }
-        busy = true; claiming = true; claimError = nil; claimNotice = nil
+        claiming = true; claimError = nil; claimNotice = nil
         let requestedName = freeName.trimmingCharacters(in: .whitespacesAndNewlines)
         let requestedHost = SiteStorage.publishingHost
-        defer { busy = false; claiming = false }
+        defer { claiming = false }
         do {
             try await API.shared.saveSite(siteID, values: ["host": requestedHost])
             let site = try await API.shared.claimName(siteID, name: requestedName)
@@ -799,8 +802,8 @@ struct SiteSettingsView: View {
     }
     private func removeSite() async {
         guard !siteOperationInProgress else { return }
-        busy = true
-        defer { busy = false }
+        managingSite = true
+        defer { managingSite = false }
         do { try await API.shared.deleteSite(siteID); await model.load(); model.screen = .feed }
         catch { self.error = error.localizedDescription }
     }

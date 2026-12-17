@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mejango/croptop/internal/ctxlock"
 	"github.com/mejango/croptop/internal/gateway"
 	"github.com/mejango/croptop/internal/publish"
 	"github.com/mejango/croptop/internal/render"
@@ -133,18 +134,6 @@ func (s *Server) routesCroptop(mux *http.ServeMux) {
 	handleConsole(mux, "PUT /v0/croptop/sites/{id}/settings", s.saveShopAwareSettings)
 	handleConsole(mux, "PATCH /v0/croptop/sites/{id}/settings", s.saveShopAwareSettings)
 	handleConsole(mux, "PUT /v0/croptop/sites/{id}", func(w http.ResponseWriter, r *http.Request) {
-		s.mu.Lock()
-		changedID := ""
-		defer func() {
-			s.mu.Unlock()
-			if changedID != "" {
-				s.render(r.Context(), changedID)
-			}
-		}()
-		site, ok := s.site(w, r)
-		if !ok {
-			return
-		}
 		var in struct {
 			Name, About  *string
 			Domain       *string
@@ -158,6 +147,23 @@ func (s *Server) routesCroptop(mux *http.ServeMux) {
 		}
 		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 			writeErr(w, 400, err)
+			return
+		}
+		// Read the request before waiting so a disconnected client can cancel
+		// the queued edit. Load the current site only after acquiring the lock.
+		if err := ctxlock.Lock(r.Context(), &s.mu); err != nil {
+			writeErr(w, http.StatusRequestTimeout, err)
+			return
+		}
+		changedID := ""
+		defer func() {
+			s.mu.Unlock()
+			if changedID != "" {
+				s.render(r.Context(), changedID)
+			}
+		}()
+		site, ok := s.site(w, r)
+		if !ok {
 			return
 		}
 		if in.Storage != nil {

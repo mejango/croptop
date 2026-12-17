@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"mime/multipart"
@@ -320,6 +321,60 @@ func TestPlausibleSettingsPersistAndRender(t *testing.T) {
 	}
 	if !strings.Contains(string(html), `data-domain="example.test"`) || !strings.Contains(string(html), "https://plausible.io/js/plausible.local.js") {
 		t.Fatal("Plausible script not rendered")
+	}
+}
+
+func TestSettingsQueuedBehindPublish(t *testing.T) {
+	s, ts := testServer(t)
+	body, ctype := multipartBody(t, map[string]string{"name": "Original", "template": "Croptop"}, nil)
+	_, site := do(t, "POST", ts.URL+"/v0/planets/my", body, ctype)
+	id := site["id"].(string)
+	save := func(ctx context.Context) <-chan int {
+		req := httptest.NewRequest("PUT", "/v0/croptop/sites/"+id, strings.NewReader(`{"name":"Saved","storage":"hosted"}`)).WithContext(ctx)
+		req.Host = "127.0.0.1:8086"
+		req.Header.Set(ConsoleHeader, "1")
+		req.Header.Set("Content-Type", "application/json")
+		done := make(chan int, 1)
+		go func() {
+			w := httptest.NewRecorder()
+			ts.Config.Handler.ServeHTTP(w, req)
+			done <- w.Code
+		}()
+		return done
+	}
+	s.mu.Lock()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancelled := save(ctx)
+	cancel()
+	select {
+	case code := <-cancelled:
+		if code != http.StatusRequestTimeout {
+			s.mu.Unlock()
+			t.Fatalf("cancelled status %d", code)
+		}
+	case <-time.After(time.Second):
+		s.mu.Unlock()
+		<-cancelled
+		t.Fatal("cancelled settings still waiting behind publish")
+	}
+	before, err := s.Store.Site(id)
+	queued := save(context.Background())
+	select {
+	case code := <-queued:
+		s.mu.Unlock()
+		t.Fatalf("save bypassed publish lock: %d", code)
+	case <-time.After(50 * time.Millisecond):
+	}
+	s.mu.Unlock()
+	if err != nil || before.Name != "Original" {
+		t.Fatal("cancelled save changed site", err)
+	}
+	if code := <-queued; code != 200 {
+		t.Fatalf("queued status %d", code)
+	}
+	after, err := s.Store.Site(id)
+	if err != nil || after.Name != "Saved" || !after.HostingEnabled() {
+		t.Fatal("queued settings not saved", err)
 	}
 }
 
