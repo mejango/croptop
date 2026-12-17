@@ -86,6 +86,43 @@ function stagingGate() {
 
 const stagingTurn = () => new Promise((resolve) => setImmediate(resolve));
 
+test("the mirror can request only uploaded directory blocks without consulting the node", async t => {
+  const h = stagingHarness();
+  h.env.NODE = "https://node.test";
+  const origin = t.mock.method(globalThis, "fetch", async () => new Response("from node"));
+  const data = "uploaded directory block", cid = blockCID(data);
+  const read = query => worker.fetch(new Request("https://crop.test/v0/host/blocks/" + cid + query), h.env, {});
+  assert.equal((await read("?local=1")).status, 404);
+  assert.equal(origin.mock.callCount(), 0);
+  assert.equal(await (await read("")).text(), "from node");
+  await h.env.SITES.put("blocks/" + cid, data);
+  assert.equal(await (await read("?local=1")).text(), data);
+  assert.equal(origin.mock.callCount(), 1);
+});
+
+test("publishing and reading the new page finish while the Railway handoff is still pending", { timeout: 4000 }, async t => {
+  const h = stagingHarness();
+  h.env.NODE = "https://node.test";
+  const started = stagingGate(), accepted = stagingGate();
+  t.mock.method(globalThis, "fetch", async url => {
+    assert.equal(String(url), "https://node.test/v0/host/pull");
+    started.open();
+    await accepted.promise;
+    return new Response(null, { status: 202 });
+  });
+  try {
+    const cid = blockCID("new page");
+    const published = h.push(cid, 1, [["file:index.html", "new page"]]);
+    await started.promise;
+    assert.equal((await published).status, 200);
+    const page = await worker.fetch(new Request("https://crop.test/ipfs/" + cid + "/"), h.env, {});
+    assert.equal(await page.text(), "new page");
+  } finally {
+    accepted.open();
+    await Promise.all(h.waits);
+  }
+});
+
 test("staging preserves normalized duplicates, resumed files, and verified blocks", async () => {
   const h = stagingHarness(), cid = "bafystagingsemantics";
   await h.env.SITES.put(`owners/${cid}`, h.ipns);
@@ -915,6 +952,11 @@ test("bound claims and pushes pin both keys, preserve proofs, forward and redire
   assert.equal(forwarded.at(-1).headers["X-Croptop-Binding"], binding);
   assert.ok(forwarded.at(-1).headers["X-Croptop-Sig-MLDSA"]);
   assert.equal(forwarded.at(-1).headers["X-Croptop-Succession"], succession);
+  const mirror = await (await call(key + "?mirror=bafysecond&sequence=2")).json();
+  assert.equal(mirror.binding, binding);
+  assert.equal(mirror.succession, succession);
+  assert.equal(mirror.time, time);
+  assert.ok(await verifyRequest(name, pushDomain, `croptop-push\ncrop.test\n${name}\nbafysecond\n2\n${time}`, mirror.sig, mirror.binding, mirror.sig_mldsa, binding));
   const meta = await (await call(key)).json();
   assert.ok(meta.acceptsBinding && meta.bound && meta.movedTo === to);
   for (const [path, expected] of [[key + "/binding", binding], [key + "/succession", succession],

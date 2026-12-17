@@ -322,6 +322,7 @@ async function headOf(env, ipns, entry) {
 function saveHead(env, ipns, cur, update) {
   const { etag, ...prior } = cur || {};
   const onlyIf = etag ? { etagMatches: etag } : { etagDoesNotMatch: "*" };
+  if (update.binding && update.binding !== prior.binding) delete prior.pushProof;
   return env.SITES.put(`heads/${ipns}`, JSON.stringify({ ...prior, ...update }), { onlyIf });
 }
 
@@ -385,12 +386,12 @@ function cidDigest(cid) {
 
 // block serves one raw block: a folder of a pushed version, or anything the
 // node holds. Clients check it against its CID.
-async function block(env, cid) {
+async function block(env, cid, localOnly) {
   if (!/^(bafy|Qm)[a-zA-Z0-9]+$/.test(cid)) return text("bad cid", 400);
   const raw = { "content-type": "application/vnd.ipld.raw" };
   const o = await env.SITES.get(`blocks/${cid}`);
   if (o) return new Response(o.body, { headers: raw });
-  if (env.NODE) {
+  if (!localOnly && env.NODE) {
     const r = await fetch(`${env.NODE}/ipfs/${cid}?format=raw`, { headers: { ...UA, Accept: "application/vnd.ipld.raw" }, signal: AbortSignal.timeout(20000) }).catch(() => null);
     if (r && r.ok) return new Response(r.body, { headers: raw });
   }
@@ -475,6 +476,19 @@ async function api(request, url, env, ctx) {
   if (p.startsWith("names/") && request.method === "GET") return entryResponse(await entryByName(env, p.slice(6)));
   if (p.startsWith("keys/") && request.method === "GET") {
     const [ipns, proof, ...extra] = p.slice(5).split("/");
+    if (proof === undefined && url.searchParams.has("mirror")) {
+      const cur = await headOf(env, ipns);
+      if (!cur?.cid || cur.cid !== url.searchParams.get("mirror") || String(cur.sequence) !== url.searchParams.get("sequence")) {
+        return text("hosted head changed", 409);
+      }
+      // A claim can pin a new key before its first signed publish. Never
+      // present the prior head as an authorized publication by this key.
+      if (cur.binding && !cur.pushProof) return text("waiting for signed publication", 409);
+      const response = json({ ipns, cid: cur.cid, sequence: cur.sequence, files: await mirrorFiles(env, cur.cid),
+        binding: cur.binding, succession: cur.succession, ...cur.pushProof });
+      response.headers.set("cache-control", "no-store");
+      return response;
+    }
     const e = await entryByKey(env, ipns), cur = await headOf(env, ipns, e);
     if (proof !== undefined) {
       if (extra.length || !["binding", "succession"].includes(proof) || !cur?.[proof]) return text("not found", 404);
@@ -490,7 +504,7 @@ async function api(request, url, env, ctx) {
     if (!/^(bafy|Qm)[a-zA-Z0-9]+$/.test(c)) return text("bad cid", 400);
     return json(await held(env, c));
   }
-  if (p.startsWith("blocks/") && request.method === "GET") return block(env, p.slice(7));
+  if (p.startsWith("blocks/") && request.method === "GET") return block(env, p.slice(7), url.searchParams.get("local") === "1");
   if (p === "peers" && request.method === "GET") return peers(env);
   if (p === "debug/resolve" && request.method === "GET") return debugResolve(env, url.searchParams.get("name") || "");
   if (p === "debug/nodeforward" && request.method === "GET" && env.NODE) {
@@ -704,7 +718,10 @@ async function push(request, url, env, ctx) {
       }
     }
     const update = { cid, sequence: seq };
-    if (binding) update.binding = binding;
+    if (binding) {
+      update.binding = binding;
+      update.pushProof = { time: t, sig: h("Sig"), sig_mldsa: h("Sig-MLDSA") };
+    }
     if (move) {
       if (!cur.movedTo && !await pinDestination(env, move)) return text("conflicting successor", 409);
       update.movedTo = move.to;
@@ -780,12 +797,17 @@ async function pushChunk(request, env, ctx, cid, h, signedHost) {
   return json({ upload: state.uploadId, chunk: i, of: n });
 }
 
+async function mirrorFiles(env, cid) {
+  const files = await filesOf(env, cid);
+  for (const rel of (await carryOf(env, cid)).keys()) files.push(rel);
+  return files;
+}
+
 // notifyNode tells the node a version is complete in R2; it pulls the files
 // from <cid>.<domain>, re-adds them, checks the cid, and provides the blocks.
 async function notifyNode(env, request, cid, signedHost) {
   try {
-    const keys = await filesOf(env, cid);
-    for (const rel of (await carryOf(env, cid)).keys()) keys.push(rel); // the node rebuilds the whole version
+    const keys = await mirrorFiles(env, cid);
     const headers = { ...UA, "Content-Type": "application/json", "X-Croptop-Signed-Host": signedHost };
     for (const k of ["Ipns", "Cid", "Seq", "Time", "Sig", "Record", "Binding", "Sig-MLDSA", "Succession"]) { const v = request.headers.get("X-Croptop-" + k); if (v) headers["X-Croptop-" + k] = v; }
     const r = await fetch(`${env.NODE}/v0/host/pull`, { method: "POST", headers, body: JSON.stringify({ base: `https://${cid}.${env.DOMAIN}/`, files: keys }) });
@@ -797,10 +819,12 @@ async function notifyNode(env, request, cid, signedHost) {
 
 // ---------- IPNS records: keep them alive from here
 
-async function republish(env, ipns, recordB64) {
+async function republish(env, ipns, recordB64, checkMirror = false) {
   const body = fromBase64(recordB64);
   if (!body) return;
-  const putNode = env.NODE && fetch(`${env.NODE}/routing/v1/ipns/${ipns}`, { method: "PUT", headers: { "content-type": "application/vnd.ipfs.ipns-record" }, body, signal: AbortSignal.timeout(20000) }).catch(() => null).then((r) => { if (r && !r.ok) console.log("republish", ipns, "node", r.status); });
+  const headers = { "content-type": "application/vnd.ipfs.ipns-record" };
+  if (checkMirror && env.DOMAIN) headers["X-Croptop-Mirror-Origin"] = env.DOMAIN;
+  const putNode = env.NODE && fetch(`${env.NODE}/routing/v1/ipns/${ipns}`, { method: "PUT", headers, body, signal: AbortSignal.timeout(20000) }).catch(() => null).then((r) => { if (r && !r.ok) console.log("republish", ipns, "node", r.status); });
   const putDelegated = fetch(`https://delegated-ipfs.dev/routing/v1/ipns/${ipns}`, { method: "PUT", headers: { "content-type": "application/vnd.ipfs.ipns-record" }, body, signal: AbortSignal.timeout(3000) }).catch(() => {});
   await Promise.all([putNode, putDelegated]);
 }
@@ -814,7 +838,7 @@ async function republishAll(env) {
     for (const k of page.keys) {
       const e = await env.REGISTRY.get(k.name, { type: "json" });
       if (e && e.record) {
-        await republish(env, e.ipns, e.record);
+        await republish(env, e.ipns, e.record, true);
         await new Promise((r) => setTimeout(r, 1000));
       }
     }
