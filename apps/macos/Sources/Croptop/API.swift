@@ -118,12 +118,13 @@ struct FeedItem: Codable, Identifiable, Hashable {
     var siteID: String?
     var content: String?
     var attachments: [String]?
+    var match: String?
 
     var id: String { (siteID.map { "owned:" + $0 } ?? "following:" + ipns) + "/" + postID }
     var date: Date { Date(timeIntervalSinceReferenceDate: created) }
 
     enum CodingKeys: String, CodingKey {
-        case ipns, site, title, summary, link, url, created, preview, pinned, hero, siteID, content, attachments
+        case ipns, site, title, summary, link, url, created, preview, pinned, hero, siteID, content, attachments, match
         case postID = "id"
     }
 }
@@ -238,6 +239,14 @@ final class API {
     }
     func sites() async throws -> [Site] { try await get("/v0/planets/my") }
     func following() async throws -> [Following] { try await get("/v0/croptop/following") }
+    func search(_ query: PostQuery) async throws -> SearchPage {
+        try await get(query.path)
+    }
+
+    func searchPost(_ item: FeedItem) async throws -> FeedItem {
+        try await get(PostQuery.readerPath(item))
+    }
+
     func feed(limit: Int = 60, source: String = "following", ipns: String? = nil, offset: Int = 0) async throws -> [FeedItem] {
         var request = URLComponents()
         request.path = "/v0/croptop/feed"

@@ -32,7 +32,8 @@ import (
 )
 
 type Server struct {
-	shopRPC shop.RPC // injectable read-only RPC for deployment verification
+	searchIndex libraryIndex
+	shopRPC     shop.RPC // injectable read-only RPC for deployment verification
 
 	collabOnce sync.Once
 	collab     *collaboration.Manager

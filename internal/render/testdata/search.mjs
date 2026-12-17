@@ -1,0 +1,61 @@
+import assert from "node:assert/strict"
+import {readFile} from "node:fs/promises"
+const {chromium} = await import(process.env.PLAYWRIGHT_MODULE)
+const cases = JSON.parse(await readFile("../../testdata/search.json"))
+const root = process.argv[2]
+const feed = JSON.parse(await readFile(root+"/planet.json"))
+const example = feed.articles[0]
+feed.articles = Array.from({length:32},(_,i)=>({
+  id:"post-"+i, title:"Test "+i, created:example.created+i, tags:i===2?{logo:"Logo"}:{}, attachments:[],
+  content:i===31 ? "A blue moon <script>ignoreMe()</script>" : "Test post"
+}))
+const browser = await chromium.launch({args:["--use-mock-keychain","--password-store=basic"]})
+try {
+  for (const width of [375,1200]) {
+    const page = await browser.newPage({viewport:{width,height:810}})
+    page.setDefaultTimeout(5000)
+    page.on("pageerror",e=>console.error(e))
+    let requests = 0
+    await page.route("**/*", async route=>{
+      const url = new URL(route.request().url())
+      if (url.hostname!=="fixture.test") return route.abort()
+      if (url.pathname==="/planet.json") {
+        requests++
+        return route.fulfill({json:feed})
+      }
+      const path = url.pathname==="/" ? "/index.html" : url.pathname
+      try {await route.fulfill({path:root+path})}catch{await route.fulfill({status:404})}
+    })
+    await page.goto("http://fixture.test/")
+    const input=page.locator("#post-search")
+    await page.waitForFunction(()=>typeof searchablePosts!=="undefined" && searchablePosts?.length===32)
+    for (const row of cases) {
+      assert.equal(await page.evaluate(({content,query})=>findPosts([{content}],query).length>0,row),row.match,row.query)
+    }
+    const initial=requests
+    await input.fill("missing")
+    await page.getByText("No matching posts.").waitFor()
+    await input.fill('"blue moon"')
+    const link=page.locator("#matches a")
+    assert.match(await link.innerText(),/Test 31/)
+    await page.locator("#custom-tag-logo").click()
+    await page.getByText(/No matches. Select all tags/).waitFor()
+    await page.locator("#default-tag").click()
+    await link.waitFor()
+    assert.equal(requests,initial)
+    assert(await page.evaluate(()=>document.body.scrollWidth<=innerWidth))
+    await link.click()
+    await page.waitForURL("**/post-31/")
+    await page.goBack()
+    assert.equal(await input.inputValue(),'"blue moon"')
+    await input.fill("test")
+    await page.getByText("32 matches").waitFor()
+    await page.getByText("Show more matches").click()
+    assert.equal(await link.count(),32)
+    await input.press("Escape")
+    await page.locator("#search-results").waitFor({state:"hidden"})
+    await page.close()
+  }
+} finally {
+  await browser.close()
+}

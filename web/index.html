@@ -11,6 +11,9 @@
   <nav id="rail">
     <a class="brand" href="#/">Croptop</a>
     <a class="feed-link" href="#/">Feed</a>
+    <button id="find" class="feed-link" aria-haspopup="dialog">
+      <svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="m12 12 6 6"/></svg> Search
+    </button>
     <div id="sites"></div>
     <div class="rail-actions">
       <a href="#/new">New site</a>
@@ -21,6 +24,21 @@
   </nav>
   <main id="main"></main>
 </div>
+<dialog id="search" aria-label="Search posts">
+  <div class="row">
+    <input type="text" aria-label="Search posts" placeholder="Search posts" autofocus>
+    <select aria-label="Search scope">
+      <option value="site">This site</option>
+      <option value="owned">My sites</option>
+      <option value="following">Following</option>
+      <option value="all">Everything</option>
+    </select>
+    <button class="btn quiet">Close</button>
+  </div>
+  <p role="status"></p>
+  <div class="feed"></div>
+  <button class="btn" hidden>Show more</button>
+</dialog>
 <div id="toast" hidden></div>
 <script src="/app.js"></script>
 </body>

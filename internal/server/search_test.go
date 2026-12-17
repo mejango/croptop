@@ -1,0 +1,122 @@
+package server
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/mejango/croptop/internal/follow"
+	"github.com/mejango/croptop/internal/render"
+	"github.com/mejango/croptop/internal/store"
+)
+
+func TestSearchContract(t *testing.T) {
+	b, err := os.ReadFile("../../testdata/search.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct {
+		Content, Query string
+		Match          bool
+	}
+	if err = json.Unmarshal(b, &cases); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range cases {
+		d := searchDocument{body: readerText(c.Content)}
+		if _, ok := d.find(searchTerms(c.Query)); ok != c.Match {
+			t.Errorf("%q in %q = %v", c.Query, d.body, ok)
+		}
+	}
+}
+
+func TestLibrarySearch(t *testing.T) {
+	s, _ := feedTestServer(t)
+	mux := http.NewServeMux()
+	s.routesAPI(mux)
+	get := func(path string, out any) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest("GET", "/v0/search?"+path, nil))
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), out) != nil {
+			t.Fatal(w.Code, w.Body.String())
+		}
+	}
+	query := func(path string, want int) searchResponse {
+		t.Helper()
+		var got searchResponse
+		get(path, &got)
+		if got.Total != want {
+			t.Fatalf("%s: %#v", path, got)
+		}
+		return got
+	}
+	if err := s.Store.SaveSite(&store.Site{ID: "a", Name: "Mine"}); err != nil {
+		t.Fatal(err)
+	}
+	save := func(p store.Post) {
+		t.Helper()
+		if err := s.Store.SavePost("a", &p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save(store.Post{ID: "one", Title: "Moon", Content: "Private words"})
+	save(store.Post{ID: "page", ArticleType: 1, Title: "Moon"})
+	save(store.Post{ID: "two", Tags: map[string]string{"Moon": "moon"}, Content: strings.Repeat("星", 420) + " bright"})
+	f := follow.Entry{IPNS: "k51test"}
+	saveFeedFollowing(t, s, f, "Other", render.PublicPost{ID: "one", Content: "The moon shines"})
+	got := query("scope=all&q=moon&limit=1", 3)
+	if len(got.Items) != 1 || got.Items[0].SiteID != "a" || got.Items[0].Content != "" || got.Items[0].Match != "Title" {
+		t.Fatal(got)
+	}
+	if x := query("scope=owned&site=a&q=moon+bright", 1); !strings.Contains(x.Items[0].Summary, "bright") {
+		t.Fatal(x)
+	}
+	query("scope=owned&site=b&q=moon", 0)
+	query("scope=following&q=private", 0)
+	var item feedItem
+	get("scope=following&site=k51test&post=one", &item)
+	if item.Content != "The moon shines" {
+		t.Fatal(item)
+	}
+	save(store.Post{ID: "one", Title: "Sun"})
+	query("scope=owned&q=moon", 1)
+	if err := s.Store.DeletePost("a", "two"); err != nil {
+		t.Fatal(err)
+	}
+	query("scope=owned&q=moon", 0)
+	saveFeedFollowing(t, s, f, "Other", render.PublicPost{ID: "one", Content: "Another post"})
+	query("scope=following&q=moon", 0)
+	if err := os.RemoveAll(s.Follow.SiteDir(f.IPNS)); err != nil {
+		t.Fatal(err)
+	}
+	if !query("scope=all&q=sun", 1).Incomplete {
+		t.Fatal("missing cache was silent")
+	}
+	var legacy map[string]any
+	get("q=sun", &legacy)
+	if legacy["articles"] == nil || legacy["items"] != nil {
+		t.Fatal(legacy)
+	}
+}
+
+func BenchmarkLibrarySearch(b *testing.B) {
+	s := &Server{Store: &store.Store{Root: b.TempDir()}}
+	if err := s.Store.SaveSite(&store.Site{ID: "a", Name: "A"}); err != nil {
+		b.Fatal(err)
+	}
+	for i := 0; i < 1000; i++ {
+		if err := s.Store.SavePost("a", &store.Post{ID: strconv.Itoa(i), Content: strings.Repeat("Looking at the Moon. ", 50)}); err != nil {
+			b.Fatal(err)
+		}
+	}
+	req := httptest.NewRequest("GET", "/v0/search?scope=owned&q=moon", nil)
+	s.search(httptest.NewRecorder(), req)
+	for b.Loop() {
+		s.search(httptest.NewRecorder(), req)
+	}
+}

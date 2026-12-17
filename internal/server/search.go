@@ -1,0 +1,276 @@
+package server
+
+import (
+	"errors"
+	"net/http"
+	"os"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"unicode/utf8"
+
+	"golang.org/x/net/html"
+)
+
+type searchHit struct {
+	feedItem
+	Match string `json:"match"`
+	score int
+}
+
+type searchDocument struct {
+	item       feedItem
+	body, tags string
+}
+type searchSite struct {
+	stamp os.FileInfo
+	name  string
+	docs  []searchDocument
+}
+type libraryIndex struct {
+	mu      sync.Mutex
+	sources map[string]map[string]*searchSite
+}
+type searchScan struct {
+	old, next  map[string]*searchSite
+	current    *searchSite
+	incomplete bool
+}
+
+// Store writes posts by atomic rename, changing the Articles directory.
+// Follow refresh swaps the saved site. Never use cached data for absent sites.
+func (idx *searchScan) skip(id, name, path string) bool {
+	info, err := os.Stat(path)
+	if err != nil && !os.IsNotExist(err) {
+		idx.incomplete = true
+		return true
+	}
+	old := idx.old[id]
+	if old != nil && old.name == name && info != nil && old.stamp != nil && os.SameFile(info, old.stamp) && info.ModTime() == old.stamp.ModTime() && info.Size() == old.stamp.Size() {
+		idx.next[id] = old
+		return true
+	}
+	idx.current = &searchSite{stamp: info, name: name}
+	idx.next[id] = idx.current
+	return false
+}
+func (idx *searchScan) miss() { idx.incomplete = true; idx.current.stamp = nil }
+func (idx *searchScan) add(item feedItem, tags map[string]string) {
+	names := []string{}
+	for k, v := range tags {
+		names = append(names, k)
+		if !strings.EqualFold(k, v) {
+			names = append(names, v)
+		}
+	}
+	sort.Strings(names)
+	doc := searchDocument{item: item, body: readerText(item.Content), tags: strings.Join(names, " ")}
+	doc.item.Content = ""
+	doc.item.Summary = ""
+	idx.current.docs = append(idx.current.docs, doc)
+}
+func (s *Server) documents(source string) (map[string]*searchSite, bool) {
+	idx := &s.searchIndex
+	idx.mu.Lock()
+	defer idx.mu.Unlock()
+	if idx.sources == nil {
+		idx.sources = make(map[string]map[string]*searchSite)
+	}
+	scan := searchScan{old: idx.sources[source], next: make(map[string]*searchSite)}
+	_, err := s.walkFeed(source, "", &scan, scan.add)
+	idx.sources[source] = scan.next
+	return scan.next, scan.incomplete || err != nil
+}
+
+var generatedAlt = regexp.MustCompile("(?i)^(screenshot |pasted graphic$|image$)|\\.(png|jpe?g|gif|webp|heic)$")
+var queryParts = regexp.MustCompile("\"[^\"]+\"|[^\"\\s]+")
+
+func searchTerms(q string) []string {
+	var terms []string
+	for _, part := range queryParts.FindAllString(strings.ToLower(q), -1) {
+		if term := strings.Join(strings.Fields(strings.Trim(part, "\"")), " "); term != "" {
+			terms = append(terms, term)
+		}
+	}
+	return terms
+}
+
+func readerText(raw string) string {
+	z := html.NewTokenizer(strings.NewReader(raw))
+	var b strings.Builder
+	depth := 0
+	for {
+		switch z.Next() {
+		case html.ErrorToken:
+			return strings.Join(strings.Fields(mdRe.ReplaceAllString(b.String(), "$1")), " ")
+		case html.TextToken:
+			if depth == 0 {
+				b.Write(z.Text())
+			}
+		default:
+			tok := z.Token()
+			switch tok.Data {
+			case "script", "style", "template", "svg":
+				if tok.Type == html.StartTagToken {
+					depth++
+				} else if tok.Type == html.EndTagToken && depth > 0 {
+					depth--
+				}
+			case "img":
+				if depth == 0 {
+					for _, a := range tok.Attr {
+						if a.Key == "alt" && !generatedAlt.MatchString(a.Val) {
+							b.WriteString(" " + a.Val + " ")
+						}
+					}
+				}
+			case "div", "p", "li", "br", "section", "h1", "h2", "h3", "pre", "figure":
+				b.WriteByte(' ')
+			}
+		}
+	}
+}
+
+func excerpt(text, term string) string {
+	if utf8.RuneCountInString(text) <= 240 {
+		return text
+	}
+	i := strings.Index(strings.ToLower(text), term)
+	start := 0
+	if i > 0 {
+		start = max(0, utf8.RuneCountInString(strings.ToLower(text)[:i])-80)
+	}
+	chars := []rune(text)
+	end := min(len(chars), start+240)
+	out := string(chars[start:end])
+	if start > 0 {
+		out = "…" + out
+	}
+	if end < len(chars) {
+		out += "…"
+	}
+	return out
+}
+
+func (d searchDocument) find(terms []string) (searchHit, bool) {
+	hit := searchHit{feedItem: d.item}
+	fields := []struct {
+		name, text string
+		weight     int
+	}{{"Title", d.item.Title, 8}, {"Tag", d.tags, 4}, {"Post", d.body, 2}}
+	found := make([]bool, len(terms))
+	best := 0
+	for _, f := range fields {
+		lower := strings.ToLower(f.text)
+		n, first := 0, ""
+		for i, t := range terms {
+			if strings.Contains(lower, t) {
+				found[i] = true
+				n++
+				if first == "" {
+					first = t
+				}
+			}
+		}
+		hit.score += n * f.weight
+		if n > best || (n == best && n > 0 && f.name == "Post") {
+			best = n
+			hit.Match = f.name
+			hit.Summary = excerpt(f.text, first)
+		}
+	}
+	for _, ok := range found {
+		if !ok {
+			return searchHit{}, false
+		}
+	}
+	if strings.EqualFold(d.item.Title, strings.Join(terms, " ")) {
+		hit.score += 1000
+	}
+	return hit, best > 0
+}
+
+type searchResponse struct {
+	Items      []searchHit `json:"items"`
+	Total      int         `json:"total"`
+	Incomplete bool        `json:"incomplete"`
+}
+
+func (s *Server) search(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	q := r.URL.Query()
+	scope, site, post := q.Get("scope"), q.Get("site"), q.Get("post")
+	if scope != "owned" && scope != "following" && scope != "all" || scope == "all" && site != "" || post != "" && site == "" || len(q.Get("q")) > 512 {
+		writeErr(w, 400, errors.New("invalid search scope or query"))
+		return
+	}
+	if post != "" {
+		var result *feedItem
+		ipns := ""
+		if scope == "following" {
+			ipns = site
+		}
+		status, err := s.walkFeed(scope, ipns, nil, func(item feedItem, _ map[string]string) {
+			if item.ID == post && (scope == "following" || site == item.SiteID) {
+				result = &item
+			}
+		})
+		if err != nil {
+			writeErr(w, status, err)
+			return
+		}
+		if result == nil {
+			writeErr(w, 404, errors.New("post unavailable"))
+			return
+		}
+		writeJSON(w, 200, result)
+		return
+	}
+	terms := searchTerms(q.Get("q"))
+	res := searchResponse{Items: []searchHit{}}
+	if len(terms) == 0 {
+		writeJSON(w, 200, res)
+		return
+	}
+	for _, source := range []string{"owned", "following"} {
+		if scope != "all" && scope != source {
+			continue
+		}
+		sites, missing := s.documents(source)
+		res.Incomplete = res.Incomplete || missing
+		for id, group := range sites {
+			if site != "" && id != site {
+				continue
+			}
+			for _, d := range group.docs {
+				if r.Context().Err() != nil {
+					return
+				}
+				if hit, ok := d.find(terms); ok {
+					res.Items = append(res.Items, hit)
+				}
+			}
+		}
+	}
+	sort.Slice(res.Items, func(i, j int) bool {
+		a, b := res.Items[i], res.Items[j]
+		if a.score != b.score {
+			return a.score > b.score
+		}
+		if a.Created != b.Created {
+			return a.Created > b.Created
+		}
+		return a.Link < b.Link
+	})
+	res.Total = len(res.Items)
+	offset, _ := strconv.Atoi(q.Get("offset"))
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	start := min(max(0, offset), res.Total)
+	res.Items = res.Items[start:min(start+limit, res.Total)]
+	writeJSON(w, 200, res)
+}

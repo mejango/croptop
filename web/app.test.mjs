@@ -158,3 +158,70 @@ test('Storage requires saved opt-in and preserves settings across tabs and P2P s
     await new Promise(resolve => server.close(resolve));
   }
 });
+
+test('Search keeps the console in place, scopes local results and cancels stale queries', async () => {
+  const browser = await chromium.launch({headless: true});
+  try {
+    const page = await browser.newPage({viewport: {width: 375, height: 730}});
+    page.setDefaultTimeout(4000);
+    const site = {id, ipns: 'mine', name: 'My site'};
+    const requests = [];
+    await page.route('**/*', async route => {
+      const {pathname, searchParams} = new URL(route.request().url());
+      if (['/', '/app.js', '/style.css'].includes(pathname))
+        return route.fulfill({path: root + 'web' + (pathname === '/' ? '/index.html' : pathname)});
+      if (pathname === '/v0/search') {
+        assert.equal(route.request().headers()['x-croptop-console'], '1');
+        requests.push(Object.fromEntries(searchParams));
+        const q = searchParams.get('q');
+        if (q === 'old') await new Promise(resolve => setTimeout(resolve, 550));
+        if (q === 'fail') return route.fulfill({status: 503, json: {error: 'Try again'}});
+        const items = q === 'nothing' ? [] : [{link: '/f/peer/post/', site: 'Peer', title: q, summary: '<b>text</b>', match: 'Body'}];
+        return route.fulfill({json: {items, total: items.length * 2, incomplete: true}});
+      }
+      const data = {
+        '/v0/croptop/status': {ipfs: {running: false}},
+        '/v0/croptop/following': [{ipns: 'peer', title: 'Peer', name: 'peer'}],
+        '/v0/planets/my': [site],
+        '/v0/croptop/feed': [],
+      };
+      return route.fulfill({json: data[pathname] || {}});
+    });
+    await page.goto('http://localhost/');
+    await page.locator('#sites a').first().waitFor();
+    await page.keyboard.press('Control+f');
+    const field = page.getByRole('textbox', {name: 'Search posts'});
+    const scope = page.getByRole('combobox', {name: 'Search scope'});
+    const list = page.locator('#search .item');
+    assert.equal(await scope.inputValue(), 'following');
+    assert.equal(await field.evaluate(el => el === document.activeElement), true);
+    const sent = page.waitForRequest('**/v0/search?*');
+    await field.fill('old');
+    await sent;
+    await scope.selectOption('all');
+    await field.fill('"a & b"');
+    await list.first().waitFor();
+    await page.getByRole('button', {name: 'Show more'}).click();
+    await list.nth(1).waitFor();
+    assert.deepEqual(requests.at(-1), {q: '"a & b"', scope: 'all', limit: '50', offset: '1'});
+    assert.equal(await list.first().getAttribute('href'), '/f/peer/post/');
+    assert.equal(await list.first().getAttribute('target'), '_blank');
+    assert.match(await list.first().textContent(), /"a & b"<b>text<\/b>/);
+    assert.equal(await page.locator('#search').evaluate(d => d.scrollWidth <= d.clientWidth), true);
+    await field.fill('nothing');
+    await page.getByText(/No matching posts.*unavailable/).waitFor();
+    await field.fill('fail');
+    await page.getByText(/Search unavailable.*Try again/).waitFor();
+    await page.keyboard.press('Escape');
+    assert.equal(await field.inputValue(), '');
+    await page.keyboard.press('Escape');
+    await page.locator('#search').waitFor({state: 'hidden'});
+    await page.locator('#sites a[href="#/f/peer"]').click();
+    await page.locator('#find').click();
+    assert.equal(await scope.inputValue(), 'site');
+    await field.fill('moon');
+    await list.first().waitFor();
+    assert.equal(requests.at(-1).site, 'peer');
+    assert.equal(requests.at(-1).scope, 'following');
+  } finally { await browser.close(); }
+});

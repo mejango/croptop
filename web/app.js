@@ -30,8 +30,8 @@
   };
 
   const consoleHeaders = { "X-Croptop-Console": "1" };
-  const api = async (method, url, body, isForm) => {
-    const opts = { method, headers: { ...consoleHeaders } };
+  const api = async (method, url, body, isForm, signal) => {
+    const opts = { method, signal, headers: { ...consoleHeaders } };
     if (body !== undefined) {
       if (isForm) opts.body = body;
       else { opts.body = JSON.stringify(body); opts.headers["Content-Type"] = "application/json"; }
@@ -109,6 +109,70 @@
       }
     }
   };
+
+  const search = $("#search");
+  const openSearch = () => {
+    const input = $("input", search);
+    if (search.open) { input.select(); return; }
+    const [, view, id] = location.hash.split("?")[0].split("/");
+    const current = id && (view === "site" || view === "f");
+    const scope = $("select", search), list = $(".feed", search);
+    const status = $("[role=status]", search), more = $(":scope > button", search);
+    scope.options[0].hidden = !current;
+    scope.value = current ? "site" : view || !state.following.length ? "owned" : "following";
+    input.value = "";
+    let timer, request;
+    const load = async () => {
+      const controller = request = new AbortController();
+      const params = new URLSearchParams({ q: input.value.trim(), scope: scope.value, limit: 50, offset: list.childElementCount });
+      if (scope.value === "site") {
+        params.set("scope", view === "f" ? "following" : "owned");
+        params.set("site", id);
+      }
+      more.disabled = true;
+      try {
+        const { items, total, incomplete } = await api("GET", "/v0/search?" + params, undefined, false, controller.signal);
+        if (controller.signal.aborted) return;
+        for (const item of items) {
+          list.append(h("a", { class: "item", href: item.link, target: "_blank", rel: "noopener" },
+            h("small", {}, [item.site, when(item.created)?.toLocaleDateString(), item.match].filter(Boolean).join(" / ")),
+            h("h2", {}, item.title || "Untitled"), h("p", {}, item.summary)));
+        }
+        status.textContent = (total ? list.childElementCount + " of " + total + " results" : "No matching posts.") +
+          (incomplete ? " Some saved sites are unavailable." : "");
+        more.hidden = list.childElementCount >= total;
+      } catch (err) {
+        if (!controller.signal.aborted) status.textContent = "Search unavailable. " + err.message;
+      } finally {
+        if (!controller.signal.aborted) more.disabled = false;
+      }
+    };
+    const cancel = () => { clearTimeout(timer); request?.abort(); };
+    const reset = () => {
+      cancel();
+      list.replaceChildren();
+      more.hidden = true;
+      const query = input.value.trim();
+      status.textContent = query ? "Searching…" : "Use quotes for an exact phrase.";
+      if (query) timer = setTimeout(load, 180);
+    };
+    input.oninput = scope.onchange = reset;
+    more.onclick = load;
+    $("button", search).onclick = () => search.close();
+    search.oncancel = (e) => {
+      if (input.value) { e.preventDefault(); input.value = ""; reset(); input.focus(); }
+    };
+    search.onclose = cancel;
+    reset();
+    search.showModal();
+  };
+  $("#find").onclick = openSearch;
+  window.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "f") {
+      e.preventDefault();
+      openSearch();
+    }
+  });
 
   /* ---------- views ---------- */
   const views = {};

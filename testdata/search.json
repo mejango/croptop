@@ -1,0 +1,9 @@
+[
+ {"content":"<script type=\"croptop/preview\">drawMoon()</script><STYLE>.moon {}</STYLE><template>moon</template>","query":"moon","match":false},
+ {"content":"After rain\n\nMy daughter steps\non the moon.","query":"\"on the moon\"","match":true},
+ {"content":"<img alt=\"Screenshot 2026-01-12 at 12.00.00.png\" src=\"moon.png\">","query":"screenshot","match":false},
+ {"content":"<img alt=\"A blue moon\" src=\"photo.jpg\">","query":"BLUE moon","match":true},
+ {"content":"**Café** [noop.eth](https://hidden.example)","query":"CAFÉ noop.eth","match":true},
+ {"content":"[Read](https://hidden.example)","query":"hidden","match":false},
+ {"content":"one blue moon","query":"\"one moon\"","match":false}
+]

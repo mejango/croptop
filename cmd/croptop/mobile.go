@@ -58,14 +58,18 @@ func (a *app) mobileHandler(publicDomain string, fallback http.Handler) (*mobile
 		if err != nil {
 			return nil, nil, fmt.Errorf("phone template build 607: %w", err)
 		}
-		sources = append(sources, prior599, prior600, prior603, prior604, prior605, prior606, prior607)
+		prior608, err := templates.Build608()
+		if err != nil {
+			return nil, nil, fmt.Errorf("phone template build 608: %w", err)
+		}
+		sources = append(sources, prior599, prior600, prior603, prior604, prior605, prior606, prior607, prior608)
 	}
 	available, err := render.NewMobileTemplates(sources...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("phone template: %w", err)
 	}
-	if a.templatesDir == "" && (available[templates.Build599Digest] == nil || available[templates.Build600Digest] == nil || available[templates.Build603Digest] == nil || available[templates.Build604Digest] == nil || available[templates.Build605Digest] == nil || available[templates.Build606Digest] == nil || available[templates.Build607Digest] == nil) {
-		return nil, nil, errors.New("bundled phone templates differ from released builds 599/600/603/604/605/606/607")
+	if a.templatesDir == "" && (available[templates.Build599Digest] == nil || available[templates.Build600Digest] == nil || available[templates.Build603Digest] == nil || available[templates.Build604Digest] == nil || available[templates.Build605Digest] == nil || available[templates.Build606Digest] == nil || available[templates.Build607Digest] == nil || available[templates.Build608Digest] == nil) {
+		return nil, nil, errors.New("bundled phone templates differ from released builds 599/600/603/604/605/606/607/608")
 	}
 	phone := &mobile.Server{Publisher: mobile.NewPrivatePublisher(a.pub, available), DataDir: filepath.Join(a.dataDir, "mobile"), Origin: a.mobileOrigin, HostURL: a.mobileHost, Templates: available, Enabled: true}
 	if strings.TrimSpace(a.mobileAllowSites) != "" {

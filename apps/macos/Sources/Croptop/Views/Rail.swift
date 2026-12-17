@@ -144,6 +144,9 @@ struct RailItemContent: View {
 
 
 private struct RailHeader: View {
+    @EnvironmentObject var model: AppModel
+    @State private var searching = false
+
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
             if let url = Bundle.module.url(forResource: "Scissors", withExtension: "png"), let image = NSImage(contentsOf: url) {
@@ -155,6 +158,17 @@ private struct RailHeader: View {
                     .accessibilityLabel("Croptop")
             }
             Spacer(minLength: 0)
+            Button { searching = true } label: {
+                Label("Search posts", systemImage: "magnifyingglass")
+                    .labelStyle(.iconOnly).font(.system(size: 17)).frame(width: 32, height: 56)
+            }
+            .buttonStyle(.plain)
+            .keyboardShortcut("f", modifiers: .command)
+            .help("Search posts (⌘F)")
+            .disabled(!model.ready || !SearchScope.canOpen(from: model.screen))
+            .sheet(isPresented: $searching) {
+                SearchView(screen: model.screen).environmentObject(model)
+            }
         }
     }
 }

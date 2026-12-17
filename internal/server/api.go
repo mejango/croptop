@@ -165,6 +165,10 @@ func (s *Server) routesAPI(mux *http.ServeMux) {
 	})
 
 	mux.HandleFunc("GET /v0/search", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Has("scope") {
+			s.search(w, r)
+			return
+		}
 		q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
 		sites, _ := s.Store.Sites()
 		hitSites, hitPosts := []*store.Site{}, []map[string]any{}

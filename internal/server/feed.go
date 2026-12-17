@@ -75,7 +75,7 @@ func (s *Server) feed(w http.ResponseWriter, r *http.Request) {
 		limit = n
 	}
 	items := []feedItem{}
-	status, err := s.walkFeed(source, ipns, func(item feedItem, _ map[string]string) {
+	status, err := s.walkFeed(source, ipns, nil, func(item feedItem, _ map[string]string) {
 		items = append(items, item)
 	})
 	if err != nil {
@@ -94,7 +94,7 @@ func (s *Server) feed(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, items)
 }
 
-func (s *Server) walkFeed(source, ipns string, visit func(feedItem, map[string]string)) (int, error) {
+func (s *Server) walkFeed(source, ipns string, index *searchScan, visit func(feedItem, map[string]string)) (int, error) {
 	if source == "owned" {
 		sites, err := s.Store.Sites()
 		if err != nil {
@@ -104,8 +104,15 @@ func (s *Server) walkFeed(source, ipns string, visit func(feedItem, map[string]s
 			if site.IsArchived() {
 				continue
 			}
+			if index != nil && index.skip(site.ID, site.Name, s.Store.ArticlesDir(site.ID)) {
+				continue
+			}
 			posts, err := s.Store.Posts(site.ID)
 			if err != nil {
+				if index != nil {
+					index.miss()
+					continue
+				}
 				return 500, fmt.Errorf("could not read posts from %s: %w", site.Name, err)
 			}
 			for _, post := range posts {
@@ -134,8 +141,16 @@ func (s *Server) walkFeed(source, ipns string, visit func(feedItem, map[string]s
 				Name     string              `json:"name"`
 				Articles []render.PublicPost `json:"articles"`
 			}
-			data, err := os.ReadFile(filepath.Join(s.Follow.SiteDir(entry.IPNS), "planet.json"))
+			path := filepath.Join(s.Follow.SiteDir(entry.IPNS), "planet.json")
+			if index != nil && index.skip(entry.IPNS, entry.Title+entry.Name+entry.MovedTo, path) {
+				continue
+			}
+			data, err := os.ReadFile(path)
 			if err != nil || json.Unmarshal(data, &pub) != nil || pub == nil {
+				if index != nil {
+					index.miss()
+					continue
+				}
 				if ipns != "" {
 					return 503, errors.New("this site's saved content is unavailable; refresh the site and try again")
 				}

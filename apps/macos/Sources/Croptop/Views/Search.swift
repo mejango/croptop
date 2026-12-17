@@ -1,0 +1,200 @@
+import SwiftUI
+
+enum SearchScope: Hashable {
+    case owned, following, all, site(String), followed(String)
+
+    init(screen: Screen) {
+        switch screen {
+        case .site(let id): self = .site(id)
+        case .followingSite(let ipns): self = .followed(ipns)
+        case .ownedFeed: self = .owned
+        default: self = .following
+        }
+    }
+
+    static func canOpen(from screen: Screen) -> Bool {
+        switch screen {
+        case .editor, .settings, .storageSettings: return false
+        default: return true
+        }
+    }
+
+    var params: [URLQueryItem] {
+        let scope: String
+        switch self {
+        case .site, .owned: scope = "owned"
+        case .followed, .following: scope = "following"
+        case .all: scope = "all"
+        }
+        var result = [URLQueryItem(name: "scope", value: scope)]
+        switch self {
+        case .site(let id), .followed(let id): result.append(URLQueryItem(name: "site", value: id))
+        default: break
+        }
+        return result
+    }
+}
+
+struct PostQuery: Hashable {
+    var scope: SearchScope
+    var text = ""
+    var offset = 0
+    var retry = 0
+
+    private static func path(_ params: [URLQueryItem]) -> String {
+        var url = URLComponents()
+        url.path = "/v0/search"
+        url.queryItems = params
+        // Go decodes literal plus signs as spaces in form-style queries.
+        return url.string!.replacingOccurrences(of: "+", with: "%2B")
+    }
+
+    var path: String {
+        Self.path(scope.params + [
+            URLQueryItem(name: "q", value: text), URLQueryItem(name: "limit", value: "50"),
+            URLQueryItem(name: "offset", value: String(offset))
+        ])
+    }
+
+    static func readerPath(_ item: FeedItem) -> String {
+        let scope = item.siteID.map(SearchScope.site) ?? .followed(item.ipns)
+        return path(scope.params + [URLQueryItem(name: "post", value: item.postID)])
+    }
+}
+
+struct SearchPage: Decodable {
+    var items: [FeedItem]
+    var total: Int
+    var incomplete: Bool
+}
+
+struct SearchView: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var focused: Bool
+    private let initial: SearchScope
+    @State private var scope: SearchScope
+    @State private var text = ""
+    @State private var offset = 0
+    @State private var page = SearchPage(items: [], total: 0, incomplete: false)
+    @State private var loading = false
+    @State private var error: String?
+    @State private var opening: FeedItem?
+    @State private var selected: FeedItem?
+    @State private var retry = 0
+
+    init(screen: Screen) {
+        initial = SearchScope(screen: screen)
+        _scope = State(initialValue: initial)
+    }
+
+    private var query: PostQuery {
+        PostQuery(scope: scope, text: text.trimmingCharacters(in: .whitespacesAndNewlines), offset: offset, retry: retry)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 14) {
+                TextField("Search posts", text: $text)
+                    .font(Theme.body(18)).textFieldStyle(.plain).focused($focused)
+                    .onChange(of: query.text) { _ in reset() }
+                Picker("Search in", selection: $scope) {
+                    switch initial {
+                    case .site, .followed: Text("This site").tag(initial)
+                    default: EmptyView()
+                    }
+                    Text("Your sites").tag(SearchScope.owned)
+                    Text("Following").tag(SearchScope.following)
+                    Text("Everything").tag(SearchScope.all)
+                }
+                .labelsHidden().fixedSize().onChange(of: scope) { _ in reset() }
+                Button("Done") { dismiss() }.buttonStyle(TextActionButtonStyle()).keyboardShortcut(.cancelAction)
+            }
+            Divider()
+            if let error {
+                HStack {
+                    Text(error)
+                    Button("Retry") { retry += 1 }
+                }
+            } else if query.text.isEmpty {
+                Text("Search titles, tags and text. Put a phrase in quotes to match it exactly.")
+            } else if loading || opening != nil {
+                LoadingTicker()
+            } else {
+                if page.incomplete { Text("Some saved posts are unavailable. Results may be incomplete.") }
+                Text(page.total == 0 ? "No matches. Try different words or a wider scope." : page.total == 1 ? "1 match" : "\(page.total) matches")
+            }
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(page.items) { item in
+                        Button { opening = item } label: {
+                            VStack(alignment: .leading, spacing: 5) {
+                                HStack {
+                                    Text(item.site).lineLimit(1)
+                                    Text(item.date.formatted(date: .abbreviated, time: .omitted))
+                                    Spacer()
+                                    Text(item.match ?? "")
+                                }.font(Theme.body(13)).foregroundColor(Theme.muted)
+                                Text(item.title.isEmpty ? "Untitled post" : item.title)
+                                    .font(Theme.bold(18)).lineLimit(1)
+                                Text(item.summary).font(Theme.body(15)).lineLimit(3)
+                            }
+                            .padding(12).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                        }.buttonStyle(.hover).disabled(opening != nil)
+                        Divider()
+                    }
+                    if !loading && !page.items.isEmpty && page.items.count < page.total {
+                        Button("Load more") { offset = page.items.count }
+                            .buttonStyle(TextActionButtonStyle()).padding(12)
+                    }
+                }
+            }.id(PostQuery(scope: scope, text: query.text))
+        }
+        .font(Theme.body(14)).padding(Theme.content).frame(width: 680, height: 520).background(Theme.paper)
+        .onAppear { focused = true }
+        .task(id: query) { [query] in await load(query) }
+        .task(id: opening) {
+            guard let opening else { return }
+            do {
+                let item = try await API.shared.searchPost(opening)
+                guard !Task.isCancelled else { return }
+                selected = item
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.error = error.localizedDescription
+            }
+            self.opening = nil
+        }
+        .sheet(item: $selected) { item in FeedPostReader(item: item).environmentObject(model) }
+        .onChange(of: model.screen) { _ in dismiss() }
+    }
+
+    private func reset() {
+        loading = false
+        opening = nil
+        offset = 0
+        page = SearchPage(items: [], total: 0, incomplete: false)
+        error = nil
+    }
+
+    private func load(_ request: PostQuery) async {
+        guard !request.text.isEmpty else { return }
+        loading = true
+        error = nil
+        do {
+            if request.offset == 0 { try await Task.sleep(nanoseconds: 180_000_000) }
+            var next = try await API.shared.search(request)
+            guard !Task.isCancelled, query == request else { return }
+            if request.offset > 0 {
+                let previous = Array(page.items.prefix(request.offset))
+                let ids = Set(previous.map(\.id))
+                next.items = previous + next.items.filter { !ids.contains($0.id) }
+            }
+            page = next
+        } catch {
+            guard !Task.isCancelled, query == request else { return }
+            self.error = error.localizedDescription
+        }
+        loading = false
+    }
+}

@@ -179,3 +179,13 @@ textarea.code[disabled] { color: var(--muted); }
 .quick-media { display: grid; gap: 8px; }
 .quick-media img, .quick-media video { max-width: 100%; max-height: 45vh; object-fit: contain; border: 2px solid var(--ink); display: block; }
 .quick-file { padding: 8px; border: 2px dashed var(--ink); }
+
+#find { background: var(--paper); display: flex; align-items: center; gap: 8px; cursor: pointer; }
+#search { width: min(95vw, 700px); color: var(--ink); border: 2px solid; max-height: 85vh; }
+#search::backdrop { background: #0005; }
+#search input { flex: 1 1 180px; min-width: 0; }
+#search select { width: auto; }
+#search .item { overflow-wrap: anywhere; min-width: 0; }
+#search .item:hover { border-color: var(--hot); }
+#search > button { margin-top: 12px; }
+#search [hidden] { display: none; }
