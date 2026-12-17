@@ -2,7 +2,13 @@
 
 A site keeps its Ed25519 IPNS address and gains one ML-DSA-65 key. The first binding relies on Ed25519 and a self-signature from the new key. Once a host or follower has saved that binding, it requires continuity with the saved key. Protect those saved records alongside the site files. A fresh client without a pin still relies on the first binding it sees.
 
-The development branch adds an [ML-DSA-65 signature over each IPNS update](ipns-pq-prototype.md) alongside the standard Ed25519 signature. The embedded follower enforces both after verifying its first co-signed update. Version 0.13.35 and ordinary IPNS readers still use classical IPNS verification. A copied binding alone cannot authenticate a destination. Direct gateway access, ENS and software updates have their own trust assumptions.
+Croptop 0.13.36 introduced an [ML-DSA-65 signature over each IPNS update](ipns-pq-prototype.md) alongside the standard Ed25519 signature. The embedded follower enforces both after verifying its first co-signed update. Version 0.13.35 and ordinary IPNS readers still use classical IPNS verification. A copied binding alone cannot authenticate a destination. Direct gateway access, ENS and software updates have their own trust assumptions.
+
+## Quantum readiness
+
+Phone [pairing v2](mobile-pairing.md) combines X25519 and ML-KEM-768 to transfer the site keys. Co-signing authenticates the destination of an update after trust is established. Content IDs let readers verify fetched bytes. They do not hide the contents or keep peers online.
+
+Since 0.13.37, the desktop can refresh both signatures on a hosted site without uploading unchanged files. A public gateway may still lag the IPFS network. A browser reading ordinary gateway pages relies on that gateway. Stock IPNS clients, wallet authorization and Sparkle use their existing verification rules. The [release manifest workflow](../release-manifests.md) is separate from site identity and starts after 0.13.37.
 
 ## Upgrade and back up
 

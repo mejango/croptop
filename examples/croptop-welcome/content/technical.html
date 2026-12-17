@@ -1,6 +1,6 @@
 <article class="ct-document">
 <h2>How Croptop works</h2>
-<p class="ct-document-subtitle">Technical overview, September 2026</p>
+<p class="ct-document-subtitle">Technical overview, December 2026</p>
 <p>Croptop is a local publishing application with an IPFS node. It turns editable site files into a published directory, distributes that directory to peers, and signs a name record that points to the current version. Reading a published site does not require the editing application.</p>
 <ol class="ct-spec-flow" aria-label="Publishing pipeline"><li><b>Source files</b><span>Your posts, pages and template.</span></li><li class="ct-spec-step">Render</li><li><b>Site directory</b><span>The finished website, as plain files.</span></li><li class="ct-spec-step">Add to IPFS</li><li><b>Content ID</b><span>A fingerprint of this exact version.</span></li><li class="ct-spec-step">Sign with the site key</li><li><b>IPNS name</b><span>Your site’s address. It always points to the current version.</span></li></ol>
 <section><h3>01 Application and node</h3>
@@ -36,6 +36,10 @@
 <p>For an update, Croptop renders and adds the site, reads the network’s current IPNS record, and chooses a sequence number above the local and network values. It signs and publishes the new mapping, then records the CID and sequence locally.</p>
 <p>The publisher checks whether another machine has moved the name to an unexpected version. In that case it marks the site as published elsewhere and asks for a sync. This helps two machines avoid repeatedly overwriting each other’s publication.</p>
 <p>Background renewals keep the current record announced. Publishing also asks gateways to fetch the new version and can push files to a configured host. These steps improve delivery, but separate caches can refresh at different times. A successful publication does not mean every gateway has already replaced every cached file.</p>
+<h4>Quantum readiness</h4>
+<p>New phone pairings combine X25519 with ML-KEM-768 to protect the transfer of your publishing keys. Published pages are public. A content ID lets a reader check the bytes of a particular version.</p>
+<p>Croptop also gives each site an ML-DSA-65 key. Starting with 0.13.36, the embedded publisher signs updates with both site keys. After the embedded reader verifies its first co-signed update, it checks both signatures and rejects older versions. A new reader still has to trust the first key binding it receives.</p>
+<p>Ordinary IPNS readers still check the Ed25519 signature alone. This protection does not extend to every IPFS connection, a browser reading a gateway, an Ethereum wallet or the Mac updater. Keeping copies online remains a separate responsibility.</p>
 </section>
 <section><h3>06 Domains and browser delivery</h3>
 <p>The IPNS name is the site’s underlying updateable address. A readable domain provides another way to reach it. ENS names can refer to IPNS through their content records; conventional domains can be connected through the site’s domain and hosting configuration.</p>
@@ -48,9 +52,9 @@
 <p>Reading through a browser gateway and following with a node are different operations. A browser visit alone does not enroll that reader as a long-term host. Following makes keeping a copy an explicit part of using the application.</p>
 </section>
 <section><h3>08 Moving between devices</h3>
-<p>A new node can adopt a published site using its address and publishing key. Croptop fetches the published directory, reconstructs editable records from its metadata, and learns the current IPNS sequence before taking over publication.</p>
+<p>A new node can adopt a published site using its address and complete publishing key backup. Croptop fetches the published directory, reconstructs editable records from its metadata, and learns the current IPNS sequence before taking over publication.</p>
 <p>Sync supports taking turns between machines. It fetches the network version and merges posts by ID, choosing the newer edit for each post, then publishes the result. It does not merge individual sentences or offer simultaneous collaborative text editing. Sync before starting edits on another machine.</p>
-<p>Back up the source and publishing key. A published directory can recover published content while a copy remains available. It cannot recover a lost private key or an unpublished draft that existed only on the lost machine.</p>
+<p>Back up the source and both publishing keys. Store the encrypted backup away from the publishing device. A published directory can recover published content while a copy remains available. It cannot recover a lost private key or an unpublished draft that existed only on the lost machine.</p>
 </section>
 <section><h3>09 Programmable posts</h3>
 <p>A post can include HTML and attached JavaScript alongside media. Those attachments travel with the published directory. Relative paths keep the post’s resources together across gateways. The template exposes a <code>window.croptop</code> runtime for widgets that need site information or supported integrations.</p>

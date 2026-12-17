@@ -1,6 +1,6 @@
 # Co-signing IPNS updates for existing Ed25519 names
 
-Development branch, 17 December 2026. The implementation below has been tested with local nodes and synthetic keys. Croptop 0.13.35 does not enforce this profile. The [upstream discussion](https://github.com/ipfs/specs/issues/448#issuecomment-7817256552) covers the initial experiment. This field is not an IPFS standard.
+Croptop shipped this extension in 0.13.36. Version 0.13.37 adds signed hosted updates for unchanged content. Production checks verified both signatures on public IPNS records and hosted copies. Version 0.13.35 does not enforce this profile. The [upstream discussion](https://github.com/ipfs/specs/issues/448#issuecomment-7817256552) covers the initial experiment. This field is not an IPFS standard.
 
 ## Original note for the IPFS specification discussion
 
