@@ -17,12 +17,13 @@ import (
 	"github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/libp2p/go-libp2p/core/routing"
+	"github.com/mejango/croptop/internal/shop"
 )
 
 const (
 	ipnsLifetime = 7200 * time.Hour
 	ipnsTTL      = time.Minute
-	ensDoH       = "https://dns.eth.limo/dns-query"
+	dnsLinkDoH   = "https://dns.eth.limo/dns-query"
 	// delegatedIPNS is the public routing v1 endpoint kubo also publishes to; many
 	// gateway resolvers read it and it clears their caches faster than the DHT.
 	delegatedIPNS = "https://delegated-ipfs.dev/routing/v1/ipns/"
@@ -188,11 +189,14 @@ func (e *Embedded) NetworkRecord(ctx context.Context, nameStr string) (*Record, 
 	return r, nil
 }
 
-// Resolve resolves one step: an ENS name through DNSLink over DoH, or an
+// Resolve resolves one step: an ENS name through Ethereum, or an
 // IPNS name through the DHT.
 func (e *Embedded) Resolve(ctx context.Context, p string) (string, error) {
+	if target, ok, err := ensPath(ctx, shop.Call, p); ok {
+		return target, err
+	}
 	name := strings.TrimPrefix(strings.TrimPrefix(p, "/ipns/"), "ipns/")
-	if strings.HasSuffix(name, ".eth") || strings.Contains(name, ".") && !strings.HasPrefix(name, "k51") {
+	if strings.Contains(name, ".") && !strings.HasPrefix(name, "k51") {
 		return resolveDNSLink(ctx, name)
 	}
 	rec, err := e.NetworkRecord(ctx, name)
@@ -203,7 +207,7 @@ func (e *Embedded) Resolve(ctx context.Context, p string) (string, error) {
 }
 
 func resolveDNSLink(ctx context.Context, name string) (string, error) {
-	r, err := doh.NewResolver(ensDoH)
+	r, err := doh.NewResolver(dnsLinkDoH)
 	if err != nil {
 		return "", err
 	}

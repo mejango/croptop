@@ -9,6 +9,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/mejango/croptop/internal/shop"
 )
 
 // decodeJSON reads the first JSON value from kubo output (some commands
@@ -86,6 +88,9 @@ func (n *Node) NamePublish(ctx context.Context, key, cid string, seq uint64) err
 
 // Resolve resolves /ipns/<name-or-ens> one step (ENS -> IPNS or IPNS -> IPFS path).
 func (n *Node) Resolve(ctx context.Context, path string) (string, error) {
+	if target, ok, err := ensPath(ctx, shop.Call, path); ok {
+		return target, err
+	}
 	var res struct {
 		Path string `json:"Path"`
 	}
