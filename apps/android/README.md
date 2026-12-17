@@ -94,3 +94,29 @@ Before a pilot release, run these physical-device checks with a configured hoste
 - Local key removal and re-import, consent suspension, low-storage failures, and the smallest supported Android version (API 26).
 
 Publication requires the app to be open. The app reports pending work and resumes through status/retry; it does not promise unattended background completion. `Published` comes only from a confirmed service operation with a post URL.
+
+### Local v2 receiver experiment
+
+The Android UI remains on v1. The JVM harness exercises the [v2 proposal](../../docs/design/mobile-pairing-v2.md) against the Go test relay on IPv4 loopback. It prints only the confirmation code and a digest of the received fixture PEM. It never installs a key. Android runtime, packaging and device checks remain open.
+
+Run from the repository root in Bash with Go, JDK 17 and Kotlin 2.1.21 on PATH. Set PAIRING_JARS to an absolute directory containing bcprov-jdk18on-1.80.jar, json-20250107.jar, junit-4.13.2.jar and hamcrest-core-1.3.jar.
+
+```bash
+set -e
+out=$(mktemp -d)
+src=apps/android/app/src
+export PAIRING_CP="$out/receiver.jar:$PAIRING_JARS/bcprov-jdk18on-1.80.jar:$PAIRING_JARS/json-20250107.jar"
+tests="$PAIRING_CP:$PAIRING_JARS/junit-4.13.2.jar:$PAIRING_JARS/hamcrest-core-1.3.jar"
+kotlinc -jvm-target 17 -include-runtime -d "$out/receiver.jar" -cp "${tests#*:}" \
+  "$src"/main/java/top/crop/mobile/{DraftStore,Protocol,PairingProtocol,HybridPairing}.kt \
+  "$src"/test/java/top/crop/mobile/{HybridReceiver,PairingProtocolTest,HybridPairingTest}.kt
+java -cp "$tests:docs/design:testdata" org.junit.runner.JUnitCore \
+  top.crop.mobile.PairingProtocolTest top.crop.mobile.HybridPairingTest
+cat > "$out/receiver" <<'SCRIPT'
+#!/bin/sh
+exec java -cp "$PAIRING_CP" top.crop.mobile.HybridReceiverKt
+SCRIPT
+chmod +x "$out/receiver"
+unset CROPTOP_TEST_SWIFT_RECEIVER
+CROPTOP_TEST_ANDROID_RECEIVER="$out/receiver" go test -race ./internal/server -run '^TestHybridPairingExchange$' -count=3 -v
+```
