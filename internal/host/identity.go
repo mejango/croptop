@@ -104,10 +104,67 @@ func authorized(name, domain string, msg, sig, binding, pq []byte) bool {
 	return siteidentity.Verify(name, binding, domain, auth, pq) == nil
 }
 
+// Unbound routing peers can only validate the standard IPNS signature.
+// Keep classical records readable, but never ignore a present co-signature.
+func validateUpdate(name string, binding, raw []byte) error {
+	if len(binding) > 0 && ipfs.HasIPNSProof(raw) {
+		_, err := ipfs.VerifyExperimentalIPNS(name, binding, raw, ipfs.PQHead{})
+		return err
+	}
+	return ipfs.ValidateRecord(name, raw)
+}
+
+// Recheck persisted records against the current binding after restart or rebind.
+func (e Entry) hostedRecord() []byte {
+	if len(e.Record) > 0 && len(e.Binding) > 0 && checkHead(e.IPNS, e.CID, e.Sequence, e.Binding, e.Record) != nil {
+		return nil
+	}
+	return e.Record
+}
+
+// Registry keys use the canonical spelling, even for routing requests
+// addressed with an alternate IPNS encoding.
+func (h *Host) routingEntry(name string) Entry {
+	if n, err := ipns.NameFromString(name); err == nil {
+		name = n.String()
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.current(name)
+}
+
+func recordExpiry(raw []byte) time.Time {
+	if r, err := ipns.UnmarshalRecord(raw); err == nil {
+		t, _ := r.Validity()
+		return t
+	}
+	return time.Time{}
+}
+
+// A routing PUT can refresh a hosted record, never publish a different head.
+// Save only a strictly later expiry so a replay cannot shorten the lease.
+func (h *Host) refreshRecord(e Entry, raw []byte) error {
+	if len(e.Binding) == 0 || e.CID == "" || !ipfs.HasIPNSProof(raw) || bytes.Equal(e.Record, raw) {
+		return nil
+	}
+	root, seq, err := signedMirrorHead(raw)
+	if err != nil || root != e.CID || seq != e.Sequence {
+		return nil
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	current := h.current(e.IPNS)
+	if current.CID != root || current.Sequence != seq || !bytes.Equal(current.Binding, e.Binding) || !recordExpiry(raw).After(recordExpiry(current.Record)) {
+		return nil
+	}
+	current.Record = raw
+	return h.save(current)
+}
+
 // A routing record is optional. If relayed, it must describe exactly the
 // head authorized by both keys, even when a valid older record is available.
-func checkHead(name, cid string, seq uint64, raw []byte) error {
-	if err := ipfs.ValidateRecord(name, raw); err != nil {
+func checkHead(name, cid string, seq uint64, binding, raw []byte) error {
+	if err := validateUpdate(name, binding, raw); err != nil {
 		return errors.New("invalid mirror record")
 	}
 	root, n, err := signedMirrorHead(raw)
@@ -244,8 +301,14 @@ func (h *Host) commitLocked(name, cid string, seq uint64, parent string, rec []b
 		}
 		e.Succession, e.MovedTo = proof.succession, move.To
 	}
-	if len(proof.binding) > 0 && (e.CID != cid || e.Sequence != seq) {
-		e.Record = nil
+	if len(proof.binding) > 0 {
+		if e.CID != cid || e.Sequence != seq || !siteidentity.SameBinding(name, proof.binding, e.Binding) {
+			e.Record = nil
+		} else if len(rec) > 0 && !bytes.Equal(e.Record, rec) && ipfs.HasIPNSProof(e.Record) {
+			if !ipfs.HasIPNSProof(rec) || recordExpiry(rec).Before(recordExpiry(e.Record)) {
+				return "", 409, errors.New("cannot downgrade co-signed record")
+			}
+		}
 	}
 	e.Binding = proof.binding
 	e.CID, e.Sequence, e.Updated = cid, seq, time.Now()

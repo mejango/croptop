@@ -3,8 +3,11 @@ package host
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -14,8 +17,49 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ipfs/boxo/ipns"
+	"github.com/ipfs/boxo/path"
+	"github.com/ipfs/go-cid"
+	"github.com/libp2p/go-libp2p/core/crypto"
+	"github.com/mejango/croptop/internal/ipfs"
 	"github.com/mejango/croptop/internal/siteidentity"
 )
+
+// Generate a valid classical record with either no extension or a broken
+// extension. Both pass stock IPNS verification.
+func classicalUpdate(t *testing.T, k *ipfs.Keystore, key, root string, seq uint64, broken bool) []byte {
+	t.Helper()
+	export, err := k.ExportPEM(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, _ := pem.Decode(export)
+	ed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sk, err := crypto.UnmarshalEd25519PrivateKey(ed.(ed25519.PrivateKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := cid.Decode(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta := map[string]any{}
+	if broken {
+		meta["_ipnsMLDSA65v1"] = []byte("invalid")
+	}
+	rec, err := ipns.NewRecord(sk, path.FromCid(id), seq, time.Now().Add(24*time.Hour), time.Minute, ipns.WithV1Compatibility(false), ipns.WithMetadata(meta))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := ipns.MarshalRecord(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
 
 func TestBoundHost(t *testing.T) {
 	const domain = "crop.test"
@@ -165,8 +209,49 @@ func TestBoundHost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.Header.Set("X-Croptop-Record", base64.StdEncoding.EncodeToString(rec))
-	send(r, 200)
+	root := r.Header.Get("X-Croptop-Cid")
+	if !ipfs.HasIPNSProof(rec) {
+		t.Fatal("missing co-signature")
+	}
+	route := "/routing/v1/ipns/" + name
+	put := func(raw []byte, status int) {
+		t.Helper()
+		send(httptest.NewRequest("PUT", route, bytes.NewReader(raw)), status)
+	}
+	pushRecord := func(raw []byte, status int) {
+		t.Helper()
+		req := push(1, binding, nil)
+		req.Header.Set("X-Croptop-Record", base64.StdEncoding.EncodeToString(raw))
+		send(req, status)
+	}
+	malformed := classicalUpdate(t, keys, "old", root, 1, true)
+	if !ipfs.HasIPNSProof(malformed) || ipfs.ValidateRecord(name, malformed) != nil {
+		t.Fatal("invalid classical test fixture")
+	}
+	put(malformed, 400)
+	pushRecord(malformed, 403)
+	legacy := classicalUpdate(t, keys, "old", root, 1, false)
+	pushRecord(legacy, 200)
+	pushRecord(rec, 200)
+	renewed, err := siteNode.SignRecord("old", root, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	put(renewed, 200)
+	put(rec, 200)
+	put(legacy, 200)
+	pushRecord(legacy, 409)
+	pushRecord(rec, 409)
+	if !bytes.Equal(get(route, 200).Body.Bytes(), renewed) {
+		t.Fatal("lost co-signed renewal")
+	}
+	reload := &Host{Domain: domain, Engine: offline(t), DataDir: h.DataDir}
+	if err := reload.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(reload.current(name).Record, renewed) {
+		t.Fatal("lost renewal on restart")
+	}
 	r = push(2, binding, nil)
 	r.Header.Set("X-Croptop-Record", base64.StdEncoding.EncodeToString(rec))
 	send(r, 403)

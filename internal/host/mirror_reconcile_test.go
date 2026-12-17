@@ -191,6 +191,26 @@ func TestBoundMirrorRenewalAndRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	valid := rec
+	rec = classicalUpdate(t, keys, "bound", cid, 7, true)
+	if attempt() == nil {
+		t.Fatal("malformed co-signature accepted for renewal")
+	}
+	rec = valid
+	if err := attempt(); err != nil {
+		t.Fatal(err)
+	}
+	bad := *h.mirrorJobs[name]
+	bad.Record = classicalUpdate(t, keys, "bound", cid, 7, true)
+	if err := h.saveMirror(&bad); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if h.mirrorJobs[name] != nil {
+		t.Fatal("recovered invalid signed record")
+	}
 	if err := attempt(); err != nil {
 		t.Fatal(err)
 	}

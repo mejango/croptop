@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/ipfs/boxo/gateway"
+	"github.com/ipfs/boxo/ipns"
 
 	"github.com/mejango/croptop/internal/ipfs"
 	"github.com/mejango/croptop/internal/siteidentity"
@@ -203,8 +204,8 @@ func (h *Host) reannounce(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		if len(e.Record) > 0 {
-			if err := h.Engine.PutRecord(ctx, e.IPNS, e.Record); err != nil {
+		if rec := e.hostedRecord(); len(rec) > 0 {
+			if err := h.Engine.PutRecord(ctx, e.IPNS, rec); err != nil {
 				h.log("reannounce %s: %v", e.IPNS, err)
 			}
 		}
@@ -566,12 +567,8 @@ func (h *Host) serveRouting(w http.ResponseWriter, r *http.Request, name string)
 	}
 	switch r.Method {
 	case http.MethodGet, http.MethodHead:
-		h.mu.Lock()
-		var rec []byte
-		if e := h.reg.Keys[name]; e != nil {
-			rec = e.Record
-		}
-		h.mu.Unlock()
+		e := h.routingEntry(name)
+		rec := e.hostedRecord()
 		if len(rec) == 0 {
 			slots := h.lookupSlots // the release must go back to the channel the slot came from
 			select {
@@ -590,7 +587,7 @@ func (h *Host) serveRouting(w http.ResponseWriter, r *http.Request, name string)
 				defer cancel()
 				return h.Engine.GetRecord(ctx, name)
 			}()
-			if err != nil {
+			if err != nil || (len(e.Binding) > 0 && validateUpdate(e.IPNS, e.Binding, rec) != nil) {
 				http.Error(w, "not found", 404)
 				return
 			}
@@ -599,12 +596,13 @@ func (h *Host) serveRouting(w http.ResponseWriter, r *http.Request, name string)
 		w.Header().Set("Cache-Control", "public, max-age=60")
 		w.Write(rec)
 	case http.MethodPut:
-		b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 10<<10))
+		b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, int64(ipns.MaxRecordSize)))
 		if err != nil {
 			http.Error(w, "record too large", 413)
 			return
 		}
-		if err := ipfs.ValidateRecord(name, b); err != nil {
+		e := h.routingEntry(name)
+		if err := validateUpdate(e.IPNS, e.Binding, b); err != nil {
 			http.Error(w, "invalid record: "+err.Error(), 400)
 			return
 		}
@@ -616,7 +614,12 @@ func (h *Host) serveRouting(w http.ResponseWriter, r *http.Request, name string)
 			http.Error(w, "busy", 429)
 			return
 		}
-		h.reconcileRenewal(r.Header.Get("X-Croptop-Mirror-Origin"), name, b)
+		if err := h.refreshRecord(e, b); err != nil {
+			<-slots
+			http.Error(w, "unable to persist renewal", 500)
+			return
+		}
+		h.reconcileRenewal(r.Header.Get("X-Croptop-Mirror-Origin"), e.IPNS, b)
 		go func() { // a DHT put takes seconds; the caller does not wait for it
 			defer func() { <-slots }()
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -728,7 +731,7 @@ func (h *Host) authorizePush(w http.ResponseWriter, r *http.Request) (string, st
 	var rec []byte
 	if b64 := r.Header.Get("X-Croptop-Record"); b64 != "" {
 		rec, err = base64.StdEncoding.DecodeString(b64)
-		if len(proof.binding) > 0 && (err != nil || checkHead(ipnsName, c, seq, rec) != nil) {
+		if len(proof.binding) > 0 && (err != nil || checkHead(ipnsName, c, seq, proof.binding, rec) != nil) {
 			http.Error(w, "record does not match authorized head", 403)
 			return "", "", 0, nil, pushProof{}, false
 		}

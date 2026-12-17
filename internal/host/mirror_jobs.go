@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ipfs/boxo/ipns"
 	"github.com/ipfs/go-cid"
 	"github.com/mejango/croptop/internal/atomicfile"
 )
@@ -78,7 +79,11 @@ func (h *Host) loadMirrors() error {
 		if h.mirrorFile(j.IPNS) != path || !cidRe.MatchString(j.CID) {
 			return fmt.Errorf("invalid mirror job %s", f.Name())
 		}
-		if !h.canonicalMirrorBase(j.CID, j.Base, j.SigningHost) || time.Since(j.Created) >= maxMirrorAge || conflict(h.reg.Keys[j.IPNS], j.Sequence, j.CID, "") != "" || h.mirrored(j) {
+		invalidRecord := len(j.Record) > 0 && checkHead(j.IPNS, j.CID, j.Sequence, j.Binding, j.Record) != nil
+		if invalidRecord {
+			h.log("discarding mirror with invalid signed record for %s", j.IPNS)
+		}
+		if invalidRecord || !h.canonicalMirrorBase(j.CID, j.Base, j.SigningHost) || time.Since(j.Created) >= maxMirrorAge || conflict(h.reg.Keys[j.IPNS], j.Sequence, j.CID, "") != "" || h.mirrored(j) {
 			if err := os.Remove(path); err != nil {
 				return err
 			}
@@ -134,7 +139,7 @@ func (h *Host) enqueueMirror(j *mirrorJob) (int, error) {
 	if err != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
 		return 400, errors.New("invalid mirror source")
 	}
-	if len(j.Files) > 100_000 || len(j.Record) > 10<<10 {
+	if len(j.Files) > 100_000 || len(j.Record) > ipns.MaxRecordSize {
 		return 400, errors.New("mirror inventory or record too large")
 	}
 	for i, rel := range j.Files {
@@ -145,7 +150,7 @@ func (h *Host) enqueueMirror(j *mirrorJob) (int, error) {
 		j.Files[i] = rel
 	}
 	if len(j.Record) > 0 {
-		if err := checkHead(j.IPNS, j.CID, j.Sequence, j.Record); err != nil {
+		if err := checkHead(j.IPNS, j.CID, j.Sequence, j.Binding, j.Record); err != nil {
 			return 400, err
 		}
 	}
