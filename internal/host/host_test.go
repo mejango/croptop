@@ -621,7 +621,7 @@ func TestVersionMustBeACID(t *testing.T) {
 			}
 		}
 		// mirror, which pull hands the version to, refuses it for any other caller
-		if err := h.mirror(ctx, ipnsName, "../../../escape", 1, nil, files.URL+"/", []string{"planet.json"}); err == nil {
+		if err := h.mirror(ctx, ipnsName, "../../../escape", 1, nil, files.URL+"/", []string{"planet.json"}, pushProof{}); err == nil {
 			t.Error("mirror took a version that is not a CID")
 		}
 		if n := fetched.Load(); n != 0 {

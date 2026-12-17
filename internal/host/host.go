@@ -24,6 +24,7 @@ import (
 	"github.com/ipfs/boxo/gateway"
 
 	"github.com/mejango/croptop/internal/ipfs"
+	"github.com/mejango/croptop/internal/siteidentity"
 )
 
 const (
@@ -37,12 +38,18 @@ var errManifestTooLarge = errors.New("manifest too large")
 
 // Entry is what the host knows about one site key.
 type Entry struct {
-	IPNS     string    `json:"ipns"`
-	CID      string    `json:"cid"`
-	Sequence uint64    `json:"sequence"`
-	Record   []byte    `json:"record,omitempty"` // the site's signed IPNS record
-	Name     string    `json:"name,omitempty"`   // claimed free name, if any
-	Updated  time.Time `json:"updated"`
+	Binding      []byte    `json:"binding,omitempty"`
+	Bound        bool      `json:"bound,omitempty"`
+	ClaimTime    int64     `json:"claimTime,omitempty"`
+	Succession   []byte    `json:"succession,omitempty"`
+	MovedTo      string    `json:"movedTo,omitempty"`
+	MoveConflict bool      `json:"moveConflict,omitempty"`
+	IPNS         string    `json:"ipns"`
+	CID          string    `json:"cid"`
+	Sequence     uint64    `json:"sequence"`
+	Record       []byte    `json:"record,omitempty"` // the site's signed IPNS record
+	Name         string    `json:"name,omitempty"`   // claimed free name, if any
+	Updated      time.Time `json:"updated"`
 }
 
 type registry struct {
@@ -123,6 +130,8 @@ func (h *Host) Start() error {
 		if err := json.Unmarshal(b, &h.reg); err != nil {
 			return fmt.Errorf("registry: %w", err)
 		}
+	} else if !os.IsNotExist(err) {
+		return err
 	}
 	if h.reg.Names == nil {
 		h.reg.Names = map[string]string{}
@@ -153,14 +162,6 @@ func (h *Host) Start() error {
 		}
 	}
 	return nil
-}
-
-func (h *Host) save() error {
-	if err := os.MkdirAll(filepath.Dir(h.file()), 0o755); err != nil {
-		return err
-	}
-	b, _ := json.MarshalIndent(h.reg, "", "  ")
-	return os.WriteFile(h.file(), b, 0o644)
 }
 
 // Run re-announces every pushed record and root until ctx ends: the host is
@@ -269,6 +270,9 @@ func (h *Host) serveBare(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "no site named "+html.EscapeString(name)+" here", 404)
 			return
 		}
+		if h.redirectMove(w, r, ipns, rest) {
+			return
+		}
 		if rest == "" && !strings.HasSuffix(p, "/") {
 			http.Redirect(w, r, "/"+name+"/", 301)
 			return
@@ -285,6 +289,9 @@ func (h *Host) serveLabel(w http.ResponseWriter, r *http.Request, label string) 
 	case strings.HasPrefix(label, "bafy") || strings.HasPrefix(label, "qm"):
 		c = label
 	case strings.HasPrefix(label, "k51") || strings.HasPrefix(label, "k2k4"):
+		if h.redirectMove(w, r, label, r.URL.Path) {
+			return
+		}
 		c, err = h.resolveKey(r.Context(), label)
 	default:
 		c, err = h.resolveENS(r.Context(), label+".eth")
@@ -314,6 +321,9 @@ func (h *Host) servePath(w http.ResponseWriter, r *http.Request, p string) {
 	if kind == "ipfs" {
 		c = label
 	} else {
+		if h.redirectMove(w, r, label, sub) {
+			return
+		}
 		c, err = h.resolveRootLike(r.Context(), label)
 	}
 	if err != nil || c == "" {
@@ -331,6 +341,8 @@ func (h *Host) servePath(w http.ResponseWriter, r *http.Request, p string) {
 func (h *Host) resolveRootLike(ctx context.Context, what string) (string, error) {
 	what = strings.ToLower(strings.TrimSpace(what))
 	switch {
+	case strings.HasSuffix(strings.TrimRight(what, "."), ".eth"):
+		return h.resolveENS(ctx, what)
 	case strings.HasPrefix(what, "bafy") || strings.HasPrefix(what, "qm"):
 		return what, nil
 	case strings.HasPrefix(what, "k51") || strings.HasPrefix(what, "k2k4"):
@@ -358,7 +370,7 @@ func (h *Host) resolveKey(ctx context.Context, ipnsName string) (string, error) 
 	return h.resolveCached(ctx, "/ipns/"+ipnsName)
 }
 
-// resolveENS follows DNSLink for name.eth, then the IPNS name it points at.
+// resolveENS follows Ethereum contenthash for name.eth, then the IPNS name it points at.
 func (h *Host) resolveENS(ctx context.Context, ens string) (string, error) {
 	target, err := h.resolveCached(ctx, "/ipns/"+ens)
 	if err != nil {
@@ -370,7 +382,7 @@ func (h *Host) resolveENS(ctx context.Context, ens string) (string, error) {
 	case strings.HasPrefix(target, "/ipns/"):
 		return h.resolveKey(ctx, strings.TrimPrefix(target, "/ipns/"))
 	}
-	return "", fmt.Errorf("unexpected dnslink %q", target)
+	return "", fmt.Errorf("unexpected ENS target %q", target)
 }
 
 // resolveCached resolves one step with the engine and remembers it briefly.
@@ -385,13 +397,13 @@ func (h *Host) resolveCached(ctx context.Context, p string) (string, error) {
 	defer cancel()
 	v, err := h.Engine.Resolve(rctx, p)
 	if err != nil {
-		if ok { // stale beats nothing
+		if ok && !strings.HasSuffix(strings.TrimRight(strings.ToLower(p), "."), ".eth") { // retain stale IPNS only
 			return c.cid, nil
 		}
 		return "", err
 	}
 	v = strings.TrimSuffix(v, "/")
-	if strings.HasPrefix(p, "/ipns/k") {
+	if strings.HasPrefix(p, "/ipns/k") && !strings.Contains(p, ".") {
 		v = strings.TrimPrefix(v, "/ipfs/")
 	}
 	h.mu.Lock()
@@ -444,6 +456,8 @@ func (h *Host) serveDirectory(w http.ResponseWriter, r *http.Request) {
 func (h *Host) serveAPI(w http.ResponseWriter, r *http.Request) {
 	p := strings.TrimPrefix(r.URL.Path, "/v0/host/")
 	switch {
+	case strings.HasPrefix(p, "ens/") && r.Method == "GET":
+		h.serveENS(w, r, strings.TrimPrefix(p, "ens/"))
 	case p == "health":
 		// plain "ok" for probes; peer id and addresses for operators
 		if r.URL.Query().Get("peer") == "" {
@@ -480,13 +494,13 @@ func (h *Host) serveAPI(w http.ResponseWriter, r *http.Request) {
 		h.mu.Unlock()
 		h.entry(w, e)
 	case strings.HasPrefix(p, "keys/") && r.Method == "GET":
-		h.mu.Lock()
-		e := h.reg.Keys[strings.TrimPrefix(p, "keys/")]
-		var pub Entry
-		if e != nil {
-			pub = *e
-			pub.Record = nil
+		id, kind, found := strings.Cut(strings.TrimPrefix(p, "keys/"), "/")
+		if found {
+			h.statement(w, id, kind)
+			return
 		}
+		h.mu.Lock()
+		e := h.reg.Keys[id]
 		h.mu.Unlock()
 		if e == nil {
 			http.Error(w, "not found", 404)
@@ -498,7 +512,8 @@ func (h *Host) serveAPI(w http.ResponseWriter, r *http.Request) {
 			Entry
 			AcceptsParent   bool `json:"acceptsParent"`
 			AcceptsManifest bool `json:"acceptsManifest"`
-		}{pub, true, true})
+			AcceptsBinding  bool `json:"acceptsBinding"`
+		}{e.public(), true, true, true})
 	case strings.HasPrefix(p, "versions/") && strings.HasSuffix(p, "/files") && r.Method == "GET":
 		// what an unfinished push of this version left here, so its retry
 		// sends only the rest
@@ -602,8 +617,7 @@ func (h *Host) entry(w http.ResponseWriter, e *Entry) {
 		http.Error(w, "not found", 404)
 		return
 	}
-	pub := *e
-	pub.Record = nil
+	pub := e.public()
 	writeJSON(w, 200, pub)
 }
 
@@ -629,9 +643,11 @@ func fresh(t int64) bool { return FreshTimestamp(t) }
 func (h *Host) claim(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Name, IPNS, Sig string
+		Binding         []byte `json:"binding"`
+		SigMLDSA        []byte `json:"sig_mldsa"`
 		Time            int64
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32768)).Decode(&in); err != nil {
 		http.Error(w, err.Error(), 400)
 		return
 	}
@@ -640,9 +656,9 @@ func (h *Host) claim(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "that name cannot be claimed", 400)
 		return
 	}
-	sig, _ := base64.StdEncoding.DecodeString(in.Sig)
+	sig, err := base64.StdEncoding.DecodeString(in.Sig)
 	// signed over the hostname the client addressed, which is the domain in production
-	if !fresh(in.Time) || !ipfs.VerifyIPNS(in.IPNS, ClaimMessage(h.signingHost(r), in.Name, in.IPNS, in.Time), sig) {
+	if err != nil || !fresh(in.Time) || !authorized(in.IPNS, siteidentity.ClaimDomain, ClaimMessage(h.signingHost(r), in.Name, in.IPNS, in.Time), sig, in.Binding, in.SigMLDSA) {
 		http.Error(w, "bad signature", 403)
 		return
 	}
@@ -652,50 +668,64 @@ func (h *Host) claim(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "that name is taken", 409)
 		return
 	}
-	e := h.reg.Keys[in.IPNS]
-	if e == nil {
-		e = &Entry{IPNS: in.IPNS}
-		h.reg.Keys[in.IPNS] = e
+	e := h.current(in.IPNS)
+	if e.MovedTo != "" || siteidentity.CheckBinding(in.IPNS, e.Binding, in.Binding) != nil {
+		http.Error(w, "identity mismatch", 403)
+		return
 	}
-	if e.Name != "" && e.Name != in.Name {
-		delete(h.reg.Names, e.Name) // one name per key: renaming releases the old one
+	if len(in.Binding) > 0 {
+		if e.ClaimTime > in.Time || (e.ClaimTime == in.Time && e.Name != in.Name) {
+			http.Error(w, "stale claim", 409)
+			return
+		}
+		e.ClaimTime = in.Time
+		e.Binding = in.Binding
 	}
-	e.Name = in.Name
-	e.Updated = time.Now()
-	h.reg.Names[in.Name] = in.IPNS
-	if err := h.save(); err != nil {
+	e.Name, e.Updated = in.Name, time.Now()
+	if err := h.save(e); err != nil {
 		http.Error(w, err.Error(), 500)
 		return
 	}
 	h.log("%s claimed by %s", in.Name, in.IPNS)
-	pub := *e
-	pub.Record = nil
+	pub := e.public()
 	writeJSON(w, 200, pub)
 }
 
 // Both direct uploads and mirrored pulls use the publisher's push proof.
-func (h *Host) authorizePush(w http.ResponseWriter, r *http.Request) (string, string, uint64, []byte, bool) {
+func (h *Host) authorizePush(w http.ResponseWriter, r *http.Request) (string, string, uint64, []byte, pushProof, bool) {
 	ipnsName, c := r.Header.Get("X-Croptop-Ipns"), r.Header.Get("X-Croptop-Cid")
-	seq, _ := strconv.ParseUint(r.Header.Get("X-Croptop-Seq"), 10, 64)
+	seq, seqErr := strconv.ParseUint(r.Header.Get("X-Croptop-Seq"), 10, 64)
 	t, _ := strconv.ParseInt(r.Header.Get("X-Croptop-Time"), 10, 64)
-	sig, _ := base64.StdEncoding.DecodeString(r.Header.Get("X-Croptop-Sig"))
+	sig, sigErr := base64.StdEncoding.DecodeString(r.Header.Get("X-Croptop-Sig"))
 	if !cidRe.MatchString(c) {
 		http.Error(w, "bad cid", 400)
-		return "", "", 0, nil, false
+		return "", "", 0, nil, pushProof{}, false
 	}
-	if !fresh(t) || !ipfs.VerifyIPNS(ipnsName, PushMessage(h.signingHost(r), ipnsName, c, seq, t), sig) {
+	proof, pqsig, err := readProof(r)
+	if seqErr != nil || sigErr != nil || err != nil || !fresh(t) || !authorized(ipnsName, siteidentity.PushDomain, PushMessage(h.signingHost(r), ipnsName, c, seq, t), sig, proof.binding, pqsig) {
 		http.Error(w, "bad signature", 403)
-		return "", "", 0, nil, false
+		return "", "", 0, nil, pushProof{}, false
 	}
 	var rec []byte
 	if b64 := r.Header.Get("X-Croptop-Record"); b64 != "" {
-		rec, _ = base64.StdEncoding.DecodeString(b64)
+		rec, err = base64.StdEncoding.DecodeString(b64)
+		if len(proof.binding) > 0 && (err != nil || !matchesHead(ipnsName, c, seq, rec)) {
+			http.Error(w, "record does not match authorized head", 403)
+			return "", "", 0, nil, pushProof{}, false
+		}
 	}
-	return ipnsName, c, seq, rec, true
+	h.mu.Lock()
+	_, err = h.checkProof(h.current(ipnsName), proof, c, seq)
+	h.mu.Unlock()
+	if err != nil {
+		http.Error(w, err.Error(), 409)
+		return "", "", 0, nil, pushProof{}, false
+	}
+	return ipnsName, c, seq, rec, proof, true
 }
 
 func (h *Host) push(w http.ResponseWriter, r *http.Request) {
-	ipnsName, c, seq, rec, ok := h.authorizePush(w, r)
+	ipnsName, c, seq, rec, proof, ok := h.authorizePush(w, r)
 	if !ok {
 		return
 	}
@@ -819,25 +849,9 @@ func (h *Host) push(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	h.mu.Lock()
-	if msg := conflict(h.reg.Keys[ipnsName], seq, c, parent); msg != "" {
-		h.mu.Unlock()
-		http.Error(w, msg, 409)
-		return
-	}
-	e := h.reg.Keys[ipnsName]
-	if e == nil {
-		e = &Entry{IPNS: ipnsName}
-		h.reg.Keys[ipnsName] = e
-	}
-	e.CID, e.Sequence, e.Updated = c, seq, time.Now()
-	if len(rec) > 0 {
-		e.Record = rec
-	}
-	err = h.save()
-	h.mu.Unlock()
+	name, status, err := h.commit(cctx, ipnsName, c, seq, parent, rec, proof)
 	if err != nil {
-		http.Error(w, err.Error(), 500)
+		http.Error(w, err.Error(), status)
 		return
 	}
 	h.log("push %s: %d blocks, sequence %d -> %s", ipnsName, n, seq, c)
@@ -851,7 +865,7 @@ func (h *Host) push(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}()
-	writeJSON(w, 200, map[string]any{"cid": c, "sequence": seq, "blocks": n, "name": e.Name})
+	writeJSON(w, 200, map[string]any{"cid": c, "sequence": seq, "blocks": n, "name": name})
 }
 
 // conflict says why a push of c at seq cannot replace e, or "". A push with a
@@ -998,7 +1012,7 @@ func saveChunk(r *http.Request, stage, rel string) error {
 // background; the root must hash to the cid, with missing blocks fetched
 // from the network as a last resort.
 func (h *Host) pull(w http.ResponseWriter, r *http.Request) {
-	ipnsName, c, seq, rec, ok := h.authorizePush(w, r)
+	ipnsName, c, seq, rec, proof, ok := h.authorizePush(w, r)
 	if !ok {
 		return
 	}
@@ -1021,13 +1035,13 @@ func (h *Host) pull(w http.ResponseWriter, r *http.Request) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 		defer cancel()
-		if err := h.mirror(ctx, ipnsName, c, seq, rec, in.Base, in.Files); err != nil {
+		if err := h.mirror(ctx, ipnsName, c, seq, rec, in.Base, in.Files, proof); err != nil {
 			h.log("pull %s: %v", c, err)
 		}
 	}()
 }
 
-func (h *Host) mirror(ctx context.Context, ipnsName, c string, seq uint64, rec []byte, base string, files []string) error {
+func (h *Host) mirror(ctx context.Context, ipnsName, c string, seq uint64, rec []byte, base string, files []string, proof pushProof) error {
 	if !cidRe.MatchString(c) {
 		return fmt.Errorf("bad cid %q", c)
 	}
@@ -1078,21 +1092,7 @@ func (h *Host) mirror(ctx context.Context, ipnsName, c string, seq uint64, rec [
 		}
 		os.RemoveAll(filepath.Join(stage, "..", c+".fetch"))
 	}
-	h.mu.Lock()
-	e := h.reg.Keys[ipnsName]
-	if e == nil {
-		e = &Entry{IPNS: ipnsName}
-		h.reg.Keys[ipnsName] = e
-	}
-	if seq >= e.Sequence {
-		e.CID, e.Sequence, e.Updated = c, seq, time.Now()
-		if len(rec) > 0 {
-			e.Record = rec
-		}
-	}
-	err = h.save()
-	h.mu.Unlock()
-	if err != nil {
+	if _, _, err := h.commit(ctx, ipnsName, c, seq, "", rec, proof); err != nil {
 		return err
 	}
 	h.log("mirrored %s: %d files, sequence %d -> %s", ipnsName, len(files), seq, c)

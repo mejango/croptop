@@ -1,0 +1,291 @@
+package host
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/ipfs/boxo/ipns"
+
+	"github.com/mejango/croptop/internal/ipfs"
+	"github.com/mejango/croptop/internal/siteidentity"
+)
+
+// Entries are immutable once installed. Publish memory and the durable pins
+// together, only after the full registry has reached disk. Caller holds h.mu.
+func (h *Host) save(entries ...Entry) error {
+	next := registry{Keys: maps.Clone(h.reg.Keys), Names: maps.Clone(h.reg.Names)}
+	for _, e := range entries {
+		if old := next.Keys[e.IPNS]; old != nil && old.Name != "" && old.Name != e.Name {
+			delete(next.Names, old.Name)
+		}
+		if e.Name != "" {
+			next.Names[e.Name] = e.IPNS
+		}
+		next.Keys[e.IPNS] = &e
+	}
+	dir := filepath.Dir(h.file())
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, ".registry-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	if err = json.NewEncoder(f).Encode(next); err == nil {
+		err = f.Sync()
+	}
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	if err = os.Rename(f.Name(), h.file()); err != nil {
+		return err
+	}
+	h.reg = next
+	return nil
+}
+
+func (h *Host) current(name string) Entry {
+	if e := h.reg.Keys[name]; e != nil {
+		return *e
+	}
+	return Entry{IPNS: name}
+}
+
+func (e Entry) public() Entry {
+	e.Bound = len(e.Binding) > 0
+	e.Record, e.Binding, e.Succession = nil, nil, nil
+	e.ClaimTime = 0
+	return e
+}
+
+func (h *Host) statement(w http.ResponseWriter, name, kind string) {
+	h.mu.Lock()
+	e := h.current(name)
+	h.mu.Unlock()
+	var b []byte
+	switch kind {
+	case "binding":
+		b = e.Binding
+	case "succession":
+		if e.MoveConflict {
+			http.Error(w, "conflicting successions", 409)
+			return
+		}
+		b = e.Succession
+	}
+	if len(b) == 0 {
+		http.Error(w, "not found", 404)
+		return
+	}
+	w.Header().Set("Content-Type", "application/cbor")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Write(b)
+}
+
+// Verify both signatures over the binding-specific authorization before
+// accepting any parts. Compare to the current pin again under the commit lock.
+func authorized(name, domain string, msg, sig, binding, pq []byte) bool {
+	// A key must have a single registry entry across all its encodings.
+	if len(name) > 128 {
+		return false
+	}
+	key, err := ipns.NameFromString(name)
+	if err != nil || key.String() != name {
+		return false
+	}
+	auth := siteidentity.Authorization(binding, msg)
+	if !ipfs.VerifyIPNS(name, auth, sig) {
+		return false
+	}
+	if len(binding) == 0 && len(pq) == 0 {
+		return true
+	}
+	return siteidentity.Verify(name, binding, domain, auth, pq) == nil
+}
+
+// A routing record is optional. If relayed, it must describe exactly the
+// head authorized by both keys, even when a valid older record is available.
+func matchesHead(name, cid string, seq uint64, raw []byte) bool {
+	if ipfs.ValidateRecord(name, raw) != nil {
+		return false
+	}
+	rec, err := ipns.UnmarshalRecord(raw)
+	if err != nil {
+		return false
+	}
+	n, err := rec.Sequence()
+	if err != nil || n != seq {
+		return false
+	}
+	v, err := rec.Value()
+	return err == nil && v.String() == "/ipfs/"+cid
+}
+
+// Accept alternate signatures for the same statement, but no transition
+// during a move. A rebind is only valid in one direction.
+func sameBinding(name string, a, b []byte) bool {
+	return bytes.Equal(a, b) || (siteidentity.CheckBinding(name, a, b) == nil && siteidentity.CheckBinding(name, b, a) == nil)
+}
+
+type pushProof struct{ binding, succession []byte }
+
+func readProof(r *http.Request) (pushProof, []byte, error) {
+	var proof pushProof
+	var sig []byte
+	for k, dest := range map[string]*[]byte{"Binding": &proof.binding, "Sig-MLDSA": &sig, "Succession": &proof.succession} {
+		values := r.Header.Values("X-Croptop-" + k)
+		if len(values) == 0 {
+			continue
+		}
+		if len(values) != 1 || values[0] == "" || len(values[0]) > 32768 {
+			return proof, nil, errors.New("invalid proof header")
+		}
+		b, err := base64.StdEncoding.DecodeString(values[0])
+		if err != nil || base64.StdEncoding.EncodeToString(b) != values[0] {
+			return proof, nil, errors.New("invalid proof encoding")
+		}
+		*dest = b
+	}
+	return proof, sig, nil
+}
+
+// Caller holds h.mu. A second independently verified move to another
+// successor cannot replace the first, even after a restart.
+func (h *Host) checkProof(e Entry, proof pushProof, cid string, seq uint64) (*siteidentity.Succession, error) {
+	if err := siteidentity.CheckBinding(e.IPNS, e.Binding, proof.binding); err != nil {
+		return nil, err
+	}
+	var move *siteidentity.Succession
+	if len(proof.succession) > 0 {
+		if len(e.Binding) == 0 || !sameBinding(e.IPNS, proof.binding, e.Binding) {
+			return nil, errors.New("move requires existing binding")
+		}
+		var err error
+		move, err = siteidentity.VerifySuccession(e.IPNS, e.Binding, proof.succession)
+		if err != nil {
+			return nil, err
+		}
+		if e.MovedTo != "" && !e.MoveConflict && !bytes.Equal(e.Succession, proof.succession) {
+			first, err := siteidentity.VerifySuccession(e.IPNS, e.Binding, e.Succession)
+			if err != nil {
+				return nil, err
+			}
+			if first.To != move.To || !sameBinding(move.To, first.ToBinding, move.ToBinding) {
+				e.MoveConflict = true
+				if err := h.save(e); err != nil {
+					return nil, err
+				}
+				h.log("conflicting successions for %s", e.IPNS)
+			}
+		}
+	}
+	if e.MovedTo != "" && (cid != e.CID || seq != e.Sequence || !bytes.Equal(e.Succession, proof.succession)) {
+		return nil, errors.New("site already moved")
+	}
+	if len(proof.binding) > 0 && e.CID != "" && seq == e.Sequence && cid != e.CID {
+		return nil, errors.New("conflicting version at same sequence")
+	}
+	return move, nil
+}
+
+// Check the final content-addressed tree rather than the last multipart
+// request. Either statement may be carried forward from a parent.
+func (h *Host) checkFiles(ctx context.Context, cid string, proof pushProof) error {
+	for path, want := range map[string][]byte{siteidentity.BindingPath: proof.binding, siteidentity.SuccessionPath: proof.succession} {
+		file, _, err := h.Engine.OpenFile(ctx, cid, path)
+		if len(want) == 0 {
+			if err == nil {
+				file.Close()
+				return fmt.Errorf("missing proof for %s", path)
+			}
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("missing %s", path)
+		}
+		got, err := io.ReadAll(io.LimitReader(file, int64(len(want)+1)))
+		file.Close()
+		if err != nil || !bytes.Equal(got, want) {
+			return fmt.Errorf("unexpected %s", path)
+		}
+	}
+	return nil
+}
+
+// A succession is terminal for the source. Claimed aliases retain the old
+// owner so it cannot be reclaimed and follow the same verified redirect.
+func (h *Host) commit(ctx context.Context, name, cid string, seq uint64, parent string, rec []byte, proof pushProof) (string, int, error) {
+	if err := h.checkFiles(ctx, cid, proof); err != nil {
+		return "", 400, err
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	e := h.current(name)
+	move, err := h.checkProof(e, proof, cid, seq)
+	if err != nil {
+		return "", 409, err
+	}
+	if msg := conflict(h.reg.Keys[name], seq, cid, parent); msg != "" {
+		return "", 409, errors.New(msg)
+	}
+	var entries []Entry
+	if move != nil && e.MovedTo == "" {
+		target := h.current(move.To)
+		if target.MovedTo != "" || move.To == name || siteidentity.CheckBinding(move.To, target.Binding, move.ToBinding) != nil {
+			return "", 409, errors.New("conflicting successor")
+		}
+		if !bytes.Equal(target.Binding, move.ToBinding) {
+			target.Binding = move.ToBinding
+			entries = append(entries, target)
+		}
+		e.Succession, e.MovedTo = proof.succession, move.To
+	}
+	if len(proof.binding) > 0 && (e.CID != cid || e.Sequence != seq) {
+		e.Record = nil
+	}
+	e.Binding = proof.binding
+	e.CID, e.Sequence, e.Updated = cid, seq, time.Now()
+	if len(rec) > 0 {
+		e.Record = rec
+	}
+	if err := h.save(append(entries, e)...); err != nil {
+		return "", 500, err
+	}
+	return e.Name, 200, nil
+}
+
+func (h *Host) redirectMove(w http.ResponseWriter, r *http.Request, name, sub string) bool {
+	sub = strings.TrimPrefix(sub, "/")
+	if sub == siteidentity.BindingPath || sub == siteidentity.SuccessionPath {
+		return false
+	}
+	h.mu.Lock()
+	to := h.current(name).MovedTo
+	h.mu.Unlock()
+	if to == "" {
+		return false
+	}
+	target := url.URL{Path: "/ipns/" + to + "/" + sub, RawQuery: r.URL.RawQuery}
+	if hostnameOf(r) != h.Domain && strings.HasSuffix(hostnameOf(r), "."+h.Domain) {
+		target.Scheme = "https"
+		target.Host = h.Domain
+	}
+	http.Redirect(w, r, target.String(), http.StatusPermanentRedirect)
+	return true
+}
