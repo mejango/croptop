@@ -53,8 +53,9 @@ type Entry struct {
 }
 
 type registry struct {
-	Names map[string]string `json:"names"` // name -> ipns
-	Keys  map[string]*Entry `json:"keys"`  // ipns -> entry
+	Mirrored map[string]string `json:"mirrored,omitempty"` // IPNS -> last complete, locally verified mirror root
+	Names    map[string]string `json:"names"`              // name -> ipns
+	Keys     map[string]*Entry `json:"keys"`               // ipns -> entry
 }
 
 type Host struct {
@@ -75,9 +76,15 @@ type Host struct {
 	gw    http.Handler
 	cache map[string]cached
 
-	routingSlots   chan struct{} // routing PUTs in flight; full means 429
-	lookupSlots    chan struct{} // routing GETs searching the DHT; full means 429
-	rebuildTimeout time.Duration // how long a manifest push may rebuild its version
+	mirrorJobs       map[string]*mirrorJob
+	mirrorActive     map[string]activeMirror
+	mirrorWake       chan struct{}
+	mirrorTransport  http.RoundTripper
+	mirrorChecks     chan struct{}
+	mirrorCheckAfter map[string]time.Time
+	routingSlots     chan struct{} // routing PUTs in flight; full means 429
+	lookupSlots      chan struct{} // routing GETs searching the DHT; full means 429
+	rebuildTimeout   time.Duration // how long a manifest push may rebuild its version
 }
 
 type cached struct {
@@ -151,6 +158,7 @@ func (h *Host) Start() error {
 	h.Engine.RoutingPuts, h.Engine.PeersURL = nil, ""
 	h.routingSlots = make(chan struct{}, 32)
 	h.lookupSlots = make(chan struct{}, 32)
+	h.mirrorChecks = make(chan struct{}, 1)
 	h.rebuildTimeout = 10 * time.Minute
 	// a push left unfinished two days ago will not be resumed
 	stage := filepath.Join(h.DataDir, "host", "staging")
@@ -161,12 +169,17 @@ func (h *Host) Start() error {
 			}
 		}
 	}
-	return nil
+	return h.loadMirrors()
 }
 
 // Run re-announces every pushed record and root until ctx ends: the host is
 // the keepalive for sites whose laptops are closed.
 func (h *Host) Run(ctx context.Context) {
+	var workers sync.WaitGroup
+	for range mirrorWorkers {
+		workers.Go(func() { h.mirrorWorker(ctx) })
+	}
+	defer workers.Wait()
 	t := time.NewTicker(30 * time.Minute)
 	defer t.Stop()
 	for {
@@ -181,9 +194,9 @@ func (h *Host) Run(ctx context.Context) {
 
 func (h *Host) reannounce(ctx context.Context) {
 	h.mu.Lock()
-	entries := make([]*Entry, 0, len(h.reg.Keys))
+	entries := make([]Entry, 0, len(h.reg.Keys))
 	for _, e := range h.reg.Keys {
-		entries = append(entries, e)
+		entries = append(entries, *e)
 	}
 	h.mu.Unlock()
 	for _, e := range entries {
@@ -211,15 +224,20 @@ func hostnameOf(r *http.Request) string {
 	return hostname
 }
 
+func (h *Host) trustsForwarder(host string) bool {
+	for _, t := range h.Trust {
+		if host != "" && strings.EqualFold(strings.TrimSpace(t), host) {
+			return true
+		}
+	}
+	return false
+}
+
 // signingHost is the hostname a request's signature must cover: the one the
 // client addressed, or a trusted domain it was forwarded from.
 func (h *Host) signingHost(r *http.Request) string {
-	if fwd := strings.ToLower(strings.TrimSpace(r.Header.Get("X-Croptop-Signed-Host"))); fwd != "" {
-		for _, t := range h.Trust {
-			if strings.EqualFold(strings.TrimSpace(t), fwd) {
-				return fwd
-			}
-		}
+	if fwd := strings.ToLower(strings.TrimSpace(r.Header.Get("X-Croptop-Signed-Host"))); h.trustsForwarder(fwd) {
+		return fwd
 	}
 	return hostnameOf(r)
 }
@@ -598,6 +616,7 @@ func (h *Host) serveRouting(w http.ResponseWriter, r *http.Request, name string)
 			http.Error(w, "busy", 429)
 			return
 		}
+		h.reconcileRenewal(r.Header.Get("X-Croptop-Mirror-Origin"), name, b)
 		go func() { // a DHT put takes seconds; the caller does not wait for it
 			defer func() { <-slots }()
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -1007,10 +1026,7 @@ func saveChunk(r *http.Request, stage, rel string) error {
 	return nil
 }
 
-// pull mirrors a version another host holds: the request is signed like a
-// push and names a base URL and the files under it. The download runs in the
-// background; the root must hash to the cid, with missing blocks fetched
-// from the network as a last resort.
+// pull authenticates a version and journals it before acknowledging the sender.
 func (h *Host) pull(w http.ResponseWriter, r *http.Request) {
 	ipnsName, c, seq, rec, proof, ok := h.authorizePush(w, r)
 	if !ok {
@@ -1020,87 +1036,15 @@ func (h *Host) pull(w http.ResponseWriter, r *http.Request) {
 		Base  string
 		Files []string
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<20)).Decode(&in); err != nil || in.Base == "" {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxMirrorInventory)).Decode(&in); err != nil {
 		http.Error(w, "bad request", 400)
 		return
 	}
-	h.mu.Lock()
-	if e := h.reg.Keys[ipnsName]; e != nil && seq < e.Sequence {
-		h.mu.Unlock()
-		http.Error(w, fmt.Sprintf("host already has sequence %d", e.Sequence), 409)
+	j := &mirrorJob{IPNS: ipnsName, CID: c, Sequence: seq, SigningHost: h.signingHost(r), Record: rec, Base: in.Base, Files: in.Files, Binding: proof.binding, Succession: proof.succession}
+	code, err := h.enqueueMirror(j)
+	if err != nil {
+		http.Error(w, err.Error(), code)
 		return
 	}
-	h.mu.Unlock()
-	writeJSON(w, 202, map[string]any{"pulling": c, "files": len(in.Files)})
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
-		defer cancel()
-		if err := h.mirror(ctx, ipnsName, c, seq, rec, in.Base, in.Files, proof); err != nil {
-			h.log("pull %s: %v", c, err)
-		}
-	}()
-}
-
-func (h *Host) mirror(ctx context.Context, ipnsName, c string, seq uint64, rec []byte, base string, files []string, proof pushProof) error {
-	if !cidRe.MatchString(c) {
-		return fmt.Errorf("bad cid %q", c)
-	}
-	stage := filepath.Join(h.DataDir, "host", "staging", c)
-	defer os.RemoveAll(stage)
-	client := &http.Client{Timeout: 20 * time.Minute}
-	for _, rel := range files {
-		rel = strings.TrimPrefix(rel, "/")
-		if rel == "" || strings.Contains(rel, "..") {
-			continue
-		}
-		dst := filepath.Join(stage, filepath.FromSlash(rel))
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-			return err
-		}
-		req, err := http.NewRequestWithContext(ctx, "GET", strings.TrimSuffix(base, "/")+"/"+rel, nil)
-		if err != nil {
-			return err
-		}
-		resp, err := client.Do(req)
-		if err != nil {
-			return err
-		}
-		if resp.StatusCode != 200 {
-			resp.Body.Close()
-			return fmt.Errorf("%s: %s", rel, resp.Status)
-		}
-		f, err := os.Create(dst)
-		if err != nil {
-			resp.Body.Close()
-			return err
-		}
-		_, err = io.Copy(f, resp.Body)
-		f.Close()
-		resp.Body.Close()
-		if err != nil {
-			return err
-		}
-	}
-	got, err := h.Engine.AddDir(ctx, stage)
-	if err != nil {
-		return err
-	}
-	if got != c {
-		h.log("pull %s: files hash to %s, fetching the rest from the network", c, got)
-		if err := h.Engine.Get(ctx, "/ipfs/"+c, filepath.Join(stage, "..", c+".fetch")); err != nil {
-			return fmt.Errorf("files hash to %s, not %s, and the rest could not be fetched: %w", got, c, err)
-		}
-		os.RemoveAll(filepath.Join(stage, "..", c+".fetch"))
-	}
-	if _, _, err := h.commit(ctx, ipnsName, c, seq, "", rec, proof); err != nil {
-		return err
-	}
-	h.log("mirrored %s: %d files, sequence %d -> %s", ipnsName, len(files), seq, c)
-	h.Engine.Provide(ctx, c)
-	if len(rec) > 0 {
-		if err := h.Engine.PutRecord(ctx, ipnsName, rec); err != nil {
-			h.log("record for %s: %v", ipnsName, err)
-		}
-	}
-	return nil
+	writeJSON(w, code, map[string]any{"pulling": j.CID, "files": len(j.Files)})
 }

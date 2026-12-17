@@ -54,6 +54,10 @@ func TestClaimPushServe(t *testing.T) {
 	if err := h.Start(); err != nil {
 		t.Fatal(err)
 	}
+	runCtx, stop := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { defer close(done); h.Run(runCtx) }()
+	defer func() { stop(); <-done }()
 	srv := httptest.NewServer(h)
 	defer srv.Close()
 	now := time.Now().Unix()
@@ -621,7 +625,7 @@ func TestVersionMustBeACID(t *testing.T) {
 			}
 		}
 		// mirror, which pull hands the version to, refuses it for any other caller
-		if err := h.mirror(ctx, ipnsName, "../../../escape", 1, nil, files.URL+"/", []string{"planet.json"}, pushProof{}); err == nil {
+		if err := h.materializeMirror(ctx, "../../../escape", files.URL+"/", h.Domain, []string{"planet.json"}); err == nil {
 			t.Error("mirror took a version that is not a CID")
 		}
 		if n := fetched.Load(); n != 0 {

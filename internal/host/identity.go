@@ -11,13 +11,12 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/ipfs/boxo/ipns"
 
+	"github.com/mejango/croptop/internal/atomicfile"
 	"github.com/mejango/croptop/internal/ipfs"
 	"github.com/mejango/croptop/internal/siteidentity"
 )
@@ -25,7 +24,7 @@ import (
 // Entries are immutable once installed. Publish memory and the durable pins
 // together, only after the full registry has reached disk. Caller holds h.mu.
 func (h *Host) save(entries ...Entry) error {
-	next := registry{Keys: maps.Clone(h.reg.Keys), Names: maps.Clone(h.reg.Names)}
+	next := registry{Mirrored: h.reg.Mirrored, Keys: maps.Clone(h.reg.Keys), Names: maps.Clone(h.reg.Names)}
 	for _, e := range entries {
 		if old := next.Keys[e.IPNS]; old != nil && old.Name != "" && old.Name != e.Name {
 			delete(next.Names, old.Name)
@@ -35,25 +34,11 @@ func (h *Host) save(entries ...Entry) error {
 		}
 		next.Keys[e.IPNS] = &e
 	}
-	dir := filepath.Dir(h.file())
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(dir, ".registry-*")
+	data, err := json.Marshal(next)
 	if err != nil {
 		return err
 	}
-	defer os.Remove(f.Name())
-	if err = json.NewEncoder(f).Encode(next); err == nil {
-		err = f.Sync()
-	}
-	if closeErr := f.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		return err
-	}
-	if err = os.Rename(f.Name(), h.file()); err != nil {
+	if err := atomicfile.Write(h.file(), data); err != nil {
 		return err
 	}
 	h.reg = next
@@ -230,6 +215,20 @@ func (h *Host) commit(ctx context.Context, name, cid string, seq uint64, parent 
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	alias, status, err := h.commitLocked(name, cid, seq, parent, rec, proof)
+	if pending := h.mirrorJobs[name]; err == nil && pending != nil && conflict(h.reg.Keys[name], pending.Sequence, pending.CID, "") != "" {
+		h.dropMirror(pending)
+		if active, ok := h.mirrorActive[name]; ok {
+			active.cancel()
+		}
+		h.cleanMirrorStage(pending.CID)
+		h.wakeMirrors()
+	}
+	return alias, status, err
+}
+
+// Direct pushes and completed mirror jobs recheck authority under the same lock.
+func (h *Host) commitLocked(name, cid string, seq uint64, parent string, rec []byte, proof pushProof) (string, int, error) {
 	e := h.current(name)
 	move, err := h.checkProof(e, proof, cid, seq)
 	if err != nil {
