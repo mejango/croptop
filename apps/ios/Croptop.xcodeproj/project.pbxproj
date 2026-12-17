@@ -11,12 +11,14 @@
 		1CF5A55379E6227D34EA3A55 /* DeviceStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3FC97EDCC829995AD3018605 /* DeviceStorage.swift */; };
 		1EB4DD39CC99B004F3060A44 /* ImageIntake.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4279D9076E5C9CE8717B9267 /* ImageIntake.swift */; };
 		22EE5001614A03AE8B204D99 /* CroptopMobileCore in Frameworks */ = {isa = PBXBuildFile; productRef = D7AD70F81CC1FE631FE44B99 /* CroptopMobileCore */; };
+		35411760EC2840473D1C99F8 /* SiteBindingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4BABDD25587E6433E6678633 /* SiteBindingTests.swift */; };
 		40664C879F4903D5909D7832 /* ComposerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 413CC6B585E607E9445495EF /* ComposerView.swift */; };
 		408E5998D4F1B61469F8FCA5 /* DeviceStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3FC97EDCC829995AD3018605 /* DeviceStorage.swift */; };
 		445ABEA1FC3414CBA1B29064 /* CroptopMobileCore in Frameworks */ = {isa = PBXBuildFile; productRef = 147777966C0A1E1653BFEFAE /* CroptopMobileCore */; };
 		446EC52F5A8CF18036796838 /* CroptopMobileCore in Frameworks */ = {isa = PBXBuildFile; productRef = B1C2821EBC7817F13EB7929A /* CroptopMobileCore */; };
 		469EB203A107CD77E0DB0C19 /* ComposerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 413CC6B585E607E9445495EF /* ComposerView.swift */; };
 		4B7DFB34BAC8872E9178790E /* CroptopUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4875229311E929BC0C50D5BE /* CroptopUITests.swift */; };
+		542FE4BBB26B883681316C96 /* site-identity-v1.json in Resources */ = {isa = PBXBuildFile; fileRef = 8B5D9C50F85B3F090964F77F /* site-identity-v1.json */; };
 		59A23C94A6F3F32743ABADD7 /* CroptopApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = CBFC225400666FDEFEC8D4DA /* CroptopApp.swift */; };
 		5EF45E0364D1063D343C0B5F /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = C73CC2A6F47FACD351524399 /* PrivacyInfo.xcprivacy */; };
 		5EF54AB8BA5AD14B7ED3E7FA /* mobile-protocol-fixture.json in Resources */ = {isa = PBXBuildFile; fileRef = 8396644CC73C35E0EB8C53D7 /* mobile-protocol-fixture.json */; };
@@ -82,6 +84,7 @@
 		4279D9076E5C9CE8717B9267 /* ImageIntake.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageIntake.swift; sourceTree = "<group>"; };
 		4875229311E929BC0C50D5BE /* CroptopUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CroptopUITests.swift; sourceTree = "<group>"; };
 		4A23779A3BBDE3D74913267C /* CroptopCoreTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = CroptopCoreTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		4BABDD25587E6433E6678633 /* SiteBindingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SiteBindingTests.swift; sourceTree = "<group>"; };
 		514C600DFA52E99F239C7F23 /* BoundedFileTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BoundedFileTests.swift; sourceTree = "<group>"; };
 		5517963392713FC90B8EB823 /* ShareViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareViewController.swift; sourceTree = "<group>"; };
 		5A1F4722F117C077D90E761D /* ProposalValidatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProposalValidatorTests.swift; sourceTree = "<group>"; };
@@ -91,6 +94,7 @@
 		804B340D2880F0A0A2831541 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		80F4881415EC5D10D30109E9 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		8396644CC73C35E0EB8C53D7 /* mobile-protocol-fixture.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "mobile-protocol-fixture.json"; sourceTree = "<group>"; };
+		8B5D9C50F85B3F090964F77F /* site-identity-v1.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "site-identity-v1.json"; sourceTree = "<group>"; };
 		9ADAC04E97AF4E41FD2C0BD2 /* CroptopShare.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = CroptopShare.entitlements; sourceTree = "<group>"; };
 		9FCF3124FF3B58F03B9A4B9E /* ConnectionLifecycleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionLifecycleTests.swift; sourceTree = "<group>"; };
 		A261458306771FBB447DE0BB /* Croptop.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Croptop.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -149,6 +153,7 @@
 				ECB8E774631F5B2D59C18071 /* IdentityTests.swift */,
 				35FFA3DACA6601D74DBBBB2D /* PairingCryptoTests.swift */,
 				5A1F4722F117C077D90E761D /* ProposalValidatorTests.swift */,
+				4BABDD25587E6433E6678633 /* SiteBindingTests.swift */,
 			);
 			path = Tests;
 			sourceTree = "<group>";
@@ -214,6 +219,7 @@
 			children = (
 				EC9842665D6F40E8EF696159 /* mobile-pairing-v1.json */,
 				C958A7DC434711F00EFF87F9 /* mobile-pairing-v2.json */,
+				8B5D9C50F85B3F090964F77F /* site-identity-v1.json */,
 			);
 			name = testdata;
 			path = ../../testdata;
@@ -442,6 +448,7 @@
 				60BC6F93D0B4246A5A89E859 /* mobile-pairing-v1.json in Resources */,
 				9FB1EF4D69EAD78019FB54F5 /* mobile-pairing-v2.json in Resources */,
 				5EF54AB8BA5AD14B7ED3E7FA /* mobile-protocol-fixture.json in Resources */,
+				542FE4BBB26B883681316C96 /* site-identity-v1.json in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -499,6 +506,7 @@
 				D2DC5F50298AB24C8B0DDDE8 /* IdentityTests.swift in Sources */,
 				E2281FD13E49DAF1C53090D4 /* PairingCryptoTests.swift in Sources */,
 				6486C073CC5D32F0BC16B605 /* ProposalValidatorTests.swift in Sources */,
+				35411760EC2840473D1C99F8 /* SiteBindingTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

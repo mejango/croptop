@@ -110,11 +110,10 @@ public actor MobileAPI {
     public func commit(_ operation: MobileOperation, draft: LocalDraft, image: Data) async throws -> MobileOperation {
         let payloads = try validatedProposal(operation, draft: draft, image: image)
         guard let proposal = operation.proposal else { throw MobileError.invalid("No proposal is available.") }
-        return try await request("POST", "/operations/\(draft.id)/commit", json: [
-            "proposalId": proposal.id,
-            "recordSignature": try identity.sign(payloads.recordPayload).base64EncodedString(),
-            "pushSignature": try identity.sign(payloads.pushPayload).base64EncodedString()
-        ])
+        var fields = try identity.authorization(payloads.pushPayload, domain: .push)
+        fields["proposalId"] = proposal.id
+        fields["recordSignature"] = try identity.sign(payloads.recordPayload).base64EncodedString()
+        return try await request("POST", "/operations/\(draft.id)/commit", json: fields)
     }
 
     private func validateID(_ id: String) throws {
@@ -127,9 +126,9 @@ public actor MobileAPI {
         let challenge: Challenge = try await request("POST", "/challenge", json: ["ipns": identity.ipns], authenticated: false)
         let payload = try SessionChallengeValidator.validate(id: challenge.id, message: challenge.message,
             expiresAt: challenge.expiresAt, origin: origin, ipns: identity.ipns)
-        let response: Session = try await request("POST", "/session", json: [
-            "id": challenge.id, "signature": try identity.sign(payload).base64EncodedString()
-        ], authenticated: false)
+        var fields = try identity.authorization(payload, domain: .session)
+        fields["id"] = challenge.id
+        let response: Session = try await request("POST", "/session", json: fields, authenticated: false)
         guard response.expiresAt > Int64(Date().timeIntervalSince1970), !response.token.isEmpty else {
             throw MobileError.invalid("The publishing session has expired. Try again.")
         }

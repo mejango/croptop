@@ -167,9 +167,9 @@ private struct ConnectionView: View {
                     DisclosureGroup("Import an existing site key") {
                         Text("The key stays in this phone's Keychain. Keep your original backup; it controls the entire site.").font(.callout)
                         Text(MobileEnvironment.productionOrigin.host ?? "Croptop publishing service").font(.caption).foregroundStyle(.secondary)
-                        SecureField("Paste PKCS8 site key", text: $pem)
+                        SecureField("Paste site key backup", text: $pem)
                             .textInputAutocapitalization(.never).autocorrectionDisabled().privacySensitive()
-                            .accessibilityLabel("PKCS8 Ed25519 private key")
+                            .accessibilityLabel("Croptop site key backup")
                         Button("Choose key file") { importing = true }
                         Button("Import key locally") {
                             let value = pem; pem = ""
@@ -189,8 +189,8 @@ private struct ConnectionView: View {
                 do {
                     let url = try result.get(); let accessible = url.startAccessingSecurityScopedResource()
                     defer { if accessible { url.stopAccessingSecurityScopedResource() } }
-                    let data = try BoundedFile.read(url: url, maxBytes: 8191)
-                    guard data.count < 8192, let value = String(data: data, encoding: .utf8) else {
+                    let data = try BoundedFile.read(url: url, maxBytes: SiteIdentity.maximumPEMBytes)
+                    guard let value = String(data: data, encoding: .utf8) else {
                         throw MobileError.invalid("Choose a small PKCS8 PEM site key file.")
                     }
                     pem = value

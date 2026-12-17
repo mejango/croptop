@@ -102,6 +102,8 @@ targets:
         buildPhase: resources
       - path: ../../testdata/mobile-pairing-v1.json
         buildPhase: resources
+      - path: ../../testdata/site-identity-v1.json
+        buildPhase: resources
     dependencies:
       - package: CroptopMobileCore
     settings:

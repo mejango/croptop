@@ -124,7 +124,12 @@ public actor PairingReceiver {
         let config = URLSessionConfiguration.ephemeral; config.httpCookieStorage = nil; config.urlCache = nil
         let session = URLSession(configuration: config, delegate: NoRedirects(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
-        let (data, rawResponse) = try await session.data(for: request)
+        let (stream, rawResponse) = try await session.bytes(for: request)
+        var data = Data()
+        for try await byte in stream {
+            guard data.count < 32_768 else { throw PairingCryptoError.invalidEnvelope }
+            data.append(byte)
+        }
         guard let response = rawResponse as? HTTPURLResponse, (200..<300).contains(response.statusCode) else {
             struct Failure: Decodable { let error: String; let code: String }
             let error = try? JSONDecoder().decode(Failure.self, from: data)

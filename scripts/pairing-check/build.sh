@@ -26,6 +26,17 @@ shasum -a 256 -c "$here/kem.sha256"
 cmp kem.wasm "$here/../../web/mobile/kem.bin"
 if [ "$(uname)" = Darwin ]; then
   printf '#include "config.h"\n#include "mlkem_native.h"\n' > bridge.h
+  signing="$here/../../apps/ios/MLDSA"
+  dsa_rev=c9999d77599a9f0f0281ad745ad59a83f177b22c
+  if [ ! -f dsa.tar.gz ]; then
+    curl -fsSL --max-time 90 "https://codeload.github.com/pq-code-package/mldsa-native/tar.gz/$dsa_rev" -o dsa.tar.gz
+  fi
+  echo "188ab60e397777464eea17f718be9474f6c72c8f0902ca8b4c66ee94b15494f3  dsa.tar.gz" | shasum -a 256 -c -
+  tar -xzf dsa.tar.gz --strip-components 1 -C "$src" "mldsa-native-$dsa_rev/mldsa" "mldsa-native-$dsa_rev/LICENSE"
+  cmp "$signing/../Core/Resources/mldsa-native-LICENSE.txt" "$src/LICENSE"
+  (cd "$signing" && find mldsa -type f -print) | while read -r file; do
+    cmp "$signing/$file" "$src/$file" || exit 1
+  done
   for sdk in macosx iphoneos; do
     if [ "$sdk" = iphoneos ]; then
       target=arm64-apple-ios17.0
@@ -36,9 +47,10 @@ if [ "$(uname)" = Darwin ]; then
     xcrun --sdk "$sdk" clang -target "$target" -isysroot "$sysroot" "$@" -c -o "$sdk.o"
     xcrun --sdk "$sdk" swiftc -sdk "$sysroot" -target "$target" -import-objc-header bridge.h \
       -I "$src/mlkem" "$here/Fixture.swift" "$sdk.o" -o "$sdk-check"
-    xcrun --sdk "$sdk" swiftc -sdk "$sysroot" -target "$target" -I "$vendor/include" \
+    xcrun --sdk "$sdk" clang -target "$target" -isysroot "$sysroot" -Oz -I "$signing/mldsa" -c "$signing/Signing.c" -o "$sdk-sign.o"
+    xcrun --sdk "$sdk" swiftc -sdk "$sysroot" -target "$target" -I "$vendor/include" -I "$signing/include" \
       -D CROPTOP_PAIRING_CHECK -parse-as-library "$here/../../apps/ios/Core/"*.swift \
-      "$here/LoopbackReceiver.swift" "$sdk.o" -o "$sdk-receiver"
+      "$here/LoopbackReceiver.swift" "$sdk.o" "$sdk-sign.o" -o "$sdk-receiver"
   done
   xcrun vtool -show-build iphoneos-check
   ./macosx-check "$here/../../testdata/mobile-pairing-v2.json"

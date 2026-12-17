@@ -94,7 +94,7 @@ public enum PairingCrypto {
 
     public static func decrypt(nonce: String, ciphertext: String, material: PairingMaterial) throws -> Data {
         guard let nonceData = strictBase64(nonce, maximumBytes: 12), nonceData.count == 12,
-              let encrypted = strictBase64(ciphertext, maximumBytes: 2048), encrypted.count > 16 else {
+              let encrypted = strictBase64(ciphertext, maximumBytes: 16_384), encrypted.count > 16 else {
             throw PairingCryptoError.invalidEnvelope
         }
         do {

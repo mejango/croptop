@@ -9,7 +9,7 @@ public enum SigningValidationError: Error, LocalizedError, Equatable {
 
     public var errorDescription: String? {
         switch self {
-        case .invalidKey: return "Choose an unencrypted Ed25519 Croptop site key in PEM format."
+        case .invalidKey: return "Choose a complete, unencrypted Croptop site key backup in PEM format."
         case .invalidOrigin: return "Connect using a secure Croptop service address."
         case .invalidChallenge: return "The connection request could not be verified. Try connecting again."
         case .invalidProposal(let reason): return "The publication could not be verified: \(reason). Your draft is still saved."
@@ -17,10 +17,12 @@ public enum SigningValidationError: Error, LocalizedError, Equatable {
     }
 }
 
-/// RFC 8410 Ed25519 keys only. Imported seed material belongs in the platform
+/// Imported seed material belongs in the platform
 /// keychain; neither this seed nor the original PEM belongs in API requests.
 public struct SiteIdentity: Sendable {
     private let key: Curve25519.Signing.PrivateKey
+
+    private var binding: SiteBinding?
 
     public init(seed: Data) throws {
         guard seed.count == 32 else { throw SigningValidationError.invalidKey }
@@ -28,24 +30,56 @@ public struct SiteIdentity: Sendable {
         catch { throw SigningValidationError.invalidKey }
     }
 
+    public static let maximumPEMBytes = 12_288
+
     public init(pem: String) throws {
-        let trimmed = pem.trimmingCharacters(in: .whitespacesAndNewlines)
-        let begin = "-----BEGIN PRIVATE KEY-----"
-        let end = "-----END PRIVATE KEY-----"
-        guard trimmed.utf8.count < 1024, trimmed.hasPrefix(begin), trimmed.hasSuffix(end) else {
-            throw SigningValidationError.invalidKey
+        guard pem.utf8.count <= Self.maximumPEMBytes else { throw SigningValidationError.invalidKey }
+        var remaining = pem.trimmingCharacters(in: .whitespacesAndNewlines)
+        func block(_ type: String) throws -> Data {
+            let begin = "-----BEGIN \(type)-----", end = "-----END \(type)-----"
+            guard remaining.hasPrefix(begin), let range = remaining.range(of: end) else { throw SigningValidationError.invalidKey }
+            let body = remaining[..<range.lowerBound].dropFirst(begin.count)
+            let encoded = String(String.UnicodeScalarView(body.unicodeScalars.filter { ![9, 10, 13, 32].contains($0.value) }))
+            guard let bytes = Data(base64Encoded: encoded), bytes.base64EncodedString() == encoded else {
+                throw SigningValidationError.invalidKey
+            }
+            remaining = remaining[range.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
+            return bytes
         }
-        let body = trimmed.dropFirst(begin.count).dropLast(end.count)
-        let base64 = String(String.UnicodeScalarView(body.unicodeScalars.filter { ![9, 10, 13, 32].contains($0.value) }))
-        // Reject attributes, encrypted keys, alternate algorithms, extra DER
-        // fields, and trailing bytes rather than guessing where the seed lives.
-        let prefix = Data([0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06,
-                           0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20])
-        guard let der = Data(base64Encoded: base64), der.base64EncodedString() == base64,
-              der.count == prefix.count + 32, der.starts(with: prefix) else {
-            throw SigningValidationError.invalidKey
+        func privateSeed(_ prefix: [UInt8]) throws -> Data {
+            let der = try block("PRIVATE KEY")
+            guard der.count == prefix.count + 32, der.starts(with: prefix) else { throw SigningValidationError.invalidKey }
+            return Data(der.suffix(32))
         }
-        try self.init(seed: Data(der.dropFirst(prefix.count)))
+        // Exact RFC 8410 Ed25519 and seed-only ML-DSA-65 PKCS#8 encodings.
+        try self.init(seed: privateSeed([0x30,0x2e,2,1,0,0x30,5,6,3,0x2b,0x65,0x70,4,0x22,4,0x20]))
+        if !remaining.isEmpty {
+            let seed = try privateSeed([0x30,0x34,2,1,0,0x30,0x0b,6,9,0x60,0x86,0x48,1,0x65,3,4,3,0x12,4,0x22,0x80,0x20])
+            binding = try SiteBinding(seed: seed, raw: block("CROPTOP BINDING"), site: self)
+            guard remaining.isEmpty else { throw SigningValidationError.invalidKey }
+        }
+    }
+
+    // Keep both seeds and the verified binding in a single device-only Keychain
+    // item. A 32-byte item is the original unbound Ed25519 seed.
+    public var keychainData: Data {
+        guard let binding else { return seed }
+        return Data([1]) + seed + binding.seed + binding.raw
+    }
+
+    public init(keychainData data: Data) throws {
+        if data.count == 32 { try self.init(seed: data); return }
+        guard data.count > 65, data.count <= Self.maximumPEMBytes, data.first == 1 else { throw SigningValidationError.invalidKey }
+        try self.init(seed: Data(data.dropFirst().prefix(32)))
+        binding = try SiteBinding(seed: Data(data.dropFirst(33).prefix(32)), raw: Data(data.dropFirst(65)), site: self)
+    }
+
+    func authorization(_ payload: Data, domain: SiteAuthorization) throws -> [String: String] {
+        guard let binding else { return [domain.signatureField: try sign(payload).base64EncodedString()] }
+        let message = Data("croptop-site-auth-v1\0".utf8) + Data(SHA256.hash(data: binding.raw)) + payload
+        return [domain.signatureField: try sign(message).base64EncodedString(),
+                "binding": binding.raw.base64EncodedString(),
+                "sig_mldsa": try binding.sign(message, domain: domain).base64EncodedString()]
     }
 
     public var seed: Data { key.rawRepresentation }

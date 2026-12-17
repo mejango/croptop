@@ -31,7 +31,7 @@ enum DeviceStorage {
 
     static func saveIdentity(_ identity: SiteIdentity) throws {
         let query = try keyQuery(ipns: identity.ipns)
-        let value: [String: Any] = [kSecValueData as String: identity.seed,
+        let value: [String: Any] = [kSecValueData as String: identity.keychainData,
                                   kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
         let update = SecItemUpdate(query as CFDictionary, value as CFDictionary)
         let result: OSStatus
@@ -48,7 +48,7 @@ enum DeviceStorage {
         guard status == errSecSuccess, let data = item as? Data else {
             throw MobileError.storage("Unlock your phone or reconnect this site's key to resume publishing.")
         }
-        let identity = try SiteIdentity(seed: data)
+        let identity = try SiteIdentity(keychainData: data)
         guard identity.ipns == ipns else { throw MobileError.storage("The saved key belongs to a different site.") }
         return identity
     }
