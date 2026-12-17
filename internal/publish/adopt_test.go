@@ -1,12 +1,18 @@
 package publish
 
 import (
+	"bytes"
 	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/ipfs/boxo/ipld/merkledag"
+	"github.com/ipfs/go-cid"
+	"github.com/ipld/go-car/v2"
+	"github.com/ipld/go-car/v2/storage"
 
 	"github.com/mejango/croptop/internal/render"
 	"github.com/mejango/croptop/internal/store"
@@ -118,10 +124,16 @@ func TestFetchTreeHTTP(t *testing.T) {
 	if err := r.Render(context.Background(), fixtureID); err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(http.FileServer(http.Dir(st.PublicDir(fixtureID))))
+	rootCID, archive := gatewayCAR(t, st.PublicDir(fixtureID))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Accept") != "application/vnd.ipld.car" {
+			t.Error("missing CAR negotiation")
+		}
+		w.Write(archive)
+	}))
 	defer srv.Close()
 	dest := filepath.Join(t.TempDir(), "site")
-	if err := fetchTreeHTTP(context.Background(), srv.URL+"/", dest); err != nil {
+	if err := fetchTreeHTTP(context.Background(), srv.URL+"/", rootCID, dest, func() bool { return true }); err != nil {
 		t.Fatal(err)
 	}
 	rebuilt := &store.Store{Root: t.TempDir()}
@@ -137,5 +149,95 @@ func TestFetchTreeHTTP(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dest, post, "nft.json.cid.txt")); err != nil {
 		t.Fatal("nft cid not fetched over http")
+	}
+}
+
+func gatewayCAR(t *testing.T, dir string) (string, []byte) {
+	t.Helper()
+	eng := offlineNode(t)
+	ctx := testCtx(t)
+	root, err := eng.AddDir(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := cid.Decode(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	w, err := storage.NewWritable(&buf, []cid.Cid{id}, car.WriteAsCarV1(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dag := merkledag.NewDAGService(eng.BlockService())
+	err = merkledag.Walk(ctx, dag.GetLinks, id, func(c cid.Cid) bool {
+		b, err := eng.Block(ctx, c.String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := w.Put(ctx, c.KeyString(), b); err != nil {
+			t.Fatal(err)
+		}
+		return true
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Finalize(); err != nil {
+		t.Fatal(err)
+	}
+	return root, buf.Bytes()
+}
+
+func TestGatewayRejectsInvalidCAR(t *testing.T) {
+	root, archive := gatewayCAR(t, writeSite(t, map[string]string{"planet.json": "{}"}))
+	_, other := gatewayCAR(t, writeSite(t, map[string]string{"planet.json": "{\"other\":true}"}))
+	archive[len(archive)-1] ^= 1
+	for name, data := range map[string][]byte{"tampered block": archive, "other root": other, "plaintext": []byte("{}")} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Write(data) }))
+			defer srv.Close()
+			if err := fetchTreeHTTP(testCtx(t), srv.URL+"/", root, t.TempDir(), func() bool { return true }); err == nil {
+				t.Fatal("accepted invalid CAR")
+			}
+		})
+	}
+}
+
+func TestFetchHostedTree(t *testing.T) {
+	ctx := testCtx(t)
+	eng := offlineNode(t)
+	const planet = `{"articles":[]}`
+	root, err := eng.AddDir(ctx, writeSite(t, map[string]string{"planet.json": planet}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, err := eng.Block(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		folder, file string
+		ok           bool
+	}{
+		"valid":         {string(block), planet, true},
+		"bad file":      {string(block), "{}", false},
+		"bad directory": {"bad", planet, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			storageTransport(t, func(r *http.Request) (*http.Response, error) {
+				if r.URL.String() == DefaultHost+"/v0/host/blocks/"+root && r.Header.Get("Accept") == "application/vnd.ipld.raw" {
+					return storageResponse(200, tc.folder), nil
+				}
+				if r.URL.Path != "/planet.json" {
+					t.Errorf("unexpected request %s", r.URL)
+				}
+				return storageResponse(200, tc.file), nil
+			})
+			err := fetchTreeHTTP(ctx, "https://"+root+".crop.top/", root, t.TempDir(), func() bool { return true })
+			if (err == nil) != tc.ok {
+				t.Fatalf("host fetch returned %v", err)
+			}
+		})
 	}
 }

@@ -634,20 +634,29 @@ func TestStorageOptOutDuringFullTreePullRechecksGatewayRequests(t *testing.T) {
 			}}
 			var external, cropRequests atomic.Int64
 			body := fmt.Sprintf(`{"id":%q,"ipns":%q,"name":"Peer copy","croptopStorage":"hosted","articles":[]}`, fixtureID, site.IPNS)
+			rootCID, archive := gatewayCAR(t, writeSite(t, map[string]string{"planet.json": body}))
+			eng := offlineNode(t)
+			if _, err := eng.AddDir(context.Background(), writeSite(t, map[string]string{"planet.json": body})); err != nil {
+				t.Fatal(err)
+			}
+			block, err := eng.Block(context.Background(), rootCID)
+			if err != nil {
+				t.Fatal(err)
+			}
 			storageTransport(t, func(req *http.Request) (*http.Response, error) {
 				isCrop := req.URL.Host == "crop.top" || strings.HasSuffix(req.URL.Host, ".crop.top")
 				if isCrop {
 					if cropRequests.Add(1) == 1 && phase == "after the first host request" {
 						saveStorage(t, st, fixtureID, store.StorageP2P)
+						return storageResponse(200, string(block)), nil
 					}
 				} else {
-					external.Add(1)
-					if phase == "after the first host request" {
+					if external.Add(1) == 1 && phase == "after the first host request" {
 						return storageResponse(503, "not on this gateway"), nil
 					}
 				}
-				if strings.HasSuffix(req.URL.Path, "/planet.json") {
-					return storageResponse(200, body), nil
+				if !isCrop {
+					return storageResponse(200, string(archive)), nil
 				}
 				return storageResponse(404, "optional file not present"), nil
 			})
@@ -657,7 +666,7 @@ func TestStorageOptOutDuringFullTreePullRechecksGatewayRequests(t *testing.T) {
 			}
 			done := make(chan pulled, 1)
 			go func() {
-				a, u, err := p.pull(context.Background(), site, &ipfs.Record{Value: "/ipfs/bafyFAKE", Sequence: 8})
+				a, u, err := p.pull(context.Background(), site, &ipfs.Record{Value: "/ipfs/" + rootCID, Sequence: 8})
 				done <- pulled{a, u, err}
 			}()
 			if phase == "while IPFS is reading" {

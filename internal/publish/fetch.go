@@ -15,6 +15,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ipfs/go-cid"
+	"github.com/ipld/go-car/v2"
+	"golang.org/x/sync/errgroup"
+
 	"github.com/mejango/croptop/internal/gateway"
 	"github.com/mejango/croptop/internal/ipfs"
 	"github.com/mejango/croptop/internal/render"
@@ -79,7 +83,7 @@ func fetchSiteFromURLs(ctx context.Context, node ipfs.Engine, cid, dest string, 
 	}
 	for _, base := range urls() {
 		hctx, cancel := context.WithTimeout(ctx, httpFetchTimeout)
-		last = fetchTreeHTTP(hctx, base, dest, func() bool { return allowed(base) })
+		last = fetchTreeHTTP(hctx, base, cid, dest, func() bool { return allowed(base) })
 		cancel()
 		if last == nil {
 			logf("fetched from %s", base)
@@ -91,38 +95,156 @@ func fetchSiteFromURLs(ctx context.Context, node ipfs.Engine, cid, dest string, 
 	return fmt.Errorf("could not fetch %s from IPFS or any gateway: %w", cid, last)
 }
 
-// fetchTreeHTTP reads the published files adopt and sync need from base.
-func fetchTreeHTTP(ctx context.Context, base, dest string, allowed ...func() bool) error {
-	client := &http.Client{Timeout: 90 * time.Second}
-	get := func(rel string, required bool) ([]byte, error) {
-		if len(allowed) > 0 && !allowed[0]() {
+// Public gateways must supply a CAR. Croptop hosts already expose raw
+// directory blocks and files, so verify those against the same root.
+func fetchTreeHTTP(ctx context.Context, base, root, dest string, allowed func() bool) error {
+	id, err := cid.Decode(root)
+	if err != nil {
+		return err
+	}
+	tmp, err := os.MkdirTemp("", "croptop-blocks-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	engine, closeDB, err := ipfs.OfflineBlocks(tmp)
+	if err != nil {
+		return err
+	}
+	defer closeDB()
+	client := &http.Client{Timeout: 90 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	get := func(ctx context.Context, u, accept string) (io.ReadCloser, error) {
+		if !allowed() {
 			return nil, ErrHostingDisabled
 		}
-		req, err := http.NewRequestWithContext(ctx, "GET", base+rel, nil)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 		if err != nil {
 			return nil, err
 		}
+		req.Header.Set("Accept", accept)
 		resp, err := client.Do(req)
 		if err != nil {
 			return nil, err
 		}
-		defer resp.Body.Close()
-		if resp.StatusCode != 200 {
-			if required {
-				return nil, fmt.Errorf("%s: %s", rel, resp.Status)
-			}
-			return nil, nil
+		if resp.StatusCode != http.StatusOK {
+			resp.Body.Close()
+			return nil, fmt.Errorf("%s: %s", u, resp.Status)
 		}
-		return io.ReadAll(io.LimitReader(resp.Body, 512<<20))
+		return resp.Body, nil
 	}
-	save := func(rel string, b []byte) error {
+	host := ""
+	if strings.HasSuffix(base, "."+gateway.Default+"/") {
+		host = DefaultHost
+	}
+	if host == "" {
+		body, err := get(ctx, base+"?format=car", "application/vnd.ipld.car")
+		if err != nil {
+			return err
+		}
+		defer body.Close()
+		limited := &io.LimitedReader{R: body, N: (1 << 30) + 1}
+		reader, err := car.NewBlockReader(limited)
+		if err != nil {
+			return fmt.Errorf("gateway did not provide a valid CAR: %w", err)
+		}
+		if len(reader.Roots) != 1 || !reader.Roots[0].Equals(id) {
+			return fmt.Errorf("gateway CAR root does not match %s", root)
+		}
+		for {
+			b, err := reader.Next()
+			if limited.N == 0 {
+				return errors.New("gateway CAR exceeds 1 GiB")
+			}
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				return err
+			}
+			if err := engine.PutBlock(ctx, b.Cid().String(), b.RawData()); err != nil {
+				return err
+			}
+		}
+	}
+	links := func(ctx context.Context, c string) (map[string]string, error) {
+		if host != "" {
+			body, err := get(ctx, host+"/v0/host/blocks/"+c, "application/vnd.ipld.raw")
+			if err != nil {
+				return nil, err
+			}
+			defer body.Close()
+			data, err := io.ReadAll(io.LimitReader(body, 4<<20))
+			if err != nil {
+				return nil, err
+			}
+			if err := engine.PutBlock(ctx, c, data); err != nil {
+				return nil, err
+			}
+		}
+		return engine.Links(ctx, c)
+	}
+	save := func(ctx context.Context, folder, name, want string) error {
+		if want == "" {
+			return nil
+		}
+		if !fs.ValidPath(name) || name == "." || strings.ContainsAny(name, "/\\") {
+			return fmt.Errorf("invalid file name %q", name)
+		}
+		rel := folder + name
 		path := filepath.Join(dest, filepath.FromSlash(rel))
+		var body io.ReadCloser
+		var err error
+		if host == "" {
+			body, _, err = engine.OpenFile(ctx, root, rel)
+		} else {
+			body, err = get(ctx, base+folder+url.PathEscape(name), "*/*")
+		}
+		if err != nil {
+			return err
+		}
+		defer body.Close()
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			return err
 		}
-		return os.WriteFile(path, b, 0o644)
+		f, err := os.Create(path)
+		if err != nil {
+			return err
+		}
+		n, err := io.Copy(f, io.LimitReader(body, 512<<20+1))
+		closeErr := f.Close()
+		if err != nil {
+			return err
+		}
+		if closeErr != nil {
+			return closeErr
+		}
+		if n > 512<<20 {
+			return fmt.Errorf("%s exceeds file limit", rel)
+		}
+		if host != "" {
+			got, err := engine.FileCID(ctx, path)
+			if err != nil {
+				return err
+			}
+			if got != want {
+				return fmt.Errorf("%s does not match %s", rel, want)
+			}
+		}
+		return nil
 	}
-	planetJSON, err := get("planet.json", true)
+	top, err := links(ctx, root)
+	if err != nil {
+		return err
+	}
+	if top["planet.json"] == "" {
+		return errors.New("fetched tree has no planet.json")
+	}
+	for _, name := range []string{"planet.json", "templateSettings.json", "avatar.png", "favicon.ico"} {
+		if err := save(ctx, "", name, top[name]); err != nil {
+			return err
+		}
+	}
+	planetJSON, err := os.ReadFile(filepath.Join(dest, "planet.json"))
 	if err != nil {
 		return err
 	}
@@ -132,60 +254,30 @@ func fetchTreeHTTP(ctx context.Context, base, dest string, allowed ...func() boo
 	if err := json.Unmarshal(planetJSON, &planet); err != nil {
 		return fmt.Errorf("planet.json: %w", err)
 	}
-	if err := save("planet.json", planetJSON); err != nil {
-		return err
-	}
-	for _, f := range []string{"templateSettings.json", "avatar.png", "favicon.ico"} {
-		if b, err := get(f, false); err == nil && b != nil {
-			if err := save(f, b); err != nil {
+	group, gctx := errgroup.WithContext(ctx)
+	group.SetLimit(4)
+	for _, a := range planet.Articles {
+		group.Go(func() error {
+			if !fs.ValidPath(a.ID) || a.ID == "." || strings.ContainsAny(a.ID, "/\\") {
+				return fmt.Errorf("invalid article ID %q", a.ID)
+			}
+			if top[a.ID] == "" { // inline post only
+				return nil
+			}
+			files, err := links(gctx, top[a.ID])
+			if err != nil {
 				return err
 			}
-		}
-	}
-	// posts in parallel, a few at a time
-	sem := make(chan struct{}, 4)
-	var wg sync.WaitGroup
-	var mu sync.Mutex
-	var firstErr error
-	for _, a := range planet.Articles {
-		a := a
-		wg.Add(1)
-		sem <- struct{}{}
-		go func() {
-			defer wg.Done()
-			defer func() { <-sem }()
 			names := []string{"article.json", "nft.json", "nft.json.cid.txt", "_cover.png", "_videoThumbnail.png"}
-			names = append(names, a.Attachments...)
-			for i, name := range names {
-				b, err := get(a.ID+"/"+url.PathEscape(name), false)
-				if err != nil {
-					mu.Lock()
-					if firstErr == nil {
-						firstErr = fmt.Errorf("%s/%s: %w", a.ID, name, err)
-					}
-					mu.Unlock()
-					return
-				}
-				if b == nil {
-					if i == 0 { // no article.json on the gateway: use the inline copy
-						b, _ = json.Marshal(a)
-					} else {
-						continue
-					}
-				}
-				if err := save(a.ID+"/"+name, b); err != nil {
-					mu.Lock()
-					if firstErr == nil {
-						firstErr = err
-					}
-					mu.Unlock()
-					return
+			for _, name := range append(names, a.Attachments...) {
+				if err := save(gctx, a.ID+"/", name, files[name]); err != nil {
+					return err
 				}
 			}
-		}()
+			return nil
+		})
 	}
-	wg.Wait()
-	return firstErr
+	return group.Wait()
 }
 
 // prewarm asks the public gateways for the site so they fetch and cache it
