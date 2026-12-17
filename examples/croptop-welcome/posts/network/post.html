@@ -330,6 +330,9 @@ function rotatePeers(canvas,view,draw){
  .ct-preview button:hover{border-color:${CT.ink}}.ct-preview button[aria-pressed=true]{background:${CT.ink};color:${CT.paper}}.ct-preview button:disabled{opacity:.3;cursor:default}.ct-preview :focus-visible{outline:2px solid ${CT.ink};outline-offset:3px}
  .ct-preview input[type=range]{width:84px;accent-color:${CT.ink};cursor:ew-resize}.ct-preview svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.5}
  .ct-preview{container-type:size} .ct-preview .ct-preview-writing{position:absolute;inset:clamp(14px,8cqh,28px) clamp(16px,8cqw,30px) clamp(46px,17cqh,70px);display:flex;flex-direction:column;justify-content:center;font:clamp(11px,min(4.6cqw,6cqh),16px)/1.6 var(--font-family,system-ui);color:${CT.ink}}.ct-preview .ct-preview-writing strong{font-weight:800;font-size:clamp(17px,min(8.4cqw,10cqh),30px);line-height:1.2;letter-spacing:-.01em;padding-right:.15em;margin-bottom:clamp(6px,3.5cqh,16px)}
+ .ct-preview .ct-preview-poem{top:0;bottom:66px;font-size:clamp(11px,min(5cqw,6cqh),17px);line-height:1.32}
+ .ct-preview .ct-preview-poem span{white-space:pre}
+ @container(max-height:205px){.ct-preview .ct-preview-poem{font-size:11px;line-height:1.2}.ct-preview .ct-preview-poem strong{font-size:16px;margin-bottom:4px}}
  .ct-preview .ct-preview-document span{font:clamp(10px,min(4.2cqw,5.2cqh),14px)/1.45 var(--font-family,system-ui)}.ct-preview .ct-preview-document b{display:block;font-size:clamp(9px,min(3.2cqw,4cqh),11px);margin:clamp(5px,3cqh,14px) 0 3px;text-transform:uppercase;letter-spacing:.14em;color:#5c5c59}.ct-preview .ct-preview-essay span{font-size:clamp(11px,min(4.5cqw,5.6cqh),15px);line-height:1.45}.ct-preview .ct-preview-essay-note{margin-top:clamp(5px,3cqh,12px)}.ct-preview .ct-preview-instrument{position:absolute;left:24px;right:24px;top:clamp(40px,13cqh,52px);bottom:clamp(52px,17cqh,64px);display:flex;align-items:center;justify-content:center}.ct-preview .ct-preview-instrument>div{width:100%;max-width:min(339px,calc((100cqh - clamp(92px,30cqh,116px) - 62px) * 8 / 3 + 35px))}.ct-preview .ct-rhythm-compact button.ct-rhythm-step{height:auto!important;max-height:none}.ct-preview .ct-rhythm-compact .ct-rhythm-controls{margin-top:12px}@container(max-height:230px){.ct-preview .ct-rhythm-compact .ct-rhythm-tempo{display:none!important}}
  .ct-preview .ct-preview-video{position:absolute;left:8%;top:8%;width:84%;height:66%;object-fit:contain;background:${CT.ink};border:0;border-radius:4px}
  `;box.appendChild(style);
@@ -415,6 +418,11 @@ function rotatePeers(canvas,view,draw){
    const text=document.createElement('div');text.className='ct-preview-writing ct-preview-essay';text.innerHTML='<strong>Croptop TLDR</strong><span>Self-serve websites with content feeds and revenue streams baked in.</span><span class="ct-preview-essay-note">You’re looking at it now. This site is a Croptop site.</span>';box.appendChild(text);
   }else if(cfg.key==='documents'){
    const text=document.createElement('div');text.className='ct-preview-writing ct-preview-document';text.innerHTML='<strong>How Croptop works</strong><span><b>Architecture</b>Local files. A publishing key. A network of copies.<b>Technical guide</b>From your first post to the peers that keep it.</span>';box.appendChild(text);
+  }else if(cfg.poem){
+   const text=document.createElement('div');text.className='ct-preview-writing ct-preview-poem';
+   const title=document.createElement('strong'),verse=document.createElement('span');
+   title.textContent=cfg.poem.title;verse.textContent=cfg.poem.verse;
+   text.append(title,verse);box.appendChild(text);
   }else if(cfg.media){
    const type=cfg.poster?'video':'audio';
    media=document.createElement(type);media.src=cfg.media;media.preload='metadata';media.setAttribute('aria-label',cfg.mediaLabel);

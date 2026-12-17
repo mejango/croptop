@@ -122,6 +122,7 @@ function stage() {
     }
     for (const width of [1200, 375]) {
       await p.setViewportSize({ width, height: 1550 });
+      assert.equal(await card('documents').locator('.ct-preview-writing strong').textContent(), 'How Croptop works');
       await card('documents').click();
       const doc = modal.locator('.ct-document');
       const flow = doc.locator('.ct-spec-flow');
@@ -157,6 +158,18 @@ function stage() {
         .first()
         .screenshot({ path: out + '/code' + width + '.png' });
       await close();
+      const poem = card('writing').locator('.ct-preview-poem');
+      await center(card('writing'));
+      await card('writing').screenshot({path:out+'/verse'+width+'.png'});
+      const title = await poem.locator('strong').innerText();
+      const verse = await poem.locator('span').innerText();
+      assert.equal(title,'After rain');
+      assert(await poem.evaluate(n=>{
+        const box=n.getBoundingClientRect();
+        const lines=n.querySelector('span').getBoundingClientRect();
+        return n.querySelector('strong').getBoundingClientRect().top>=box.top &&
+          lines.bottom<=box.bottom && lines.right<=box.right;
+      }), 'poem fits inside the photograph');
       for (const k of ['writing', 'start']) {
         await card(k).click();
         const el = modal.locator('[data-demo="' + k + '"]');
@@ -166,7 +179,11 @@ function stage() {
         assert.equal(await panel.evaluate((n) => getComputedStyle(n).backgroundColor), 'rgba(0, 0, 0, 0)');
         await panel.screenshot({ path: out + '/' + k + width + '.png' });
         assert(await el.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), 'overflow ' + k);
-        if (k === 'writing') await el.screenshot({ path: out + '/poem' + width + '.png' });
+        if (k === 'writing') {
+          assert.equal(await panel.locator('h2').innerText(), title);
+          assert.equal(await panel.locator('p').innerText(), verse);
+          await el.screenshot({ path: out + '/poem' + width + '.png' });
+        }
         if (k === 'start') {
           const grid = modal.locator('.ct-download-grid');
           await grid.waitFor();
