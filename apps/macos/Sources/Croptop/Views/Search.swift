@@ -41,6 +41,7 @@ struct PostQuery: Hashable {
     var offset = 0
     var retry = 0
     var imageRevision = 0
+    var asking = false
 
     private static func path(_ params: [URLQueryItem]) -> String {
         var url = URLComponents()
@@ -54,12 +55,14 @@ struct PostQuery: Hashable {
         Self.path(scope.params + [
             URLQueryItem(name: "q", value: text), URLQueryItem(name: "limit", value: "50"),
             URLQueryItem(name: "offset", value: String(offset))
-        ])
+        ] + (asking ? [URLQueryItem(name: "ask", value: "1")] : []))
     }
 
     static func readerPath(_ item: FeedItem) -> String {
         let scope = item.siteID.map(SearchScope.site) ?? .followed(item.ipns)
-        return path(scope.params + [URLQueryItem(name: "post", value: item.postID)])
+        var params = scope.params + [URLQueryItem(name: "post", value: item.postID)]
+        if let snapshot = item.snapshot { params.append(URLQueryItem(name: "snapshot", value: snapshot)) }
+        return path(params)
     }
 }
 
@@ -74,6 +77,7 @@ struct SearchView: View {
     @Environment(\.dismiss) private var dismiss
     @FocusState private var focused: Bool
     private let initial: SearchScope
+    @State private var asking = false
     @State private var scope: SearchScope
     @State private var text = ""
     @State private var offset = 0
@@ -98,13 +102,13 @@ struct SearchView: View {
     }
 
     private var query: PostQuery {
-        PostQuery(scope: scope, text: text.trimmingCharacters(in: .whitespacesAndNewlines), offset: offset, retry: retry, imageRevision: images.revision)
+        PostQuery(scope: scope, text: text.trimmingCharacters(in: .whitespacesAndNewlines), offset: offset, retry: retry, imageRevision: images.revision, asking: asking)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 14) {
-                TextField("Search posts", text: $text)
+                TextField(asking ? "Ask a question" : "Search posts", text: $text)
                     .font(Theme.body(18)).textFieldStyle(.plain).focused($focused)
                     .onChange(of: query.text) { _ in reset() }
                 Picker("Search in", selection: $scope) {
@@ -117,30 +121,45 @@ struct SearchView: View {
                     Text("Everything").tag(SearchScope.all)
                 }
                 .labelsHidden().fixedSize().onChange(of: scope) { _ in reset() }
-                if images.local { ImageSearchControls(images: images) }
+
                 Button("Done") { dismiss() }.buttonStyle(TextActionButtonStyle()).keyboardShortcut(.cancelAction)
+            }
+            HStack(spacing: 14) {
+                Picker("Mode", selection: $asking) {
+                    Text("Search").tag(false)
+                    Text("Ask").tag(true)
+                }
+                .labelsHidden().pickerStyle(.segmented).frame(width: 165)
+                .onChange(of: asking) { _ in reset(); focused = true }
+                Spacer()
+                if asking, images.local, !loading, !page.items.isEmpty {
+                    SummarizePassages(question: query.text, sources: Array(page.items.prefix(4)))
+                        .id(query)
+                } else if !asking && images.local {
+                    ImageSearchControls(images: images)
+                }
             }
             Divider()
             if let error {
                 HStack {
                     Text(error)
-                    Button("Retry") { retry += 1 }
+                    Button("Retry") { reset(); retry += 1 }
                 }
             } else if query.text.isEmpty {
-                Text("Search titles, tags and text. Put a phrase in quotes to match it exactly.")
+                Text(asking ? "Ask about the text of saved posts to see quoted sources." : "Search titles, tags and text. Put a phrase in quotes to match it exactly.")
             } else if loading || opening != nil {
                 LoadingTicker()
             } else {
                 if page.incomplete { Text("Some saved posts are unavailable. Results may be incomplete.") }
                 if page.total == 0 && imageHits.isEmpty {
-                    Text("No matches. Try different words or a wider scope.")
+                    Text(asking ? "No supporting passage found. Try different words or a wider scope." : "No matches. Try different words or a wider scope.")
                 } else {
-                    Text("\(displayed.count) shown" + (page.items.count < page.total ? " with more posts available" : ""))
+                    Text(asking ? "Passages from saved posts, ordered by relevance." : "\(displayed.count) shown" + (page.items.count < page.total ? " with more posts available" : ""))
                 }
             }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    if query.text.isEmpty && !images.popular(scope).isEmpty {
+                    if !asking && query.text.isEmpty && !images.popular(scope).isEmpty {
                         Text("Suggested topics on this Mac").font(Theme.bold(16)).padding(.vertical, 10)
                         ForEach(images.popular(scope), id: \.self) { topic in
                             Button { text = topic } label: {
@@ -148,18 +167,20 @@ struct SearchView: View {
                             }.buttonStyle(TextActionButtonStyle())
                         }
                     }
-                    ForEach(displayed) { item in
+                    ForEach(Array(displayed.enumerated()), id: \.element.id) { index, item in
                         Button { opening = item } label: {
                             VStack(alignment: .leading, spacing: 5) {
                                 HStack {
+                                    if asking { Text("[\(index + 1)]").font(Theme.bold(14)) }
                                     Text(item.site).lineLimit(1)
+                                    if item.siteID != nil { Text("Local copy") }
                                     Text(item.date.formatted(date: .abbreviated, time: .omitted))
                                     Spacer()
                                     Text(item.match ?? "")
                                 }.font(Theme.body(13)).foregroundColor(Theme.muted)
                                 Text(item.title.isEmpty ? "Untitled post" : item.title)
                                     .font(Theme.bold(18)).lineLimit(1)
-                                Text(item.summary).font(Theme.body(15)).lineLimit(3)
+                                Text(item.summary).font(Theme.body(15)).lineLimit(asking ? nil : 3)
                             }
                             .padding(12).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                         }.buttonStyle(.hover).disabled(opening != nil)
@@ -212,7 +233,7 @@ struct SearchView: View {
         do {
             if request.offset == 0 { try await Task.sleep(nanoseconds: 180_000_000) }
             var next = try await API.shared.search(request)
-            let extra = await images.results(request)
+            let extra = request.asking ? [] : await images.results(request)
             guard !Task.isCancelled, query == request else { return }
             imageHits = extra
             if request.offset > 0 {

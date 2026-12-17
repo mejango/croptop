@@ -1,0 +1,8 @@
+[
+ {"query":"Does visiting a site keep it online?","content":"Making a site takes a few steps. Publish a site from your Mac. A browser visit alone does not enroll that reader as a long-term host. Following makes keeping a copy an explicit part of using the application.","expected":"A browser visit alone"},
+ {"query":"Does visiting a site keep it online?","content":"Open site. Visit juicebox.money to explore projects and funding.","expected":""},
+ {"query":"Where are bananas grown?","content":"My daughter steps on the moon.","expected":""},
+ {"query":"What does the lighthouse illuminate?","content":"A lighthouse illuminates the harbor.","expected":"illuminates the harbor"},
+ {"query":"How do I export a backup?","content":"Click Export to save your backup.","expected":"Click Export"},
+ {"query":"What is it?","content":"It is a new post.","expected":""}
+]

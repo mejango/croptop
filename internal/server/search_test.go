@@ -125,3 +125,66 @@ func BenchmarkLibrarySearch(b *testing.B) {
 		s.search(httptest.NewRecorder(), req)
 	}
 }
+
+func TestQuestionPassages(t *testing.T) {
+	b, err := os.ReadFile("../../testdata/ask.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct{ Content, Query, Expected string }
+	if err = json.Unmarshal(b, &cases); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range cases {
+		d := searchDocument{body: readerText(c.Content)}
+		h, ok := d.passage(keywords(c.Query))
+		if ok != (c.Expected != "") || !strings.Contains(h.Summary, c.Expected) {
+			t.Errorf("question %q returned %q", c.Query, h.Summary)
+		}
+	}
+}
+
+func TestQuestionScopeAndChangedSource(t *testing.T) {
+	s, _ := feedTestServer(t)
+	mux := http.NewServeMux()
+	s.routesAPI(mux)
+	fetch := func(path string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest("GET", "/v0/search?"+path, nil))
+		return w
+	}
+	if err := s.Store.SaveSite(&store.Site{ID: "a", Name: "Mine"}); err != nil {
+		t.Fatal(err)
+	}
+	save := func(text string) {
+		if err := s.Store.SavePost("a", &store.Post{ID: "one", Content: text}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save("The lighthouse illuminates the harbor.")
+	saveFeedFollowing(t, s, follow.Entry{IPNS: "k51test"}, "Other", render.PublicPost{ID: "one", Content: "The lighthouse illuminates the cliff."})
+	ask := func(scope string, n int) searchResponse {
+		w := fetch("ask=1&q=what+does+the+lighthouse+illuminate&scope=" + scope)
+		var result searchResponse
+		if json.Unmarshal(w.Body.Bytes(), &result) != nil || result.Total != n {
+			t.Fatal(w.Body.String())
+		}
+		return result
+	}
+	ask("all", 2)
+	result := ask("owned", 1)
+	hit := result.Items[0]
+	if hit.Snapshot == "" || !strings.Contains(hit.Summary, "harbor") {
+		t.Fatal(hit)
+	}
+	path := "scope=owned&site=a&post=one&snapshot=" + hit.Snapshot
+	if fetch(path).Code != 200 {
+		t.Fatal("snapshot unavailable")
+	}
+	save("Another subject")
+	if fetch(path).Code != 409 {
+		t.Fatal("stale citation")
+	}
+	ask("owned", 0)
+	ask("following", 1)
+}

@@ -189,3 +189,5 @@ textarea.code[disabled] { color: var(--muted); }
 #search .item:hover { border-color: var(--hot); }
 #search > button { margin-top: 12px; }
 #search [hidden] { display: none; }
+#ask[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
+#search blockquote { margin: 8px 0; padding-left: 12px; border-left: 3px solid var(--hot); }

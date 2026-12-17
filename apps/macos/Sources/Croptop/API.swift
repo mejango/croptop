@@ -119,12 +119,13 @@ struct FeedItem: Codable, Identifiable, Hashable {
     var content: String?
     var attachments: [String]?
     var match: String?
+    var snapshot: String?
 
     var id: String { (siteID.map { "owned:" + $0 } ?? "following:" + ipns) + "/" + postID }
     var date: Date { Date(timeIntervalSinceReferenceDate: created) }
 
     enum CodingKeys: String, CodingKey {
-        case ipns, site, title, summary, link, url, created, preview, pinned, hero, siteID, content, attachments, match
+        case ipns, site, title, summary, link, url, created, preview, pinned, hero, siteID, content, attachments, match, snapshot
         case postID = "id"
     }
 }

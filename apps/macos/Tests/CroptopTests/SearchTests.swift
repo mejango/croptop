@@ -42,4 +42,17 @@ final class SearchTests: XCTestCase {
         XCTAssertTrue(SearchScope.site("my-site").includesOwned)
         XCTAssertTrue(SearchScope.all.includesOwned)
     }
+
+    func testAskUsesSelectedScopeAndReopensOnlyCitedVersion() throws {
+        let query = PostQuery(scope: .followed("peer"), text: "Where is the moon?", asking: true)
+        let parts = try XCTUnwrap(URLComponents(string: query.path))
+        let fields = Dictionary(uniqueKeysWithValues: (parts.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+        XCTAssertEqual(fields["ask"], "1")
+        XCTAssertEqual(fields["site"], "peer")
+        XCTAssertEqual(fields["scope"], "following")
+        var item = FeedItem(ipns: "peer", site: "Site", postID: "post", title: "", summary: "",
+                            link: "", url: "", created: 0, preview: false, pinned: false)
+        item.snapshot = "abc"
+        XCTAssertTrue(PostQuery.readerPath(item).hasSuffix("&snapshot=abc"))
+    }
 }

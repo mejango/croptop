@@ -176,7 +176,7 @@ test('Search keeps the console in place, scopes local results and cancels stale 
         const q = searchParams.get('q');
         if (q === 'old') await new Promise(resolve => setTimeout(resolve, 550));
         if (q === 'fail') return route.fulfill({status: 503, json: {error: 'Try again'}});
-        const items = q === 'nothing' ? [] : [{link: '/f/peer/post/', site: 'Peer', title: q, summary: '<b>text</b>', match: 'Body'}];
+        const items = q === 'nothing' ? [] : [{link: '/f/peer/post/', site: 'Peer', title: q, summary: '<b>text</b>', match: searchParams.has('ask') ? 'Source passage' : 'Body'}];
         return route.fulfill({json: {items, total: items.length * 2, incomplete: true}});
       }
       const data = {
@@ -223,5 +223,24 @@ test('Search keeps the console in place, scopes local results and cancels stale 
     await list.first().waitFor();
     assert.equal(requests.at(-1).site, 'peer');
     assert.equal(requests.at(-1).scope, 'following');
+
+    const ask = page.getByRole('button', {name: 'Ask', exact: true});
+    await ask.click();
+    const question = page.getByRole('textbox', {name: 'Ask a question'});
+    await question.fill('How does hosting work?');
+    await page.getByText('Source 1 — How does hosting work?').waitFor();
+    assert.equal(requests.at(-1).ask, '1');
+    assert.equal(requests.at(-1).site, 'peer');
+    assert.equal(await list.first().locator('blockquote').textContent(), '<b>text</b>');
+    assert.equal(await list.first().getAttribute('href'), '/f/peer/post/');
+    await page.getByRole('button', {name: 'Show more'}).click();
+    await page.getByText('Source 2 — How does hosting work?').waitFor();
+    await question.fill('nothing');
+    await page.getByText(/No supporting passages.*unavailable/).waitFor();
+    await question.fill('fail');
+    await page.getByText(/Ask unavailable.*Try again/).waitFor();
+    await ask.click();
+    await page.getByText(/Search unavailable.*Try again/).waitFor();
+    assert.equal(requests.at(-1).ask, undefined);
   } finally { await browser.close(); }
 });

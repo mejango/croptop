@@ -121,10 +121,12 @@
     scope.options[0].hidden = !current;
     scope.value = current ? "site" : view || !state.following.length ? "owned" : "following";
     input.value = "";
-    let timer, request;
+    const ask = $("#ask");
+    let timer, request, asking = false;
     const load = async () => {
       const controller = request = new AbortController();
       const params = new URLSearchParams({ q: input.value.trim(), scope: scope.value, limit: 50, offset: list.childElementCount });
+      if (asking) params.set("ask", "1");
       if (scope.value === "site") {
         params.set("scope", view === "f" ? "following" : "owned");
         params.set("site", id);
@@ -134,15 +136,20 @@
         const { items, total, incomplete } = await api("GET", "/v0/search?" + params, undefined, false, controller.signal);
         if (controller.signal.aborted) return;
         for (const item of items) {
-          list.append(h("a", { class: "item", href: item.link, target: "_blank", rel: "noopener" },
-            h("small", {}, [item.site, when(item.created)?.toLocaleDateString(), item.match].filter(Boolean).join(" / ")),
-            h("h2", {}, item.title || "Untitled"), h("p", {}, item.summary)));
+          const citation = asking ? "Source " + (list.childElementCount + 1) + " — " : "";
+          // The saved post can be newer than the last rendered website.
+          const href = item.siteID ? "#/site/" + encodeURIComponent(item.siteID) + "/post/" + encodeURIComponent(item.id) : item.link;
+          list.append(h("a", { class: "item", href, target: "_blank", rel: "noopener" },
+            h("small", {}, [item.site, item.siteID ? "Local copy" : "", when(item.created)?.toLocaleDateString(), item.match].filter(Boolean).join(" / ")),
+            h("h2", {}, citation + (item.title || "Untitled")), h(asking ? "blockquote" : "p", {}, item.summary)));
         }
-        status.textContent = (total ? list.childElementCount + " of " + total + " results" : "No matching posts.") +
+        const empty = asking ? "No supporting passages found. Try different words or a wider scope." : "No matching posts.";
+        const found = asking ? "Answer from saved posts, quoted in order of relevance." : list.childElementCount + " of " + total + " results";
+        status.textContent = (total ? found : empty) +
           (incomplete ? " Some saved sites are unavailable." : "");
         more.hidden = list.childElementCount >= total;
       } catch (err) {
-        if (!controller.signal.aborted) status.textContent = "Search unavailable. " + err.message;
+        if (!controller.signal.aborted) status.textContent = (asking ? "Ask unavailable. " : "Search unavailable. ") + err.message;
       } finally {
         if (!controller.signal.aborted) more.disabled = false;
       }
@@ -153,17 +160,25 @@
       list.replaceChildren();
       more.hidden = true;
       const query = input.value.trim();
-      status.textContent = query ? "Searching…" : "Use quotes for an exact phrase.";
+      status.textContent = query ? "Searching…" : asking ? "Ask a question to see passages from saved posts." : "Use quotes for an exact phrase.";
       if (query) timer = setTimeout(load, 180);
     };
     input.oninput = scope.onchange = reset;
     more.onclick = load;
-    $("button", search).onclick = () => search.close();
+    $(".quiet", search).onclick = () => search.close();
+    const setMode = (active) => {
+      asking = active;
+      ask.setAttribute("aria-pressed", String(active));
+      input.placeholder = active ? "Ask a question" : "Search posts";
+      input.setAttribute("aria-label", input.placeholder);
+      reset();
+    };
+    ask.onclick = () => { setMode(!asking); input.focus(); };
     search.oncancel = (e) => {
       if (input.value) { e.preventDefault(); input.value = ""; reset(); input.focus(); }
     };
     search.onclose = cancel;
-    reset();
+    setMode(false);
     search.showModal();
   };
   $("#find").onclick = openSearch;

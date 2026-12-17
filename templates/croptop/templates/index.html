@@ -11,8 +11,16 @@
 
 {% block main %}
 <style>
-  #post-search { margin-left: var(--spacing-4); min-width: 0; width: min(16em, 35%); align-self: center; font: inherit; font-size: 16px; color: inherit; background: transparent; border: var(--border-width) solid var(--control-border-color); padding: 8px; }
-  #post-search:focus-visible { outline: 2px solid var(--link-color); }
+  #search-controls { display: flex; margin-left: var(--spacing-4); min-width: 0; width: min(21em, 45%); }
+  #ask-posts { color: inherit; background: transparent; font: inherit; padding: 0 10px; border: var(--border-width) solid var(--control-border-color); border-left: 0; cursor: pointer; }
+  #ask-posts[aria-pressed="true"] { color: var(--link-color); box-shadow: inset 0 -2px currentColor; }
+  @media (max-width: 600px) {
+    #body-header { flex-wrap: wrap; }
+    #search-controls { width: 100%; margin-right: var(--spacing-4); }
+    #tags-container { flex: 1; min-width: 0; }
+  }
+  #post-search { flex: 1; min-width: 0; align-self: center; font: inherit; font-size: 16px; color: inherit; background: transparent; border: var(--border-width) solid var(--control-border-color); padding: 8px; }
+  #ask-posts:focus-visible, #post-search:focus-visible { outline: 2px solid var(--link-color); }
   #search-results { margin: 0 var(--spacing-4); overflow-wrap: anywhere; }
   #search-results a { display: block; padding: 1em 0; border-bottom: var(--border-width) solid var(--control-border-color); color: inherit; }
   #search-results a:hover strong { color: var(--link-color); }
@@ -21,7 +29,10 @@
 </style>
 <div id="body-dom">
   <div id="body-header">
-    <input id="post-search" type="search" placeholder="Search posts" aria-label="Search posts" aria-controls="search-results" maxlength="256" autocomplete="off">
+    <div id="search-controls">
+      <input id="post-search" type="search" placeholder="Search posts" aria-label="Search posts" aria-controls="search-results" maxlength="256" autocomplete="off">
+      <button id="ask-posts" type="button" aria-pressed="false" aria-controls="search-results">Ask</button>
+    </div>
     <div id="tags-container">
       <div id="tags">
         <div id="default-tag" class="tag"><span class="tag-text">all</span></div>
@@ -734,6 +745,7 @@
   }
 
   const searchInput = document.getElementById("post-search");
+  const askPosts = document.getElementById("ask-posts");
   const results = document.getElementById("search-results");
   const matches = document.getElementById("matches");
   const matchCount = document.getElementById("match-count");
@@ -780,6 +792,41 @@
     return hits.sort((a,b) => a.rank - b.rank || b.post.created - a.post.created || a.post.id.localeCompare(b.post.id));
   };
 
+  // Match the local reader's sentence windows. Quote only text from this feed.
+  const questionNoise = new Set("a the an and as at by in on is am are was were can could do does did for from how if i me my of to be this that it its which what where when who why would will should you your about with we our have has there show find tell".split(" "));
+  const passageTerms = text => new Set((text.toLowerCase().match(/[\p{L}\p{N}]+(?:\.[\p{L}\p{N}]+)*/gu) || [])
+    .filter(word => !questionNoise.has(word))
+    .map(word => word.length > 4 ? word.replace(/^(.{3,}?)(?:ing|ed|s)$/, "$1") : word));
+
+  const findPassages = (articles, query) => {
+    const terms = passageTerms(query);
+    if (!terms.size) return [];
+    const hits = [];
+    for (const post of articles) {
+      const sentences = postText(post).body.split(/(?<=[.?!。！？])\s+/);
+      const frequency = new Map();
+      const keys = sentences.map(sentence => {
+        const found = [...passageTerms(sentence)].filter(word => terms.has(word));
+        for (const word of found) frequency.set(word, (frequency.get(word) || 0) + 1);
+        return found;
+      });
+      if (frequency.size * 2 <= terms.size) continue;
+      let best;
+      for (let i = 0; i < sentences.length; i++) {
+        if (!keys[i].length) continue;
+        const overlap = new Set(keys[i].concat(keys[i+1] || []));
+        if (overlap.size < Math.min(2, terms.size) || overlap.size * 2 < terms.size) continue;
+        const score = [...overlap].reduce((sum, word) => sum + 1 / frequency.get(word), 0);
+        if (best && score <= best.score) continue;
+        const snippet = overlap.size > keys[i].length ? sentences[i] + " " + sentences[i+1] : sentences[i];
+        if (snippet.length <= 640) best = {post, snippet, score};
+      }
+      if (best) hits.push({...best, coverage: frequency.size});
+    }
+    // Prefer the source covering more of the question when passage scores tie.
+    return hits.sort((a,b) => b.score - a.score || b.coverage - a.coverage || b.post.created - a.post.created).slice(0, 5);
+  };
+
   const searchPosts = () => {
     const query = searchInput.value.trim();
     matches.replaceChildren();
@@ -792,8 +839,12 @@
       matchCount.textContent = document.getElementById("posts-retry") ? "Posts unavailable." : "Loading posts…";
       return;
     }
-    const hits = findPosts(searchablePosts, query);
-    matchCount.textContent = hits.length ? hits.length + (hits.length === 1 ? " match" : " matches") :
+    const asking = askPosts.getAttribute("aria-pressed") === "true";
+    const hits = asking ? findPassages(searchablePosts, query) : findPosts(searchablePosts, query);
+    if (asking) {
+      matchCount.textContent = hits.length ? "Passages from this site" :
+        activeTags.length ? "No close passage. Select all tags to broaden the search." : "No close passage. Try a different question.";
+    } else matchCount.textContent = hits.length ? hits.length + (hits.length === 1 ? " match" : " matches") :
       activeTags.length ? "No matches. Select all tags to broaden the search." : "No matching posts.";
     let offset = 0;
     const more = document.createElement("button");
@@ -812,7 +863,7 @@
         title.textContent = post.title || "Untitled post";
         const date = document.createElement("small");
         date.textContent = formatTimestamp(post.created);
-        link.append(title, date, snippet);
+        link.append(title, date, asking ? "“" + snippet + "”" : snippet);
         matches.append(link);
       }
       offset += IndexCONFIG.defaultPageSize;
@@ -820,6 +871,14 @@
     };
     more.onclick();
   };
+  askPosts.addEventListener("click", () => {
+    const asking = askPosts.getAttribute("aria-pressed") !== "true";
+    askPosts.setAttribute("aria-pressed", String(asking));
+    searchInput.placeholder = asking ? "Ask this site" : "Search posts";
+    searchInput.setAttribute("aria-label", searchInput.placeholder);
+    searchInput.focus();
+    searchPosts();
+  });
   searchInput.addEventListener("input", () => {
     clearTimeout(searchDelay);
     searchDelay = setTimeout(searchPosts, 120);

@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import {readFile} from "node:fs/promises"
 const {chromium} = await import(process.env.PLAYWRIGHT_MODULE)
 const cases = JSON.parse(await readFile("../../testdata/search.json"))
+const askCases = JSON.parse(await readFile("../../testdata/ask.json"))
 const root = process.argv[2]
 const feed = JSON.parse(await readFile(root+"/planet.json"))
 const example = feed.articles[0]
@@ -9,6 +10,8 @@ feed.articles = Array.from({length:32},(_,i)=>({
   id:"post-"+i, title:"Test "+i, created:example.created+i, tags:i===2?{logo:"Logo"}:{}, attachments:[],
   content:i===31 ? "A blue moon <script>ignoreMe()</script>" : "Test post"
 }))
+feed.articles[0].content = askCases[0].content
+feed.articles[1].content = "Keep your own copy online."
 const browser = await chromium.launch({args:["--use-mock-keychain","--password-store=basic"]})
 try {
   for (const width of [375,1200]) {
@@ -32,6 +35,11 @@ try {
     for (const row of cases) {
       assert.equal(await page.evaluate(({content,query})=>findPosts([{content}],query).length>0,row),row.match,row.query)
     }
+    for (const row of askCases) {
+      const snippets = await page.evaluate(({query,content})=>findPassages([{content}],query).map(hit=>hit.snippet),row)
+      if (row.expected) assert(snippets[0]?.includes(row.expected),row.query)
+      else assert.deepEqual(snippets,[],row.query)
+    }
     const initial=requests
     await input.fill("missing")
     await page.getByText("No matching posts.").waitFor()
@@ -54,6 +62,25 @@ try {
     assert.equal(await link.count(),32)
     await input.press("Escape")
     await page.locator("#search-results").waitFor({state:"hidden"})
+    const ask=page.locator("#ask-posts")
+    await ask.click()
+    await input.fill(askCases[0].query)
+    const first=link.first()
+    assert.match(await first.innerText(),/A browser visit alone.*Following makes keeping/)
+    assert.equal(await first.getAttribute("href"),"./post-0/")
+    assert(await first.locator("small").innerText())
+    await page.locator("#custom-tag-logo").click()
+    await page.getByText(/No close passage/).waitFor()
+    await page.locator("#default-tag").click()
+    await first.click()
+    await page.waitForURL("**/post-0/")
+    await page.goBack()
+    assert.equal(await input.inputValue(),askCases[0].query)
+    const beforeAsk=requests
+    await input.fill("What color is a blackbird?")
+    await page.getByText(/No close passage/).waitFor()
+    assert.equal(await link.count(),0)
+    assert.equal(requests,beforeAsk)
     await page.close()
   }
 } finally {

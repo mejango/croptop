@@ -15,6 +15,7 @@ import (
 )
 
 type searchHit struct {
+	Snapshot string `json:"snapshot,omitempty"`
 	feedItem
 	Match string `json:"match"`
 	score int
@@ -225,6 +226,10 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 404, errors.New("post unavailable"))
 			return
 		}
+		if v := q.Get("snapshot"); v != "" && v != postVersion(result.Title, readerText(result.Content)) {
+			writeErr(w, 409, errors.New("the source has changed. Run the question again"))
+			return
+		}
 		writeJSON(w, 200, result)
 		return
 	}
@@ -254,6 +259,10 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	terms := searchTerms(q.Get("q"))
+	var asking map[string]bool
+	if q.Get("ask") == "1" {
+		asking = keywords(q.Get("q"))
+	}
 	res := searchResponse{Items: []searchHit{}}
 	if len(terms) == 0 {
 		writeJSON(w, 200, res)
@@ -273,7 +282,14 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 				if r.Context().Err() != nil {
 					return
 				}
-				if hit, ok := d.find(terms); ok {
+				var hit searchHit
+				var ok bool
+				if asking != nil {
+					hit, ok = d.passage(asking)
+				} else {
+					hit, ok = d.find(terms)
+				}
+				if ok {
 					res.Items = append(res.Items, hit)
 				}
 			}
