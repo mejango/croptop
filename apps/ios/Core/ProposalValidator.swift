@@ -142,9 +142,9 @@ public enum ProposalValidator {
         return hash == 0 || length > 0
     }
 
-    /// A deliberately small canonical DAG-CBOR reader for the five IPNS fields.
+    /// A deliberately small canonical DAG-CBOR reader for signed protocol fields.
     /// No recursion, indefinite lengths, tags, floats or arbitrary CBOR values.
-    private struct CBORReader {
+    struct CBORReader {
         var bytes: [UInt8]
         var offset = 0
         var finished: Bool { offset == bytes.count }

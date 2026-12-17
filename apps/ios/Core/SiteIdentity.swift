@@ -51,11 +51,15 @@ public struct SiteIdentity: Sendable {
     public var seed: Data { key.rawRepresentation }
     public var publicKey: Data { key.publicKey.rawRepresentation }
 
-    public var ipns: String {
+    var cid: Data {
         // CIDv1/libp2p-key + identity multihash of the Ed25519 public-key
         // protobuf (field 1 type=1, field 2 32 raw bytes), in lower base36.
         let cid = [UInt8]([0x01, 0x72, 0x00, 0x24, 0x08, 0x01, 0x12, 0x20]) + publicKey
-        return "k" + Self.base36(Array(cid))
+        return Data(cid)
+    }
+
+    public var ipns: String {
+        "k" + Self.base36(Array(cid))
     }
 
     public func sign(_ payload: Data) throws -> Data { try key.signature(for: payload) }
