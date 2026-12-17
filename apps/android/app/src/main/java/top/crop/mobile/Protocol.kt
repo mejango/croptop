@@ -17,6 +17,7 @@ import java.util.Base64
 /** All bytes signed by this client pass through this protocol boundary. */
 object Protocol {
     private val pkcs8Prefix = hexBytes("302e020100300506032b657004220420")
+    private val recordPrefix = "ipns-signature:".toByteArray()
     private val ipnsPrefix = hexBytes("0172002408011220")
     fun decode(value: String): ByteArray = Base64.getDecoder().decode(value)
     fun encode(value: ByteArray): String = Base64.getEncoder().encodeToString(value)
@@ -122,10 +123,14 @@ object Protocol {
 
     fun identity(der: ByteArray): String = "k" + BigInteger(1, ipnsPrefix + key(der).generatePublicKey().encoded).toString(36)
     fun sign(der: ByteArray, payload: ByteArray): String {
+        return encode(edSignature(der, payload))
+    }
+
+    private fun edSignature(der: ByteArray, payload: ByteArray): ByteArray {
         val signer = Ed25519Signer()
         signer.init(true, key(der))
         signer.update(payload, 0, payload.size)
-        return encode(signer.generateSignature())
+        return signer.generateSignature()
     }
 
     fun origin(value: String): String {
@@ -156,12 +161,16 @@ object Protocol {
         if (der.size == ED_SIZE) return Authorization(sign(der, payload))
         val binding = der.copyOfRange(BINDING_OFFSET, der.size)
         val wrapped = "croptop-site-auth-v1\u0000".toByteArray() + MessageDigest.getInstance("SHA-256").digest(binding) + payload
-        val domain = purpose.domain.toByteArray()
-        val message = domain + 0.toByte() + wrapped
+        return Authorization(sign(der, wrapped), encode(binding), encode(pqSignature(der, purpose.domain, wrapped)))
+    }
+
+    private fun pqSignature(der: ByteArray, label: String, payload: ByteArray): ByteArray {
+        val domain = label.toByteArray()
+        val message = domain + 0.toByte() + payload
         val signer = MLDSASigner()
         signer.init(true, ParametersWithContext(ParametersWithRandom(pqKey(der)), domain))
         signer.update(message, 0, message.size)
-        return Authorization(sign(der, wrapped), encode(binding), encode(signer.generateSignature()))
+        return signer.generateSignature()
     }
 
     data class Signatures(val proposalId: String, val recordSignature: String, val push: Authorization)
@@ -214,7 +223,7 @@ object Protocol {
     // Boxo's DAG-CBOR v2 map: exact keys/types, canonical integer/length encoding,
     // fixed TTL and validity type. Unknown/duplicate fields and trailing data fail.
     fun validateRecord(payload: ByteArray, cid: String, sequence: Long, now: Long, proposalTime: Long = now, proposalExpiry: Long = now) {
-        val prefix = "ipns-signature:".toByteArray(Charsets.UTF_8)
+        val prefix = recordPrefix
         require(payload.size in prefix.size + 1..4096 && payload.copyOfRange(0, prefix.size).contentEquals(prefix)) { "Invalid IPNS signing domain." }
         val cbor = Cbor(payload.copyOfRange(prefix.size, payload.size))
         require(cbor.length(5) == 5L) { "Unexpected IPNS record fields." }
