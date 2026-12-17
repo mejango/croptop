@@ -71,6 +71,7 @@ func (p *Publisher) hostRead(ctx context.Context, base, path string, policy ...*
 // A new copy starts P2P; a replacement keeps the saved owner preferences,
 // including absent keys, rather than inheriting older remote choices.
 func restoreStorageChoice(site, local *store.Site) error {
+	delete(site.Raw, coSignedKey)
 	mode := store.StorageP2P
 	if local != nil {
 		mode = local.StorageMode()
@@ -79,7 +80,7 @@ func restoreStorageChoice(site, local *store.Site) error {
 		return err
 	}
 	if local != nil {
-		for _, key := range []string{HostKey, NameKey, gateway.SettingKey} {
+		for _, key := range []string{HostKey, NameKey, gateway.SettingKey, coSignedKey} {
 			if value, ok := local.Raw[key]; ok {
 				site.Raw[key] = value
 			} else {

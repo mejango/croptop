@@ -56,6 +56,9 @@ func (p *Publisher) pull(ctx context.Context, site *store.Site, rec *ipfs.Record
 	if current, err := p.hostedSite(site); err == nil {
 		host = HostOf(current)
 	}
+	if err := p.verifyMerge(ctx, site, rec, host, cid); err != nil {
+		return 0, 0, err
+	}
 	eng, sparse := p.Node.(postEngine)
 	var root map[string]string
 	p.log("fetching %s", cid)

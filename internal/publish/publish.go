@@ -652,6 +652,7 @@ func (p *Publisher) published(siteID, cid string, seq uint64) error {
 		rememberVersion(s, deref(s.LastPublishedCID))
 		rememberVersion(s, cid)
 		rememberBinding(s, binding)
+		p.rememberSigningMode(s)
 		s.IPNSSequence, s.LastPublishedCID, s.LastPublished, s.PublishedElsewhere = seq, &cid, &now, false
 	})
 }
@@ -700,6 +701,15 @@ func (p *Publisher) Keepalive(ctx context.Context, siteID string) error {
 	if c := strings.TrimPrefix(rec.Value, "/ipfs/"); c != *site.LastPublishedCID {
 		switch {
 		case site.IPNSSequence == 0:
+			// An imported library can have a zero local sequence but retain
+			// the owner's requirement for authenticated updates.
+			host := ""
+			if site.HostingEnabled() {
+				host = HostOf(site)
+			}
+			if err := p.verifyMerge(ctx, site, rec, host, c); err != nil {
+				return err
+			}
 			// never published from here: the network's record is the baseline
 			return p.saveSite(site.ID, func(s *store.Site) {
 				rememberVersion(s, c)
@@ -723,7 +733,7 @@ func (p *Publisher) Keepalive(ctx context.Context, siteID string) error {
 		return err
 	}
 	// the network serves our CID; nobody else is publishing
-	return p.saveSite(site.ID, func(s *store.Site) { s.IPNSSequence, s.PublishedElsewhere = seq, false })
+	return p.saveSite(site.ID, func(s *store.Site) { p.rememberSigningMode(s); s.IPNSSequence, s.PublishedElsewhere = seq, false })
 }
 
 // CatchUp takes in what another machine published, if the site's host has

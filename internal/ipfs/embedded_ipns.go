@@ -217,7 +217,7 @@ func parseNetworkRecord(b []byte) (*Record, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := &Record{Value: value.String(), Sequence: seq, HasProof: rec.MetadataExists(pqRecordField)}
+	r := &Record{Raw: b, Value: value.String(), Sequence: seq, HasProof: rec.MetadataExists(pqRecordField)}
 	r.Validity, _ = rec.Validity()
 	return r, nil
 }

@@ -472,3 +472,47 @@ func TestPublishAndRenewCoSigned(t *testing.T) {
 		t.Fatal("renewed with corrupt saved pin")
 	}
 }
+
+func TestCoSignedOwnerRejectsUnverifiedMerge(t *testing.T) {
+	r := newChangesRig(t)
+	site, err := r.store.Site(fixtureID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(site.Raw[coSignedKey]) == 0 || len(site.Public()[coSignedKey]) != 0 {
+		t.Fatal("owner signing state must persist privately")
+	}
+	rec, err := r.laptop.NetworkRecord(t.Context(), r.ipns)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cid := deref(site.LastPublishedCID)
+	if err = r.p.verifyMerge(t.Context(), site, rec, "", cid); err != nil {
+		t.Fatal(err)
+	}
+	// Even a correctly signed classical update cannot authorize new content.
+	rec.Sequence++
+	unsigned, payload, err := ipfs.NewUnsignedRecord(r.ipns, cid, rec.Sequence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig, err := r.laptop.Keystore().Sign(fixtureID, payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.Raw, err = ipfs.CompleteRecord(r.ipns, unsigned, sig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = r.p.pull(t.Context(), site, rec); err == nil || !strings.Contains(err.Error(), "co-signed") {
+		t.Fatal("unsigned merge", err)
+	}
+	rec.Raw = r.laptop.Record(fixtureID)
+	if err = r.p.verifyMerge(t.Context(), site, rec, "", cid); err == nil {
+		t.Fatal("copied old proof allowed a different sequence")
+	}
+	rec.Sequence--
+	if err = r.p.verifyMerge(t.Context(), site, rec, "", "other"); err == nil {
+		t.Fatal("copied proof allowed a different destination")
+	}
+}

@@ -102,3 +102,54 @@ func (p *Publisher) inspectBinding(ctx context.Context, eng postEngine, hostURL,
 	}
 	return b, siteidentity.CheckBinding(name, pin, b)
 }
+
+// Private owner state. Once this machine co-signs an update, an unfamiliar
+// version must prove its destination before a merge can turn it into local
+// posts that a later publish would sign with both keys.
+const coSignedKey = "croptopCoSignedIPNS"
+
+func (p *Publisher) rememberSigningMode(s *store.Site) {
+	if ipfs.HasIPNSProof(recordOf(p.Node, s.ID)) {
+		setRaw(s, coSignedKey, "v1")
+	}
+}
+
+func (p *Publisher) verifyMerge(ctx context.Context, site *store.Site, rec *ipfs.Record, host, cid string) error {
+	if len(site.Raw[coSignedKey]) == 0 {
+		return nil
+	}
+	pin, err := p.Node.Keystore().StoredBinding(site.ID)
+	if err != nil {
+		return err
+	}
+	if err = site.CheckPublishedBinding(pin); err != nil {
+		return err
+	}
+	want := ipfs.PQHead{CID: cid, Sequence: rec.Sequence}
+	matches := func(raw []byte) bool {
+		head, err := ipfs.VerifyExperimentalIPNS(site.IPNS, pin, raw, ipfs.PQHead{})
+		return err == nil && head == want
+	}
+	if matches(rec.Raw) {
+		return nil
+	}
+	// The host may have advanced before the DHT. Its JSON head alone is
+	// insufficient. Fetch the exact record under the current storage policy.
+	if host != "" {
+		raw, status, err := p.hostRead(ctx, host, routingPath(site.IPNS, cid, rec.Sequence), site)
+		if err == nil && status == 200 && matches(raw) {
+			return nil
+		}
+	}
+	if len(rec.Raw) == 0 {
+		if node, ok := p.Node.(interface {
+			GetRecord(context.Context, string) ([]byte, error)
+		}); ok {
+			raw, err := node.GetRecord(ctx, site.IPNS)
+			if err == nil && matches(raw) {
+				return nil
+			}
+		}
+	}
+	return errors.New("cannot merge a remote version without a matching co-signed IPNS record")
+}
