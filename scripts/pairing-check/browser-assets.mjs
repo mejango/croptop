@@ -1,0 +1,22 @@
+import { readFile } from 'node:fs/promises';
+export const { chromium, webkit } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
+export const read = path => readFile(new URL(path, import.meta.url), 'utf8');
+const worker = await read('../../worker/src/mobile.js');
+const policy = worker.match(/"content-security-policy": "([^"]+)"/)[1];
+
+export async function serveAssets(page, { allow, harness, test, wasm }) {
+  const workerPolicy = allow ? "default-src 'none'; script-src 'wasm-unsafe-eval'" : policy;
+  await page.route('**/*', route => {
+    const url = new URL(route.request().url());
+    if (url.origin !== 'http://127.0.0.1') return route.abort();
+    switch (url.pathname) {
+      case '/': return route.fulfill({ contentType: 'text/html', headers: { 'Content-Security-Policy': policy },
+        body: '<script type="module" src="/test.mjs"></script>' });
+      case '/test.mjs': return route.fulfill({ contentType: 'text/javascript', body: harness });
+      case '/kem-worker.mjs': return route.fulfill({ contentType: 'text/javascript', body: test,
+        headers: { 'Content-Security-Policy': workerPolicy } });
+      case '/kem.wasm': return route.fulfill({ contentType: 'application/wasm', body: wasm });
+      default: return route.abort();
+    }
+  });
+}

@@ -2,11 +2,7 @@
 // on an external module script, including compilation of the actual Wasm.
 import { loadModule } from './load.mjs';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
-const { chromium, webkit } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const read = path => readFile(new URL(path, import.meta.url), 'utf8');
-const worker = await read('../../worker/src/mobile.js');
-const policy = worker.match(/"content-security-policy": "([^"]+)"/)[1];
+import { chromium, webkit, read, serveAssets } from './browser-assets.mjs';
 const wasm = await loadModule(process.argv[2]);
 const fixture = JSON.parse(await read('../../testdata/mobile-pairing-v2.json'));
 const source = await read('./encapsulate.mjs');
@@ -50,20 +46,7 @@ for (const engine of [chromium, webkit]) {
   try {
     for (const allow of [false, true]) {
       const page = await browser.newPage();
-      const workerPolicy = allow ? "default-src 'none'; script-src 'wasm-unsafe-eval'" : policy;
-      await page.route('**/*', route => {
-        const url = new URL(route.request().url());
-        if (url.origin !== 'http://127.0.0.1') return route.abort();
-        switch (url.pathname) {
-          case '/': return route.fulfill({ contentType: 'text/html', headers: { 'Content-Security-Policy': policy },
-            body: '<script type="module" src="/test.mjs"></script>' });
-          case '/test.mjs': return route.fulfill({ contentType: 'text/javascript', body: harness });
-          case '/kem-worker.mjs': return route.fulfill({ contentType: 'text/javascript', body: test,
-            headers: { 'Content-Security-Policy': workerPolicy } });
-          case '/kem.wasm': return route.fulfill({ contentType: 'application/wasm', body: wasm });
-          default: return route.abort();
-        }
-      });
+      await serveAssets(page, { allow, harness, test, wasm });
       await page.goto('http://127.0.0.1/');
       await page.waitForFunction(() => document.title.length > 0, null, { timeout: 5000 });
       const { blocked, data: result } = JSON.parse(await page.title());

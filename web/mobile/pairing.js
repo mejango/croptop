@@ -16,12 +16,16 @@ export async function derivePairingKeys(privateKey, info) {
   const pub = await crypto.subtle.importKey('raw', decode64(info.senderPublicKey),
     { name: 'ECDH', namedCurve: 'P-256' }, false, []);
   const secret = await crypto.subtle.deriveBits({ name: 'ECDH', public: pub }, privateKey, 256);
+  return expandPairingKeys(secret, pairingTranscript(info), 'v1');
+}
+
+async function expandPairingKeys(secret, transcript, version) {
   const root = await crypto.subtle.importKey('raw', secret, 'HKDF', false, ['deriveBits', 'deriveKey']);
-  const salt = await crypto.subtle.digest('SHA-256', pairingTranscript(info));
+  const salt = await crypto.subtle.digest('SHA-256', transcript);
   const algorithm = infoText => ({ name: 'HKDF', hash: 'SHA-256', salt, info: encoder.encode(infoText) });
-  const key = await crypto.subtle.deriveKey(algorithm('croptop-pairing-key-v1'), root,
+  const key = await crypto.subtle.deriveKey(algorithm('croptop-pairing-key-' + version), root,
     { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
-  const codeBytes = await crypto.subtle.deriveBits(algorithm('croptop-pairing-code-v1'), root, 32);
+  const codeBytes = await crypto.subtle.deriveBits(algorithm('croptop-pairing-code-' + version), root, 32);
   const code = String(new DataView(codeBytes).getUint32(0) % 100000000).padStart(8, '0');
   return { key, code };
 }
