@@ -161,7 +161,7 @@ class MainActivity : Activity() {
         if (requestCode == 100) intake(data.data!!, data.type)
         if (requestCode == 101) {
             try {
-                val pem = contentResolver.openInputStream(data.data!!)?.use { String(MobileApi.readBounded(it, 8192), Charsets.UTF_8) }
+                val pem = contentResolver.openInputStream(data.data!!)?.use { String(MobileApi.readBounded(it, Protocol.MAX_PEM_BYTES.toLong()), Charsets.UTF_8) }
                     ?: error("The key file could not be opened.")
                 keyInput?.setText(pem)
             } catch (error: Exception) { status = error.message ?: "The key file could not be read."; render() }

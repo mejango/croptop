@@ -23,7 +23,7 @@ interface SiteSigner {
     }
 }
 
-/** The imported Ed25519 key is encrypted by a non-exportable Android Keystore AES key. */
+/** The complete site key bundle is encrypted by a non-exportable Android Keystore AES key. */
 class SiteKeyStore(context: Context) : SiteSigner {
     private val file = File(context.noBackupFilesDir, "site-key.json")
     private val alias = "top.crop.mobile.site-key.v1"

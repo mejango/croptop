@@ -52,7 +52,7 @@ Missing required signing, partially supplied variables, and a malformed signing 
 3. Choose or share one PNG, JPEG, WebP, HEIC, or HEIF image. Croptop retains its own copy before the temporary share URI disappears. Add an optional caption/title, prepare the normalized preview, then tap **Publish screenshot**.
 4. Reopen the app and use **Check status / retry** after a disconnect or process termination. Pending work keeps its destination, operation ID, image bytes/digest, text, and last known service state. A new operation is never silently substituted for an uncertain one.
 
-The root site key grants full site control. Android Keystore holds a non-exportable AES-GCM wrapping key; the imported Ed25519 key is encrypted in app-private, backup-excluded storage. Signing briefly decrypts it in-process and wipes the temporary DER bytes. Private keys are never included in API requests. Removing the connection deletes this phone's local key; it does not revoke other copies. Keep an original backup.
+A bound site's backup contains the Ed25519 key, ML-DSA-65 seed and signed binding. Keep the complete backup private. Both keys are required for a verified move. Android checks the binding against both keys before encrypting them together in app-private, backup-excluded storage with a non-exportable Android Keystore AES-GCM key. Signing briefly decrypts the bundle in-process and wipes the temporary bytes. Session and push requests carry both signatures and the public binding. Private keys stay local. Legacy connections can sign for unbound sites. Once a site binds, reconnect with the full backup or pair again. Removing a connection deletes this phone's local copy without revoking other copies.
 
 Draft files and metadata are private and excluded from Android backup. Clearing app data/uninstalling deletes those local drafts and the connection. Failed or unfinished drafts are retained, and a re-delivered share reopens an existing unfinished draft of the same source image. Multiple-image shares are rejected without silently choosing the first image. Capturing before connection is supported.
 
@@ -109,9 +109,9 @@ export PAIRING_CP="$out/receiver.jar:$PAIRING_JARS/bcprov-jdk18on-1.80.jar:$PAIR
 tests="$PAIRING_CP:$PAIRING_JARS/junit-4.13.2.jar:$PAIRING_JARS/hamcrest-core-1.3.jar"
 kotlinc -jvm-target 17 -include-runtime -d "$out/receiver.jar" -cp "${tests#*:}" \
   "$src"/main/java/top/crop/mobile/{DraftStore,Protocol,PairingProtocol,HybridPairing}.kt \
-  "$src"/test/java/top/crop/mobile/{HybridReceiver,PairingProtocolTest,HybridPairingTest}.kt
+  "$src"/test/java/top/crop/mobile/{HybridReceiver,PairingProtocolTest,HybridPairingTest,SiteIdentityTest}.kt
 java -cp "$tests:docs/design:testdata" org.junit.runner.JUnitCore \
-  top.crop.mobile.PairingProtocolTest top.crop.mobile.HybridPairingTest
+  top.crop.mobile.PairingProtocolTest top.crop.mobile.HybridPairingTest top.crop.mobile.SiteIdentityTest
 cat > "$out/receiver" <<'SCRIPT'
 #!/bin/sh
 exec java -cp "$PAIRING_CP" top.crop.mobile.HybridReceiverKt

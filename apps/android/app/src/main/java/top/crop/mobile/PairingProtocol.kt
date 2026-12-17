@@ -110,13 +110,12 @@ class PairingProtocol internal constructor(private val receiver: KeyPair, privat
         internal fun decryptSite(response: JSONObject, key: ByteArray, transcript: String, origin: String, ipns: String): String {
             val nonce = canonicalBase64(response.getString("nonce"))
             val ciphertext = canonicalBase64(response.getString("ciphertext"))
-            require(nonce.size == 12 && ciphertext.size in 17..65_552) { "Invalid encrypted phone connection." }
+            require(nonce.size == 12 && ciphertext.size in 17..16_384) { "Invalid encrypted phone connection." }
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, nonce))
             cipher.updateAAD(transcript.toByteArray(Charsets.UTF_8))
             val plaintext = cipher.doFinal(ciphertext)
-            val json = JSONObject(String(plaintext, Charsets.UTF_8))
-            plaintext.fill(0)
+            val json = try { JSONObject(String(plaintext, Charsets.UTF_8)) } finally { plaintext.fill(0) }
             require(integer(json, "version") == 1L && json.getString("origin") == origin && json.getString("ipns") == ipns) { "The received key belongs to another site or service." }
             require(json.get("name") is String && json.get("pem") is String) { "Invalid site key envelope." }
             val pem = json.getString("pem")

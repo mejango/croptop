@@ -46,7 +46,7 @@ class MobileApi(private val keys: SiteSigner, private val connect: (URL) -> Http
         val authorization = keys.withKey {
             keys.requireCurrent(expected)
             require(Protocol.identity(it) == connection.ipns) { "The signing key changed during connection setup." }
-            Protocol.authorize(it, payload)
+            Protocol.authorize(it, payload, Protocol.Purpose.SESSION)
         }
         val body = authorization.write(JSONObject().put("id", challenge.getString("id")), "signature")
         val session = json("POST", "/session", body, false, expected)

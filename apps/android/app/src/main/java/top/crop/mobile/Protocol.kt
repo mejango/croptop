@@ -2,6 +2,11 @@ package top.crop.mobile
 
 import org.bouncycastle.crypto.params.Ed25519PrivateKeyParameters
 import org.bouncycastle.crypto.signers.Ed25519Signer
+import org.bouncycastle.crypto.params.ParametersWithContext
+import org.bouncycastle.crypto.params.ParametersWithRandom
+import org.bouncycastle.pqc.crypto.mldsa.MLDSAParameters
+import org.bouncycastle.pqc.crypto.mldsa.MLDSAPrivateKeyParameters
+import org.bouncycastle.pqc.crypto.mldsa.MLDSASigner
 import org.json.JSONObject
 import java.math.BigInteger
 import java.net.URI
@@ -17,17 +22,102 @@ object Protocol {
     fun encode(value: ByteArray): String = Base64.getEncoder().encodeToString(value)
     fun sha256(value: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(value).joinToString("") { "%02x".format(it) }
 
+    const val MAX_PEM_BYTES = 12_288
+    private const val ED_SIZE = 48
+    private const val BINDING_OFFSET = ED_SIZE + 32
+    private val pqPrefix = hexBytes("3034020100300b060960864801650304031204228020")
+    private val pemBlock = Regex("""-----BEGIN (PRIVATE KEY|CROPTOP BINDING)-----\s*([A-Za-z0-9+/=\r\n]+)-----END \1-----""")
+
+    // Preserve existing wrapped Ed25519 DER. A bound site appends the 32-byte
+    // ML-DSA seed and exact signed binding inside the same authenticated blob.
     fun importPem(pem: String): ByteArray {
-        val match = Regex("\\A\\s*-----BEGIN PRIVATE KEY-----\\s*([A-Za-z0-9+/=\\r\\n]+)\\s*-----END PRIVATE KEY-----\\s*\\z").matchEntire(pem)
-            ?: error("Choose an unencrypted Ed25519 PKCS8 site key.")
-        val der = decode(match.groupValues[1].replace(Regex("\\s"), ""))
-        require(der.size == 48 && der.copyOfRange(0, 16).contentEquals(pkcs8Prefix)) { "This is not an Ed25519 PKCS8 site key." }
-        return der
+        require(pem.length <= MAX_PEM_BYTES) { "Site key file is too large." }
+        var rest = pem.trim()
+        fun readBlock(type: String): ByteArray {
+            val block = pemBlock.matchAt(rest, 0)
+            require(block != null && block.groupValues[1] == type) { "Choose the complete Croptop site key backup." }
+            rest = rest.substring(block.range.last + 1).trimStart()
+            val text = block.groupValues[2].replace("\n", "").replace("\r", "")
+            return decode(text).also { require(encode(it) == text) }
+        }
+        val ed = readBlock("PRIVATE KEY")
+        require(ed.size == ED_SIZE)
+        key(ed)
+        if (rest.isEmpty()) return ed
+        try {
+            val pq = readBlock("PRIVATE KEY")
+            try {
+                require(pq.size == pqPrefix.size + 32 && pq.copyOfRange(0, pqPrefix.size).contentEquals(pqPrefix)) {
+                    "Expected an ML-DSA-65 PKCS8 seed."
+                }
+                val binding = readBlock("CROPTOP BINDING")
+                require(rest.isEmpty())
+                val bundle = ByteArray(BINDING_OFFSET + binding.size)
+                ed.copyInto(bundle)
+                pq.copyInto(bundle, ED_SIZE, pqPrefix.size)
+                binding.copyInto(bundle, BINDING_OFFSET)
+                try {
+                    verifyBinding(bundle, binding)
+                    return bundle
+                } catch (e: Exception) {
+                    bundle.fill(0)
+                    throw IllegalArgumentException("The site binding does not match both private keys.", e)
+                }
+            } finally { pq.fill(0) }
+        } finally { ed.fill(0) }
     }
 
     private fun key(der: ByteArray): Ed25519PrivateKeyParameters {
-        require(der.size == 48 && der.copyOfRange(0, 16).contentEquals(pkcs8Prefix)) { "Invalid stored key." }
+        require((der.size == ED_SIZE || der.size > BINDING_OFFSET) && der.copyOfRange(0, 16).contentEquals(pkcs8Prefix)) { "Invalid stored key." }
         return Ed25519PrivateKeyParameters(der, 16)
+    }
+
+    private fun pqKey(bundle: ByteArray): MLDSAPrivateKeyParameters {
+        val seed = bundle.copyOfRange(ED_SIZE, BINDING_OFFSET)
+        return try { MLDSAPrivateKeyParameters(MLDSAParameters.ml_dsa_65, seed) } finally { seed.fill(0) }
+    }
+
+    private fun verifyBinding(bundle: ByteArray, binding: ByteArray) {
+        val envelope = Cbor(binding)
+        val count = envelope.length(5)
+        require(count == 3L || count == 4L)
+        fun Cbor.field(id: Long) = require(length(0) == id)
+        envelope.field(1)
+        val body = envelope.bytes()
+        envelope.field(2)
+        val edSignature = envelope.bytes()
+        envelope.field(3)
+        val pqSignature = envelope.bytes()
+        require(edSignature.size == 64 && pqSignature.size == 3309)
+        if (count == 4L) {
+            envelope.field(4)
+            require(envelope.bytes().size == 3309)
+        }
+        require(envelope.done())
+        val ed = key(bundle).generatePublicKey()
+        val pq = pqKey(bundle)
+        with(Cbor(body)) {
+            require(length(5) == 6L)
+            field(1); require(length(0) == 1L)
+            field(2); require(bytes().contentEquals(ipnsPrefix + ed.encoded))
+            field(3); require(text() == "ML-DSA-65")
+            field(4); require(bytes().contentEquals(pq.publicKey))
+            field(5); require(length(0) > 0)
+            field(6); val sequence = length(0)
+            require(sequence > 0 && (sequence > 1) == (count == 4L) && done())
+        }
+        val domain = "croptop-site-binding-v1".toByteArray()
+        val message = domain + 0.toByte() + body
+        Ed25519Signer().apply {
+            init(false, ed)
+            update(message, 0, message.size)
+            require(verifySignature(edSignature))
+        }
+        MLDSASigner().apply {
+            init(false, ParametersWithContext(pq.publicKeyParameters, domain))
+            update(message, 0, message.size)
+            require(verifySignature(pqSignature))
+        }
     }
 
     fun identity(der: ByteArray): String = "k" + BigInteger(1, ipnsPrefix + key(der).generatePublicKey().encoded).toString(36)
@@ -53,11 +143,26 @@ object Protocol {
         return expected.toByteArray(Charsets.UTF_8)
     }
 
-    data class Authorization(val signature: String) {
+    data class Authorization(val signature: String, val binding: String? = null, val sigMLDSA: String? = null) {
         fun write(body: JSONObject, field: String): JSONObject = body.put(field, signature)
+            .put("binding", binding).put("sig_mldsa", sigMLDSA)
     }
 
-    fun authorize(der: ByteArray, payload: ByteArray): Authorization = Authorization(sign(der, payload))
+    enum class Purpose(val domain: String) {
+        SESSION("croptop-site-session-v1"), PUSH("croptop-site-push-v1")
+    }
+
+    fun authorize(der: ByteArray, payload: ByteArray, purpose: Purpose): Authorization {
+        if (der.size == ED_SIZE) return Authorization(sign(der, payload))
+        val binding = der.copyOfRange(BINDING_OFFSET, der.size)
+        val wrapped = "croptop-site-auth-v1\u0000".toByteArray() + MessageDigest.getInstance("SHA-256").digest(binding) + payload
+        val domain = purpose.domain.toByteArray()
+        val message = domain + 0.toByte() + wrapped
+        val signer = MLDSASigner()
+        signer.init(true, ParametersWithContext(ParametersWithRandom(pqKey(der)), domain))
+        signer.update(message, 0, message.size)
+        return Authorization(sign(der, wrapped), encode(binding), encode(signer.generateSignature()))
+    }
 
     data class Signatures(val proposalId: String, val recordSignature: String, val push: Authorization)
 
@@ -103,7 +208,7 @@ object Protocol {
     fun signProposal(der: ByteArray, draft: Draft, operation: JSONObject, image: ByteArray, host: String): Signatures {
         require(identity(der) == draft.ipns) { "Reconnect the original site for this draft." }
         val (record, push) = validateProposal(draft, operation, image, host)
-        return Signatures(operation.getJSONObject("proposal").getString("id"), sign(der, record), authorize(der, push))
+        return Signatures(operation.getJSONObject("proposal").getString("id"), sign(der, record), authorize(der, push, Purpose.PUSH))
     }
 
     // Boxo's DAG-CBOR v2 map: exact keys/types, canonical integer/length encoding,

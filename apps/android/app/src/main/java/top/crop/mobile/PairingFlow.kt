@@ -116,7 +116,7 @@ class PairingFlow(
                 http.outputStream.use { it.write(encoded) }
             }
             val status = http.responseCode
-            val bytes = (if (status in 200..299) http.inputStream else http.errorStream)?.use { MobileApi.readBounded(it, 16 * 1024) }
+            val bytes = (if (status in 200..299) http.inputStream else http.errorStream)?.use { MobileApi.readBounded(it, 32 * 1024) }
                 ?: error("The pairing service did not respond.")
             val json = JSONObject(String(bytes, Charsets.UTF_8))
             if (body == null && status == 403 && json.optString("code") == "pairing_site") error("Update Croptop on both devices and start a new connection.")
