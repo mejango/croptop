@@ -1,52 +1,89 @@
-name: finish-v0.13.20-draft-staging
+name: finish-v0.13.34-draft-staging
 on:
   push:
-    branches: ["release/0.13.20-staging-repair"]
+    branches: ["codex/stage-01334"]
 
 permissions:
   contents: write
 
-# Share the original tag publisher's lock; never cancel an asset writer.
 concurrency:
-  group: release-refs/tags/v0.13.20
+  group: release-refs/tags/v0.13.34
   cancel-in-progress: false
 
+env:
+  SOURCE: 3a7897ae028b2a384ffe80915d1505d1311d9c20
+  DRAFT: "486762351"
+
 jobs:
-  windows-installer:
+  archives:
     if: github.repository == 'mejango/croptop'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 3a7897ae028b2a384ffe80915d1505d1311d9c20
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27"
+      - name: Verify exact source and draft
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          test "$(git describe --tags --exact-match HEAD)" = v0.13.34
+          python3 installer/release_guard.py v0.13.34 --commit "$SOURCE" --release-id "$DRAFT"
+      - uses: goreleaser/goreleaser-action@v6
+        with:
+          version: "v2.18.3"
+          args: release --clean --skip=publish
+      - name: Verify and retain all packages
+        run: |
+          cd dist
+          test "$(grep -c . checksums.txt)" -eq 10
+          sha256sum --check checksums.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-v0.13.34
+          path: |
+            dist/croptop_0.13.34_*.tar.gz
+            dist/croptop_0.13.34_*.zip
+            dist/croptop_0.13.34_*.deb
+            dist/croptop_0.13.34_*.rpm
+            dist/checksums.txt
+          if-no-files-found: error
+      - name: Append to the verified empty draft
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 installer/release_guard.py v0.13.34 --commit "$SOURCE" --release-id "$DRAFT" --json | jq -e '.assets | length == 0'
+          gh release upload v0.13.34 dist/croptop_0.13.34_*.{tar.gz,zip,deb,rpm} dist/checksums.txt
+          python3 installer/release_guard.py v0.13.34 --commit "$SOURCE" --release-id "$DRAFT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: homebrew-formula-v0.13.34
+          path: dist/homebrew/Formula/croptop.rb
+          if-no-files-found: warn
+
+  windows-installer:
+    needs: archives
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
-      - name: Check out corrected staging helpers
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
-          path: helpers
+          ref: 3a7897ae028b2a384ffe80915d1505d1311d9c20
           persist-credentials: false
-      - name: Check out immutable release source
-        uses: actions/checkout@v4
-        with:
-          ref: 06c69d6a921a16ceb0352ef0d7dc699de191266c
-          path: source
-          persist-credentials: false
-      - name: Test corrected staging guards
-        shell: pwsh
-        run: |
-          python -m unittest discover -s helpers/installer -p 'test_release_guard.py' -v
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Append only missing Windows installers to the pinned draft
+      - name: Verify packages and append Windows installers
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: >-
-          ./helpers/installer/stage-windows.ps1
-          -Tag v0.13.20
-          -Commit 06c69d6a921a16ceb0352ef0d7dc699de191266c
-          -SourceRoot ./source
-          -ReleaseId 408137039
-      - name: Retain exact Windows outputs for any interrupted upload recovery
+        run: ./installer/stage-windows.ps1 -Tag v0.13.34 -Commit $env:SOURCE -ReleaseId $env:DRAFT
+      - uses: actions/upload-artifact@v4
         if: always()
-        uses: actions/upload-artifact@v4
         with:
-          name: windows-installers-v0.13.20
-          path: source/dist/croptop-setup-*.exe
+          name: windows-installers-v0.13.34
+          path: dist/croptop-setup-*.exe
           if-no-files-found: warn
