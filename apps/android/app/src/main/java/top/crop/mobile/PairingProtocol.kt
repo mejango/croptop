@@ -47,7 +47,7 @@ class PairingProtocol internal constructor(private val receiver: KeyPair, privat
         val envelope = envelope(response)
         require(envelope.origin == expectedOrigin && envelope.id == id) { "The phone connection destination changed." }
         require(envelope.receiverPublicKey == publicKey) { "Another phone claimed this connection. Create a new link." }
-        validateExpiry(envelope.expiresAt)
+        validateExpiry(envelope.expiresAt, now())
         if (claimed != null) {
             require(envelope == claimed) { "The phone connection changed. Create a new link." }
             return requireNotNull(claimResult)
@@ -58,14 +58,7 @@ class PairingProtocol internal constructor(private val receiver: KeyPair, privat
         agreement.doPhase(peer, true)
         val secret = agreement.generateSecret()
         require(secret.size == 32) { "Invalid phone connection secret." }
-        val transcriptBytes = envelope.transcript.toByteArray(Charsets.UTF_8)
-        val salt = MessageDigest.getInstance("SHA-256").digest(transcriptBytes)
-        val extracted = hmac(salt, secret)
-        secret.fill(0)
-        val key = expand(extracted, "croptop-pairing-key-v1", 32)
-        val codeBytes = expand(extracted, "croptop-pairing-code-v1", 4)
-        extracted.fill(0)
-        val code = (BigInteger(1, codeBytes).toLong() % 100_000_000).toString().padStart(8, '0')
+        val (key, code) = derive(secret, envelope.transcript, 1)
         val result = Claim(envelope.transcript, code, envelope.ipns, envelope.expiresAt)
         claimed = envelope
         encryptionKey = key
@@ -77,26 +70,8 @@ class PairingProtocol internal constructor(private val receiver: KeyPair, privat
         require(!closed) { "Connection setup was closed. Create a fresh Connect phone link." }
         val expected = requireNotNull(claimed) { "Confirm the connection before importing its site key." }
         require(response.getString("state") == "consumed" && envelope(response) == expected) { "The encrypted phone connection changed." }
-        validateExpiry(expected.expiresAt)
-        val nonce = canonicalBase64(response.getString("nonce"))
-        val ciphertext = canonicalBase64(response.getString("ciphertext"))
-        require(nonce.size == 12 && ciphertext.size in 17..65_552) { "Invalid encrypted phone connection." }
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(requireNotNull(encryptionKey), "AES"), GCMParameterSpec(128, nonce))
-        cipher.updateAAD(expected.transcript.toByteArray(Charsets.UTF_8))
-        val plaintext = cipher.doFinal(ciphertext)
-        val json = JSONObject(String(plaintext, Charsets.UTF_8))
-        plaintext.fill(0)
-        require(integer(json, "version") == 1L && json.getString("origin") == expected.origin && json.getString("ipns") == expected.ipns) { "The received key belongs to another site or service." }
-        require(json.get("name") is String && json.get("pem") is String) { "Invalid site key envelope." }
-        val pem = json.getString("pem")
-        val der = Protocol.importPem(pem)
-        try {
-            require(Protocol.identity(der) == expected.ipns) { "The received key does not control this site." }
-        } finally {
-            der.fill(0)
-        }
-        return pem
+        validateExpiry(expected.expiresAt, now())
+        return decryptSite(response, requireNotNull(encryptionKey), expected.transcript, expected.origin, expected.ipns)
     }
 
     @Synchronized fun close() {
@@ -113,18 +88,51 @@ class PairingProtocol internal constructor(private val receiver: KeyPair, privat
         val ipns = response.getString("ipns")
         val sender = response.getString("senderPublicKey")
         val receiver = response.getString("receiverPublicKey")
-        require(Protocol.origin(origin) == origin && validIdentifier(id) && ipns.matches(Regex("k[0-9a-z]{40,100}"))) { "Invalid phone connection identity." }
+        require(Protocol.origin(origin) == origin && validIdentifier(id) && validSite(ipns)) { "Invalid phone connection identity." }
         publicKey(sender)
         publicKey(receiver)
         return Envelope(origin, id, ipns, integer(response, "expiresAt"), sender, receiver)
     }
 
-    private fun validateExpiry(expiresAt: Long) {
-        val current = now()
-        require(expiresAt > current && expiresAt <= current + 600) { "The phone connection expired. Create a new link." }
-    }
-
     companion object {
+        internal fun derive(secret: ByteArray, transcript: String, version: Int): Pair<ByteArray, String> {
+            val transcriptBytes = transcript.toByteArray(Charsets.UTF_8)
+            val salt = MessageDigest.getInstance("SHA-256").digest(transcriptBytes)
+            val extracted = hmac(salt, secret)
+            secret.fill(0)
+            val key = expand(extracted, "croptop-pairing-key-v$version", 32)
+            val codeBytes = expand(extracted, "croptop-pairing-code-v$version", 4)
+            extracted.fill(0)
+            val code = (BigInteger(1, codeBytes).toLong() % 100_000_000).toString().padStart(8, '0')
+            return key to code
+        }
+
+        internal fun decryptSite(response: JSONObject, key: ByteArray, transcript: String, origin: String, ipns: String): String {
+            val nonce = canonicalBase64(response.getString("nonce"))
+            val ciphertext = canonicalBase64(response.getString("ciphertext"))
+            require(nonce.size == 12 && ciphertext.size in 17..65_552) { "Invalid encrypted phone connection." }
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, nonce))
+            cipher.updateAAD(transcript.toByteArray(Charsets.UTF_8))
+            val plaintext = cipher.doFinal(ciphertext)
+            val json = JSONObject(String(plaintext, Charsets.UTF_8))
+            plaintext.fill(0)
+            require(integer(json, "version") == 1L && json.getString("origin") == origin && json.getString("ipns") == ipns) { "The received key belongs to another site or service." }
+            require(json.get("name") is String && json.get("pem") is String) { "Invalid site key envelope." }
+            val pem = json.getString("pem")
+            val der = Protocol.importPem(pem)
+            try {
+                require(Protocol.identity(der) == ipns) { "The received key does not control this site." }
+            } finally {
+                der.fill(0)
+            }
+            return pem
+        }
+
+        internal fun validateExpiry(expiresAt: Long, current: Long) {
+            require(expiresAt > current && expiresAt <= current + 600) { "The phone connection expired. Create a new link." }
+        }
+
         private fun newKeyPair(): KeyPair = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }.generateKeyPair()
 
         private fun parameters(): ECParameterSpec = AlgorithmParameters.getInstance("EC").apply { init(ECGenParameterSpec("secp256r1")) }.getParameterSpec(ECParameterSpec::class.java)
@@ -148,14 +156,16 @@ class PairingProtocol internal constructor(private val receiver: KeyPair, privat
             return KeyFactory.getInstance("EC").generatePublic(ECPublicKeySpec(ECPoint(x, y), params)) as ECPublicKey
         }
 
-        private fun canonicalBase64(value: String): ByteArray = Protocol.decode(value).also {
+        internal fun canonicalBase64(value: String): ByteArray = Protocol.decode(value).also {
             require(Protocol.encode(it) == value) { "Invalid phone connection encoding." }
         }
 
-        private fun validIdentifier(value: String): Boolean = value.matches(Regex("[A-Za-z0-9_-]{43}")) &&
+        internal fun validSite(ipns: String): Boolean = ipns.matches(Regex("k[0-9a-z]{40,100}"))
+
+        internal fun validIdentifier(value: String): Boolean = value.matches(Regex("[A-Za-z0-9_-]{43}")) &&
             runCatching { Base64.getUrlEncoder().withoutPadding().encodeToString(Base64.getUrlDecoder().decode(value)) == value }.getOrDefault(false)
 
-        private fun integer(value: JSONObject, key: String): Long {
+        internal fun integer(value: JSONObject, key: String): Long {
             val number = value.get(key)
             require(number is Int || number is Long) { "Invalid phone connection number." }
             return (number as Number).toLong()
