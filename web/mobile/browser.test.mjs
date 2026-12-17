@@ -412,3 +412,31 @@ for (const browserName of (process.env.MOBILE_BROWSERS || 'chromium,webkit').spl
     await context.close();
   });
 }
+
+if ((process.env.MOBILE_BROWSERS || 'chromium,webkit').split(',').includes('chromium')) {
+  test('chromium: a wrapped site key survives a composer reload and signs with both keys', async t => {
+    const service = await fixtureService();
+    t.after(service.close);
+    const browser = await playwright.chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_EXECUTABLE });
+    t.after(() => browser.close());
+    const { page } = await open(browser, service.origin);
+    const vector = JSON.parse(await readFile(new URL('testdata/site-identity-v1.json', root)));
+    await page.evaluate(async pem => {
+      const { importSiteKey } = await import('./protocol.js');
+      const { save } = await import('./storage.js');
+      await save('test-identity', await importSiteKey(pem));
+    }, vector.pem);
+    await page.reload();
+    assert.deepEqual(await page.evaluate(async () => {
+      const { signChallenge } = await import('./protocol.js');
+      const { read } = await import('./storage.js');
+      const stored = await read('test-identity');
+      const id = 'browser-challenge-identity';
+      const expiresAt = Math.floor(Date.now() / 1000) + 60;
+      const message = ['croptop-mobile-session', location.origin, stored.ipns, id, expiresAt].join('\n');
+      const proof = await signChallenge(stored, { id, message, expiresAt }, location.origin);
+      return [stored.ipns, stored.key.extractable, stored.pq.wrappingKey.extractable,
+        atob(proof.signature).length, atob(proof.sig_mldsa).length, proof.binding === btoa(String.fromCharCode(...stored.pq.binding))];
+    }), [vector.name, false, false, 64, 3309, true]);
+  });
+}

@@ -2,6 +2,7 @@
 // public gateway, ENS resolution, or files supplied by a site author.
 import indexHTML from "../../web/mobile/index.html";
 import appJS from "../../web/mobile/app.js";
+import siteIdentityJS from "../../web/mobile/site-identity.js";
 import protocolJS from "../../web/mobile/protocol.js";
 import kemWorker from "../../web/mobile/kem-worker.js";
 import kemBytes from "../../web/mobile/kem.bin";
@@ -30,6 +31,7 @@ const ASSETS = new Map([
   ["/", [indexHTML, "text/html; charset=utf-8"]],
   ["/index.html", [indexHTML, "text/html; charset=utf-8"]],
   ["/app.js", [appJS, JS_TYPE]],
+  ["/site-identity.js", [siteIdentityJS, JS_TYPE]],
   ["/protocol.js", [protocolJS, JS_TYPE]],
   ["/kem-worker.js", [kemWorker, JS_TYPE]],
   ["/kem.bin", [kemBytes, "application/wasm"]],

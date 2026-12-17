@@ -10,9 +10,12 @@ const pairingPath = '/v0/mobile/pairings/' + url.hash.slice(6).split('.')[0];
 const wasm = await loadModule(new URL('../../web/mobile/kem.bin', import.meta.url));
 const test = await read('../../web/mobile/kem-worker.js');
 const harness = `
+  import { importSiteKey } from '/protocol.js';
   import { receivePairing } from '/pairing.js';
   try {
-    const { pem } = await receivePairing({ onConfirm: ({code}) => localConfirm(code) });
+    const { pem, ipns } = await receivePairing({ onConfirm: ({code}) => localConfirm(code) });
+    const imported = await importSiteKey(pem);
+    if (imported.ipns !== ipns || imported.pq?.wrappingKey?.extractable !== false) throw new Error('Invalid key bundle');
     const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(pem));
     document.title = Array.from(new Uint8Array(digest), x => x.toString(16).padStart(2, '0')).join('');
   } catch (error) { document.title = error.name; }

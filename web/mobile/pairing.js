@@ -103,12 +103,12 @@ export async function receivePairing({ onStatus = () => {}, onConfirm, signal, e
       throw new Error('Connection details changed. Start a new link.');
     }
     const nonce = canonicalBytes(envelope.nonce, 12);
-    const ciphertext = canonicalBytes(envelope.ciphertext, 17, 2048);
+    const ciphertext = canonicalBytes(envelope.ciphertext, 17, 16384);
     const plaintext = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: nonce,
       additionalData: pairingTranscript(info), tagLength: 128 }, key, ciphertext);
     const value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(plaintext));
     if (value.version !== 1 || value.origin !== origin || value.ipns !== info.ipns ||
-        typeof value.pem !== 'string' || value.pem.length > 1024 || typeof value.name !== 'string') {
+        typeof value.pem !== 'string' || value.pem.length > 12288 || typeof value.name !== 'string') {
       throw new Error('Connection key did not match this site.');
     }
     // The owning key-import module must derive and compare this expected IPNS

@@ -1,5 +1,7 @@
 // The only browser module allowed to sign service requests. Every payload is
 // reconstructed locally before signing; API data is never a signing oracle.
+import { ml_dsa65, authorization, verifyBinding } from './site-identity.js';
+
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true });
 const RECORD_PREFIX = encoder.encode('ipns-signature:');
@@ -23,12 +25,62 @@ function ipnsForPublicKey(raw) {
   for (const byte of identity) number = number * 256n + BigInt(byte);
   return 'k' + number.toString(36);
 }
+// Seed-only ML-DSA-65 PKCS#8 as emitted by Go crypto/x509. Match every DER
+// field, including the algorithm identifier and both seed length tags.
+const seedPrefix = Uint8Array.of(0x30, 0x34, 2, 1, 0, 0x30, 11, 6, 9, 0x60, 0x86, 0x48, 1, 0x65, 3, 4, 3, 18, 4, 34, 0x80, 32);
+const wrapParams = (ipns, binding, iv) => ({ name: 'AES-GCM', iv, additionalData: join(bytes(ipns), binding) });
+
+async function protectSeed(ipns, der, binding) {
+  let privateBytes;
+  try {
+    if (der.length !== seedPrefix.length + 32 || !equal(der.subarray(0, seedPrefix.length), seedPrefix)) throw new Error('Invalid ML-DSA key.');
+    const { publicKey } = await verifyBinding(ipns, binding);
+    const seed = der.subarray(seedPrefix.length);
+    const pair = ml_dsa65.keygen(seed);
+    privateBytes = pair.secretKey;
+    if (!equal(publicKey, pair.publicKey)) throw new Error('The two keys belong to different sites.');
+    const wrappingKey = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ciphertext = await crypto.subtle.encrypt(wrapParams(ipns, binding, iv), wrappingKey, seed);
+    return { binding, wrappingKey, iv, ciphertext };
+  } finally {
+    privateBytes?.fill(0);
+    der.fill(0);
+  }
+}
+
+async function signAuthorization(connection, domain, message) {
+  const { ipns, key, pq } = connection;
+  if (pq === undefined) return { signature: base64(await crypto.subtle.sign('Ed25519', key, message)) };
+  const { binding, wrappingKey, iv, ciphertext } = pq;
+  if (!binding?.length || wrappingKey?.extractable !== false) throw new Error('Reconnect with your full site key backup.');
+  const payload = await authorization(binding, message);
+  const seed = new Uint8Array(await crypto.subtle.decrypt(wrapParams(ipns, binding, iv), wrappingKey, ciphertext));
+  let secretKey;
+  try {
+    secretKey = ml_dsa65.keygen(seed).secretKey;
+    const context = bytes(domain);
+    const signature = ml_dsa65.sign(join(context, Uint8Array.of(0), payload), secretKey, { context });
+    return { signature: base64(await crypto.subtle.sign('Ed25519', key, payload)),
+      binding: base64(binding), sig_mldsa: base64(signature) };
+  } finally {
+    secretKey?.fill(0);
+    seed.fill(0);
+  }
+}
+
 export async function importSiteKey(pem) {
   if (!crypto.subtle) throw new Error('This browser cannot protect your site key. Open Croptop in an up-to-date Safari or Chrome over HTTPS.');
   if (typeof pem !== 'string' || pem.length > 16384) throw new Error('Choose an Ed25519 site-key PEM file.');
-  const match = pem.trim().match(/^-----BEGIN PRIVATE KEY-----\s+([\sA-Za-z0-9+/=]+)\s+-----END PRIVATE KEY-----$/);
-  if (!match) throw new Error('Choose the PRIVATE KEY PEM exported by your Croptop publisher.');
-  const der = unbase64(match[1].replace(/\s/g, ''));
+  const blocks = pem.trim().split(/(?=-----BEGIN )/);
+  const invalid = () => new Error('Choose the complete PEM backup exported by Croptop.');
+  if (blocks.length !== 1 && blocks.length !== 3) throw invalid();
+  function decodeBlock(block, label) {
+    const lines = block.trim().split(/\r?\n/);
+    if (lines.shift() !== '-----BEGIN ' + label + '-----' || lines.pop() !== '-----END ' + label + '-----') throw invalid();
+    return unbase64(lines.join(''));
+  }
+  const der = decodeBlock(blocks[0], 'PRIVATE KEY');
   try {
     // WebCrypto exposes the derived public x coordinate only on JWK export.
     // This transient key is never persisted; the stored key is non-exportable.
@@ -38,9 +90,13 @@ export async function importSiteKey(pem) {
     if (publicBytes.length !== 32 || jwk.crv !== 'Ed25519') throw new Error('Invalid Ed25519 key.');
     const key = await crypto.subtle.importKey('pkcs8', der, 'Ed25519', false, ['sign']);
     delete jwk.d;
-    return { ipns: ipnsForPublicKey(publicBytes), key };
+    const ipns = ipnsForPublicKey(publicBytes);
+    if (blocks.length === 1) return { ipns, key };
+    const binding = decodeBlock(blocks[2], 'CROPTOP BINDING');
+    const pq = await protectSeed(ipns, decodeBlock(blocks[1], 'PRIVATE KEY'), binding);
+    return { ipns, key, pq };
   } catch (error) {
-    throw new Error('This key could not be opened. Use an Ed25519 Croptop site key and a current Safari or Chrome browser.', { cause: error });
+    throw new Error('This key could not be opened. Use the complete backup from Croptop and a current Safari or Chrome browser.', { cause: error });
   } finally { der.fill(0); }
 }
 export async function signChallenge(connection, challenge, origin, now = Math.floor(Date.now() / 1000)) {
@@ -49,7 +105,7 @@ export async function signChallenge(connection, challenge, origin, now = Math.fl
   if (!challenge || !/^[A-Za-z0-9_-]{16,256}$/.test(challenge.id) || !Number.isSafeInteger(challenge.expiresAt) || challenge.expiresAt <= now || challenge.expiresAt > now + 600) throw new Error('The connection challenge expired or is invalid. Check your phone’s date and try again.');
   const expected = `croptop-mobile-session\n${origin}\n${connection.ipns}\n${challenge.id}\n${challenge.expiresAt}`;
   if (challenge.message !== expected) throw new Error('The connection challenge does not match this site and service.');
-  return base64(await crypto.subtle.sign('Ed25519', connection.key, bytes(expected)));
+  return signAuthorization(connection, 'croptop-site-session-v1', bytes(expected));
 }
 
 // Minimal canonical DAG-CBOR for the five fields of an IPNS v2 record. Reject
@@ -138,9 +194,10 @@ export async function validateProposal(operation, draft, config, normalizedImage
 export async function signProposal(connection, operation, draft, config, normalizedImage) {
   if (connection.ipns !== draft.ipns) throw new Error('Reconnect the original site before publishing this draft.');
   const { record, push } = await validateProposal(operation, draft, config, normalizedImage);
+  const { signature: pushSignature, ...proof } = await signAuthorization(connection, 'croptop-site-push-v1', push);
   return {
     proposalId: operation.proposal.id,
     recordSignature: base64(await crypto.subtle.sign('Ed25519', connection.key, record)),
-    pushSignature: base64(await crypto.subtle.sign('Ed25519', connection.key, push)),
+    pushSignature, ...proof,
   };
 }

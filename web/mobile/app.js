@@ -112,8 +112,8 @@ const jsonOptions = body => ({ method: 'POST', headers: { 'Content-Type': 'appli
 async function authenticate() {
   if (!connection || !config || config.origin !== location.origin) throw new Error('This service does not match the address of this Croptop app.');
   const challenge = await (await raw('/challenge', jsonOptions({ ipns: connection.ipns }))).json();
-  const signature = await signChallenge(connection, challenge, location.origin);
-  session = await (await raw('/session', jsonOptions({ id: challenge.id, signature }))).json();
+  const proof = await signChallenge(connection, challenge, location.origin);
+  session = await (await raw('/session', jsonOptions({ id: challenge.id, ...proof }))).json();
   if (typeof session.token !== 'string' || !session.token || !Number.isSafeInteger(session.expiresAt) || session.expiresAt <= Date.now() / 1000) { session = null; throw new Error('The service returned an invalid connection session.'); }
 }
 async function api(path, options = {}, retry = true) {
@@ -140,7 +140,8 @@ async function connect(pem, expectedIPNS) {
   // Verify that this browser can persist a non-exportable CryptoKey before
   // presenting connection success. Private mode/storage failures stay visible.
   const stored = await read('connection');
-  if (!stored?.key || stored.key.extractable || stored.ipns !== imported.ipns) throw new Error('This browser could not safely retain your site key.');
+  if (!stored?.key || stored.key.extractable || stored.ipns !== imported.ipns ||
+      (imported.pq && stored.pq?.wrappingKey?.extractable !== false)) throw new Error('This browser could not safely retain your site key.');
   connection = stored;
   render();
   await loadSite();

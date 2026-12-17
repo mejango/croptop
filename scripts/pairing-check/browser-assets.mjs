@@ -6,14 +6,17 @@ const policy = worker.match(/"content-security-policy": "([^"]+)"/)[1];
 
 export async function serveAssets(page, { allow, harness, test, wasm, origin = 'http://127.0.0.1', pairingPath }) {
   const workerPolicy = allow ? "default-src 'none'; script-src 'wasm-unsafe-eval'" : policy;
-  const pairing = await read('../../web/mobile/pairing.js');
+  const modules = new Map();
+  for (const name of ['pairing.js', 'protocol.js', 'site-identity.js']) {
+    modules.set('/' + name, await read('../../web/mobile/' + name));
+  }
   await page.route('**/*', route => {
     const url = new URL(route.request().url());
     if (url.origin !== origin) return route.abort();
     if (pairingPath && [pairingPath, pairingPath + '/claim', pairingPath + '/consume'].includes(url.pathname)) {
       return route.continue();
     }
-    if (pairing && url.pathname === '/pairing.js') return route.fulfill({ contentType: 'text/javascript', body: pairing });
+    if (modules.has(url.pathname)) return route.fulfill({ contentType: 'text/javascript', body: modules.get(url.pathname) });
     switch (url.pathname) {
       case '/': return route.fulfill({ contentType: 'text/html', headers: { 'Content-Security-Policy': policy },
         body: '<script type="module" src="/test.mjs"></script>' });

@@ -145,7 +145,7 @@ test("gateway, host API, unknown assets, and unlisted source are unavailable at 
 test("static allowlist includes every app module, install asset, and local font", async (t) => {
   t.mock.method(globalThis, "fetch", () => assert.fail("static requests must stay local"));
   const expected = new Map([
-    ["index.html", "text/html"], ["app.js", "text/javascript"], ["protocol.js", "text/javascript"],
+    ["index.html", "text/html"], ["app.js", "text/javascript"], ["protocol.js", "text/javascript"], ["site-identity.js", "text/javascript"],
     ["pairing.js", "text/javascript"], ["storage.js", "text/javascript"], ["sw.js", "text/javascript"],
     ["style.css", "text/css"], ["manifest.webmanifest", "application/manifest+json"], ["icon.svg", "image/svg+xml"],
   ]);

@@ -3,11 +3,12 @@
 // sw-cache.test.mjs gates these hashes against source files. Changing an asset
 // changes this worker, and therefore installs a new complete shell version.
 const ASSET_DIGESTS = {
-  "/": "054892d20cede374ac4ee7274694d9497da614f1dfbe0b1d32edfe3be18d47db",
-  "/index.html": "054892d20cede374ac4ee7274694d9497da614f1dfbe0b1d32edfe3be18d47db",
-  "/app.js": "b163b663a21eb390838f65897fec634fa951c5b797470ff8d31ef6b048489989",
-  "/protocol.js": "b73300818584399fb4d6c3add1a698617f372561d015dbbe4a1ccc1b785d18a9",
-  "/pairing.js": "22d62bcb428afdd1588cea6e1022ea308a7d859e0fa09145ad8e7d0b7d3c06f5",
+  "/": "8925655532f0394f5f902f8f4bd1446cdd7cff3d7a0939dbd39f656c70513f6d",
+  "/index.html": "8925655532f0394f5f902f8f4bd1446cdd7cff3d7a0939dbd39f656c70513f6d",
+  "/app.js": "01950036cc00207e6beed9640eee393adeca52e2220ac53d611bc5034d0ed7ec",
+  "/protocol.js": "8e8d1ab67c9cd1be70dc88d9044a0c1868479d9d7cfa3f51589af051ade577ea",
+  "/site-identity.js": "6ea1b67e90ea671145863fec2f71ccbd650fb0680f410cbf6f6022c3c7cc920a",
+  "/pairing.js": "994dbde56e51292a9b2e336f6f78b5bd2aedf9b7d11c17a2c0e6cbc8f043bfc1",
   "/kem-worker.js": "edaaa8cf6c6cae5e9f9942a5ff74bbdf0fdb72cf50476e1a1151755543248869",
   "/kem.bin": "ce1f0bfa1b77073b1e2925b6d3add85682f07623156e840b919f72aa81d63ad8",
   "/storage.js": "b0d3818b48a88ef36e1547293b72aba0967c4bcb3416abc4dc0e40ba413c4375",
