@@ -148,6 +148,10 @@ func (k *Keystore) keys(name string, ensure bool) (siteKeys, error) {
 	if err != nil {
 		return siteKeys{}, err
 	}
+	return k.keysLocked(name, ed, ensure)
+}
+
+func (k *Keystore) keysLocked(name string, ed ed25519.PrivateKey, ensure bool) (siteKeys, error) {
 	s, err := k.readIdentity(name, ed)
 	if err != nil || s.pq != nil || !ensure {
 		return s, err

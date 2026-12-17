@@ -102,24 +102,32 @@ func (k *Keystore) ImportSitePEM(name, expectedIPNS string, pemBytes []byte) err
 }
 
 func (k *Keystore) importPEM(name, expectedIPNS string, pemBytes []byte) error {
-	key, rest, err := decodeKey(pemBytes)
+	s, err := parseBackup(expectedIPNS, pemBytes)
 	if err != nil {
 		return err
 	}
+	return k.install(name, s, false)
+}
+
+func parseBackup(expectedIPNS string, pemBytes []byte) (siteKeys, error) {
+	key, rest, err := decodeKey(pemBytes)
+	if err != nil {
+		return siteKeys{}, err
+	}
 	priv, ok := key.(ed25519.PrivateKey)
 	if !ok {
-		return errors.New("IPNS keys must be ed25519")
+		return siteKeys{}, errors.New("IPNS keys must be ed25519")
 	}
 	s := siteKeys{ed: priv}
 	if expectedIPNS != "" && s.ipns() != expectedIPNS {
-		return errors.New("backup key does not match site IPNS name")
+		return siteKeys{}, errors.New("backup key does not match site IPNS name")
 	}
 	if len(rest) > 0 {
 		if err := s.decodeIdentity(rest); err != nil {
-			return err
+			return siteKeys{}, err
 		}
 	}
-	return k.install(name, s, false)
+	return s, nil
 }
 
 func (k *Keystore) ExportPEM(name string) ([]byte, error) {
