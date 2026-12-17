@@ -110,9 +110,8 @@ public actor MobileAPI {
     public func commit(_ operation: MobileOperation, draft: LocalDraft, image: Data) async throws -> MobileOperation {
         let payloads = try validatedProposal(operation, draft: draft, image: image)
         guard let proposal = operation.proposal else { throw MobileError.invalid("No proposal is available.") }
-        var fields = try identity.authorization(payloads.pushPayload, domain: .push)
+        var fields = try identity.commitFields(payloads)
         fields["proposalId"] = proposal.id
-        fields["recordSignature"] = try identity.sign(payloads.recordPayload).base64EncodedString()
         return try await request("POST", "/operations/\(draft.id)/commit", json: fields)
     }
 

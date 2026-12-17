@@ -28,6 +28,9 @@ public struct ProposalValidationContext {
 public struct ValidatedProposal {
     public let recordPayload: Data
     public let pushPayload: Data
+    let ipns: String
+    let supportsCoSigning: Bool
+    static let prefix = Data("ipns-signature:".utf8)
 }
 
 public enum ProposalValidator {
@@ -60,12 +63,18 @@ public enum ProposalValidator {
               let record = strictBase64(c.recordPayload), record.count <= 1024 else {
             throw invalid("the signing request does not match this post")
         }
-        try validateRecord(record, cid: c.cid, sequence: sequence, time: c.time, expiresAt: c.expiresAt)
-        return ValidatedProposal(recordPayload: record, pushPayload: expectedPush)
+        let validity = try validateRecord(record, cid: c.cid, sequence: sequence, time: c.time, expiresAt: c.expiresAt)
+        // Co-signatures use a narrower profile than legacy IPNS records.
+        // Lowercase base32 CIDv1, raw or dag-pb, SHA-256 digest.
+        let profileCID = #"^baf(?:kre|ybe)i[a-h][a-z2-7]{50}[aeimquy4]$"#
+        let supported = sequence > 0 && c.cid.range(of: profileCID, options: .regularExpression) != nil &&
+            (!validity.contains(".") || !validity.hasSuffix("0Z"))
+        return ValidatedProposal(recordPayload: record, pushPayload: expectedPush,
+                                 ipns: c.expectedIPNS, supportsCoSigning: supported)
     }
 
-    private static func validateRecord(_ payload: Data, cid: String, sequence: UInt64, time: Int64, expiresAt: Int64) throws {
-        let prefix = Data("ipns-signature:".utf8)
+    private static func validateRecord(_ payload: Data, cid: String, sequence: UInt64, time: Int64, expiresAt: Int64) throws -> String {
+        let prefix = ValidatedProposal.prefix
         guard payload.starts(with: prefix) else { throw invalid("the IPNS signature prefix is invalid") }
         var reader = CBORReader(bytes: Array(payload.dropFirst(prefix.count)))
         guard try reader.token(major: 5) == 5 else { throw invalid("the IPNS record fields changed") }
@@ -78,6 +87,7 @@ public enum ProposalValidator {
         try reader.key("Validity")
         let validityBytes = try reader.bytes(major: 2)
         guard let validity = String(bytes: validityBytes, encoding: .utf8),
+              validity.utf8.allSatisfy({ $0 > 32 && $0 < 127 }),
               validity.range(of: #"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?Z$"#, options: .regularExpression) != nil,
               let date = parseValidity(validity), date.timeIntervalSince1970 > Double(expiresAt),
               date.timeIntervalSince1970 <= Double(time) + 7200 * 3600 + 60 else {
@@ -85,11 +95,15 @@ public enum ProposalValidator {
         }
         try reader.key("ValidityType")
         guard try reader.token(major: 0) == 0, reader.finished else { throw invalid("the IPNS record has unexpected data") }
+        return validity
     }
 
     private static func parseValidity(_ value: String) -> Date? {
         let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = value.contains(".") ? [.withInternetDateTime, .withFractionalSeconds] : [.withInternetDateTime]
+        let seconds = String(value.prefix(19)) + "Z"
+        guard let date = formatter.date(from: seconds), formatter.string(from: date) == seconds else { return nil }
+        guard value.contains(".") else { return date }
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return formatter.date(from: value)
     }
 

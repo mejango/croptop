@@ -82,6 +82,31 @@ public struct SiteIdentity: Sendable {
                 "sig_mldsa": try binding.sign(message, domain: domain.rawValue).base64EncodedString()]
     }
 
+    func commitFields(_ proposal: ValidatedProposal) throws -> [String: String] {
+        guard proposal.ipns == ipns else { throw SigningValidationError.invalidProposal("the site changed") }
+        var fields = try authorization(proposal.pushPayload, domain: .push)
+        guard let binding else {
+            fields["recordSignature"] = try sign(proposal.recordPayload).base64EncodedString()
+            return fields
+        }
+        guard proposal.supportsCoSigning else {
+            throw SigningValidationError.invalidProposal("the IPNS update cannot be co-signed")
+        }
+
+        // Preserve all five validated fields byte for byte. The extra key sorts
+        // last in canonical DAG-CBOR. Its value is a 3,309-byte ML-DSA proof.
+        let prefix = ValidatedProposal.prefix
+        let proof = try binding.sign(cid + proposal.recordPayload, domain: "ipns-ml-dsa-65-v1")
+        var body = Data([0xa6]) + proposal.recordPayload.dropFirst(prefix.count + 1)
+        body += Data([0x6e]) + Data("_ipnsMLDSA65v1".utf8) + Data([0x59, 0x0c, 0xed]) + proof
+        let signature = try sign(prefix + body)
+        // Protobuf SignatureV2 (8), Data (9). With this fixed proof and a
+        // proposal of at most 1 KiB the body length is always a two-byte varint.
+        let header = Data([0x4a, UInt8(body.count & 127) | 128, UInt8(body.count >> 7)])
+        fields["signedRecord"] = (Data([0x42, 64]) + signature + header + body).base64EncodedString()
+        return fields
+    }
+
     public var seed: Data { key.rawRepresentation }
     public var publicKey: Data { key.publicKey.rawRepresentation }
 
