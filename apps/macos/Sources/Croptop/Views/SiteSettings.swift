@@ -55,7 +55,6 @@ struct SiteLogoPicker: View {
 
 struct SiteSettingsView: View {
     @EnvironmentObject var model: AppModel
-    @Environment(\.colorScheme) private var colorScheme
     var siteID: String
     @State private var section = "Site"
     @State private var original: Site?
@@ -367,7 +366,7 @@ struct SiteSettingsView: View {
             }
             VStack(alignment: .leading, spacing: 8) {
                 Text("Peer-to-peer storage").font(Theme.formLabel)
-                Text("Your site is stored on this computer and shared with peers. Keep Croptop open and this computer online so visitors can find its content. Other peers may keep copies, but availability is not guaranteed.")
+                Text("Your site is stored on this computer and shared with peers. How fast it loads online, and whether it loads at all, depends on how reliable those peers are. With no other reliable peer, visitors can reach it only while Croptop is open and this computer is online, and it may load slowly.")
                     .font(Theme.formHelp).foregroundColor(Theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -392,29 +391,22 @@ struct SiteSettingsView: View {
 
     private var appearanceFields: some View {
         VStack(alignment: .leading, spacing: 24) {
-            if values["maintenanceMessage"] != nil {
-                Labeled(title: "Announcement", help: "Shown at the top of your website. Leave blank to hide it.") {
-                    TextField("A message for visitors", text: setting("maintenanceMessage")).field()
-                }
-            }
             if schema["backgroundColor"] != nil || schema["foregroundColor"] != nil {
                 VStack(alignment: .leading, spacing: 16) {
-                    Text("Website colors").font(Theme.formLabel)
-                    Text("Choose colors for this site, or use automatic light and dark colors.")
-                        .font(Theme.formHelp).foregroundColor(Theme.muted)
-                    colorField("backgroundColor", title: "Background color")
+                    colorField("backgroundColor", title: "Background color", help: "Leave background and foreground blank to use the template's light and dark themes. Your site opens in light, and visitors can switch to dark with the theme button.")
                     colorField("foregroundColor", title: "Foreground color")
                     if values["highlightColor"] != nil {
                         colorField("highlightColor", title: "Link color")
                     }
-                    HStack(spacing: 12) {
-                        Text("Your site").foregroundColor(websiteColor("foregroundColor"))
-                        Text("Link").foregroundColor(settingsHighlight)
+                    if automaticColors {
+                        HStack(spacing: 12) {
+                            colorPreview("Light", background: Color(hex: SiteColor.lightBackground), foreground: Color(hex: SiteColor.lightForeground))
+                            colorPreview("Dark", background: Color(hex: SiteColor.darkBackground), foreground: Color(hex: SiteColor.darkForeground))
+                        }.frame(maxWidth: 440, alignment: .leading)
+                    } else {
+                        colorPreview("Your site", background: websiteColor("backgroundColor"), foreground: websiteColor("foregroundColor"))
+                            .frame(maxWidth: 440, alignment: .leading)
                     }
-                    .padding(16).frame(maxWidth: 440, alignment: .leading)
-                    .background(websiteColor("backgroundColor"))
-                    .overlay(Rectangle().stroke(websiteColor("foregroundColor"), lineWidth: 1))
-                    .accessibilityLabel("Website color preview")
                 }
             } else if values["highlightColor"] != nil {
                 colorField("highlightColor", title: "Link color")
@@ -422,16 +414,31 @@ struct SiteSettingsView: View {
         }
     }
 
+    private var automaticColors: Bool {
+        SiteColor.hex(values["backgroundColor"] as? String) == nil && SiteColor.hex(values["foregroundColor"] as? String) == nil
+    }
+
+    private func colorPreview(_ title: String, background: Color, foreground: Color) -> some View {
+        HStack(spacing: 12) {
+            Text(title).foregroundColor(foreground)
+            Text("Link").foregroundColor(settingsHighlight)
+        }
+        .padding(16).frame(maxWidth: .infinity, alignment: .leading)
+        .background(background)
+        .overlay(Rectangle().stroke(foreground, lineWidth: 1))
+        .accessibilityLabel(title + " color preview")
+    }
+
     private func websiteColor(_ key: String) -> Color {
         if key == "highlightColor" { return settingsHighlight }
         if let hex = SiteColor.hex(values[key] as? String) { return Color(hex: hex) }
         let otherKey = key == "backgroundColor" ? "foregroundColor" : "backgroundColor"
         if let other = SiteColor.hex(values[otherKey] as? String) { return Color(hex: SiteColor.contrasting(other)) }
-        return Color(hex: key == "backgroundColor" ? (colorScheme == .dark ? 0x171717 : 0xFFFFFF) : (colorScheme == .dark ? 0xEEEEEE : 0x000000))
+        return Color(hex: key == "backgroundColor" ? SiteColor.lightBackground : SiteColor.lightForeground)
     }
 
-    private func colorField(_ key: String, title: String) -> some View {
-        Labeled(title: title) {
+    private func colorField(_ key: String, title: String, help: String? = nil) -> some View {
+        Labeled(title: title, help: help) {
             HStack(spacing: 12) {
                 ColorPicker(title, selection: Binding(get: {
                     websiteColor(key)
@@ -441,7 +448,7 @@ struct SiteSettingsView: View {
                     }
                 }), supportsOpacity: false).labelsHidden().accessibilityLabel(title).fixedSize()
                 if key != "highlightColor" {
-                    TextField("Automatic", text: setting(key)).field(compact: true)
+                    TextField("Light or dark", text: setting(key)).field(compact: true)
                         .frame(width: 140).accessibilityLabel(title + " hex value")
                 }
             }
@@ -580,7 +587,7 @@ struct SiteSettingsView: View {
             DisclosureGroup("Custom website code") {
                 VStack(alignment: .leading, spacing: 16) {
                     Labeled(title: "Page head") { codeEditor($headCode) }
-                    Labeled(title: "End of page") { codeEditor($bodyCode) }
+                    Labeled(title: "End of page", help: "Runs once per page load. Posts open without a new page load, so for anything per post, listen for the croptop:navigate event and fill event.detail.container.") { codeEditor($bodyCode) }
                 }.padding(.top, 12)
             }.font(Theme.formText)
             DisclosureGroup("Analytics") {
@@ -593,19 +600,23 @@ struct SiteSettingsView: View {
                     }
                 }
             }.font(Theme.formText)
-            VStack(alignment: .leading, spacing: 16) {
-                Text("Danger zone").font(Theme.formLabel).foregroundColor(.red)
-                Labeled(title: "Back up your publishing key", help: "Anyone with this key can post to your site. Keep it private. You’ll need it to publish from another computer.") {
-                    Button("Save key backup…") { Task { await exportKey() } }.buttonStyle(BorderedButton()).disabled(busy)
-                }
-                Divider()
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Remove this site’s local posts and publishing key from this computer.").font(Theme.formHelp).foregroundColor(Theme.muted)
-                    Button { confirmDelete = true } label: { Text("Remove site…").foregroundColor(.red) }
-                        .buttonStyle(BorderedButton()).disabled(siteOperationInProgress)
-                }
-            }.padding(16).frame(maxWidth: 440, alignment: .leading)
-                .overlay(Rectangle().strokeBorder(Color.red, lineWidth: 1))
+            DisclosureGroup {
+                VStack(alignment: .leading, spacing: 16) {
+                    Labeled(title: "Back up your publishing key", help: "Anyone with this key can post to your site. Keep it private. You’ll need it to publish from another computer.") {
+                        Button("Save key backup…") { Task { await exportKey() } }.buttonStyle(BorderedButton()).disabled(busy)
+                    }
+                    Divider()
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Remove this site’s local posts and publishing key from this computer.").font(Theme.formHelp).foregroundColor(Theme.muted)
+                        Button { confirmDelete = true } label: { Text("Remove site…").foregroundColor(.red) }
+                            .buttonStyle(BorderedButton()).disabled(siteOperationInProgress)
+                    }
+                }.padding(16).frame(maxWidth: 440, alignment: .leading)
+                    .overlay(Rectangle().strokeBorder(Color.red, lineWidth: 1))
+                    .padding(.top, 12)
+            } label: {
+                Text("Danger zone").foregroundColor(.red)
+            }.font(Theme.formText)
         }
     }
 

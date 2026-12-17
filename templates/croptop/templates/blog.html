@@ -81,6 +81,8 @@
     document.documentElement.style.scrollPaddingTop = topDom.offsetHeight + "px";
   }
 
+  // After the end of page custom code has run and added its listeners.
+  document.addEventListener('DOMContentLoaded', () => announcePost(`{{ article.id }}`));
   load();
   setupForking();
   setupResetButton();

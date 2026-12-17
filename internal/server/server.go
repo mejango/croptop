@@ -21,6 +21,7 @@ import (
 	"github.com/mejango/croptop/internal/collaboration"
 	"github.com/mejango/croptop/internal/config"
 	"github.com/mejango/croptop/internal/follow"
+	"github.com/mejango/croptop/internal/gateway"
 	"github.com/mejango/croptop/internal/ipfs"
 	"github.com/mejango/croptop/internal/publish"
 	"github.com/mejango/croptop/internal/render"
@@ -173,6 +174,17 @@ func (s *Server) ListenAndServe(ctx context.Context, addr string) error {
 	}
 	if ip := net.ParseIP(host); host != "localhost" && (ip == nil || !ip.IsLoopback()) && !s.Cfg.HasPasscode() {
 		return errors.New("refusing to listen on a non-loopback address without a passcode; run `croptop passcode set` first")
+	}
+	if sites, err := s.Store.Sites(); err != nil {
+		s.log("retired gateways: %v", err)
+	} else {
+		for _, site := range sites {
+			if gateway.DropRetired(site) {
+				if err := s.Store.SaveSite(site); err != nil {
+					s.log("retired gateway %s: %v", site.Name, err)
+				}
+			}
+		}
 	}
 	srv := &http.Server{Addr: addr, Handler: s.Handler()}
 	go s.RunComposites(ctx)

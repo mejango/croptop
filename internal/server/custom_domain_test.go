@@ -27,7 +27,7 @@ func TestCustomDomainSettingsRoundTrip(t *testing.T) {
 	}
 	postID := post["id"].(string)
 	endpoint := ts.URL + "/v0/croptop/sites/" + id
-	code, result := do(t, "PUT", endpoint, strings.NewReader(`{"domain":"existing.eth","gateway":"shop","host":"https://my-host.example.com","customDomain":" WWW.Example.com ","about":"Keep this introduction","custom":{"twitterUsername":"existing"}}`), "application/json")
+	code, result := do(t, "PUT", endpoint, strings.NewReader(`{"domain":"existing.eth","gateway":"sucks","host":"https://my-host.example.com","customDomain":" WWW.Example.com ","about":"Keep this introduction","custom":{"twitterUsername":"existing"}}`), "application/json")
 	if code != http.StatusOK || result[gateway.CustomDomainKey] != "www.example.com" || result["domain"] != "existing.eth" {
 		t.Fatalf("save: %d %v", code, result)
 	}
@@ -79,7 +79,7 @@ func TestCustomDomainSettingsRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if gateway.CustomDomain(site) != "" || gateway.URL(site) != "https://existing.eth.shop/" || *site.Domain != "existing.eth" || site.Name != "Renamed" || site.About != "Keep this introduction" || string(site.Raw["twitterUsername"]) != `"existing"` || publish.HostOf(site) != "https://my-host.example.com" {
+	if gateway.CustomDomain(site) != "" || gateway.URL(site) != "https://existing.eth.sucks/" || *site.Domain != "existing.eth" || site.Name != "Renamed" || site.About != "Keep this introduction" || string(site.Raw["twitterUsername"]) != `"existing"` || publish.HostOf(site) != "https://my-host.example.com" {
 		t.Fatal("clearing custom domain did not preserve other site settings")
 	}
 	if _, exists := result[gateway.CustomDomainKey]; exists {

@@ -102,9 +102,11 @@ func state(s *store.Site, d diskState) State {
 	}
 	return State{Contributors: cs, Errors: d.Errors, Updated: d.Updated}
 }
+
+// State reads without m.mu: a refresh holds it while it fetches sources over
+// the network, for up to minutes, and the settings screen must not wait on
+// that. Both files are replaced atomically, so this sees the last saved state.
 func (m *Manager) State(id string) (State, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
 	s, e := m.Store.Site(id)
 	if e != nil {
 		return State{}, e

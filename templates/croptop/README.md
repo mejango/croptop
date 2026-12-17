@@ -17,10 +17,9 @@ collection (a revnet plus a 721 hook) from the `$` button in the header.
   (the CID the onchain tier is keyed by), attachments, and `_videoThumbnail.png`
   / `_audioThumbnail.png` when relevant. `planet.json` lists all posts;
   timestamps are seconds since 2001-01-01 (Apple epoch).
-- Posts tapped on the index open in a modal at `?id=<post>`, not as a new page,
-  so End of page custom code runs only once. Code that depends on the post
-  listens for `croptop:navigate` on `window`; `event.detail.postId` is the open
-  post, or `null` when the modal closes. Loading `./<post>/` directly runs it as usual.
+- Posts tapped on the index open in place, at their own address `./<post>/`,
+  without loading a new page. See [Custom code](#custom-code) for code that
+  needs to follow the open post.
 - `hooks/pre-commit.sh` bumps `buildNumber` in `template.json` on each commit.
   Enable it once with `git config core.hooksPath hooks` (needs `jq`).
 
@@ -40,6 +39,29 @@ collection (a revnet plus a 721 hook) from the `$` button in the header.
 | `assets/scripts/txs/*.js` | Contract addresses, ABIs, and the `tx_*` calls |
 | `assets/scripts/croptop.js` | `window.croptop`: the runtime widgets attached to posts can use (site, post, env, chains, wallet, ipfs) |
 | `dev/` | Render and serve the template locally without Planet |
+
+## Custom code
+
+A site's Page head and End of page code runs once per page load. Tapping a post
+on the index opens it in place, with no new page load, so code that works per
+post listens for `croptop:navigate` instead of running at load:
+
+```js
+window.addEventListener("croptop:navigate", (event) => {
+  const { postId, container } = event.detail;
+  if (!postId) return; // the post was closed
+  container.textContent = "Comments for " + postId; // mount your widget here
+});
+```
+
+The event fires whenever a post shows, both when it opens on the index and
+when its page `./<post>/` loads directly, so this one listener covers both. It
+fires right away, before the post's onchain details load.
+`container` is an empty box at the end of the post (`#post-custom`); the
+template empties it each time, so mount fresh on every event. `postId` is
+`null` (and `container` too) when an open post closes. Register the listener
+in your custom code, which runs before the event fires; nothing else has to
+change when the address does.
 
 ## Local development
 

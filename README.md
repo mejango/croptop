@@ -275,9 +275,10 @@ flows are in [docs/shop-creation.md](docs/shop-creation.md).
 ## Gateways
 
 Sites are reachable through any gateway that resolves ENS and IPNS names:
-eth.sucks, eth.shop, eth.limo, and more as they appear. Each site picks one
-as its canonical address in Settings; that one is written into the site's
-absolute links and RSS feed. The default is eth.sucks.
+eth.sucks, eth.limo, and more as they appear. Each site picks one as its
+canonical address in Settings (eth.sucks, eth.limo, or crop.top when crop.top
+storage is on); that one is written into the site's absolute links and RSS
+feed. The default is crop.top with crop.top storage, eth.sucks without.
 
 ## Not in this version
 

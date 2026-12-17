@@ -672,7 +672,7 @@
           claim), nameHelp)));
     panels.Money.append(basic);
     panels.Storage.append(h("fieldset", {}, h("legend", {}, "Storage"),
-      h("p", { class: "help" }, "All sites start with peer-to-peer (P2P) storage. This computer stores and shares your content on IPFS, and other peers can keep copies. Keep Croptop running to serve your site from this computer."),
+      h("p", { class: "help" }, "All sites start with peer-to-peer (P2P) storage. This computer stores and shares your content on IPFS. How fast your site loads online, and whether it loads at all, depends on how reliable its peers are. With no other reliable peer, visitors can reach it only while Croptop is running and this computer is online, and it may load slowly."),
       h("label", { class: "row" }, useHost, storageLabel), storageHelp,
       h("details", {}, h("summary", {}, "Use a custom host"),
         h("label", {}, "Host", hostInput, h("span", { class: "help" }, "Optional. With hosting enabled, a custom host receives your content instead of crop.top. Leave empty to use crop.top. This address is remembered when you switch back to P2P.")))));

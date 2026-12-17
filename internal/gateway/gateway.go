@@ -23,7 +23,6 @@ type Gateway struct {
 // Table order is the fallback order. Add a gateway here and nowhere else.
 var Table = []Gateway{
 	{Key: "sucks", Name: "eth.sucks", TLD: "sucks", Names: true},
-	{Key: "shop", Name: "eth.shop", TLD: "shop", Names: true},
 	{Key: "limo", Name: "eth.limo", TLD: "limo", Names: false}, // .eth domains only
 	{Key: "crop.top", Name: "crop.top", Names: true, Domain: "crop.top"},
 }
@@ -143,6 +142,18 @@ func Of(site *store.Site) Gateway {
 		return Get(P2PDefault)
 	}
 	return chosen
+}
+
+// DropRetired forgets a gateway choice that has been removed from Table, so
+// every client sees the fallback Of serves. Unknown keys, perhaps from a newer
+// version, are kept. It reports a change.
+func DropRetired(site *store.Site) bool {
+	var key string
+	if raw, ok := site.Raw[SettingKey]; !ok || json.Unmarshal(raw, &key) != nil || key != "shop" {
+		return false
+	}
+	delete(site.Raw, SettingKey)
+	return true
 }
 
 // Set records the site's gateway choice.

@@ -78,7 +78,16 @@
 <div id="post-content" class="mobile-padding"></div>
 <div id="post-attachments" class="mobile-padding"></div>
 <div id="post-aggregation" class="mobile-padding"></div>
+<div id="post-custom" class="mobile-padding"></div>
 <script>
+
+  // Tell custom code which post is showing, and give it an empty box on the post
+  // to fill. postId is null when an opened post closes.
+  const announcePost = (postId) => {
+    const container = document.getElementById("post-custom");
+    container.replaceChildren();
+    window.dispatchEvent(new CustomEvent("croptop:navigate", { detail: { postId, container: postId ? container : null } }));
+  };
 
   // Configuration constants
   const PostCONFIG = {
@@ -383,6 +392,12 @@
     if (content) {
       PostDOM.postContent.style.display = "block";
       PostDOM.postContent.innerHTML = content;
+      // In-page links (#fn1) get the post's own address, which the index's
+      // <base> would otherwise replace (for middle-click and Copy Link).
+      for (const a of PostDOM.postContent.querySelectorAll("a[href^='#']")) {
+        a.dataset.hash = a.getAttribute("href");
+        a.href = new URL(a.dataset.hash, location.href).href;
+      }
       if (window.croptop) croptop.activate(PostDOM.postContent, postId);
       let imgs = PostDOM.postContent.getElementsByTagName("img");
       for (let img of imgs) {
@@ -394,7 +409,7 @@
           // Fix relative paths for homepage.
           // No need to fix on /UUID/ pages.
           // No need to fix on /slug/ pages.
-          let prefix = getCleanerURL(window.location.href);
+          let prefix = getCleanerURL(document.baseURI);
           if (slug.length > 0) {
             if (!prefix.includes(slug) && !prefix.includes(postId)) {
               let fixedSrc = `${prefix}${slug}/${src}`;

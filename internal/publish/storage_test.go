@@ -525,7 +525,7 @@ func TestAdoptStorageConsentBelongsToTheLocalOwner(t *testing.T) {
 				local := saveStorage(t, st, fixtureID, tc.mode)
 				SetHost(local, "https://owner.example")
 				setRaw(local, NameKey, "owner-name")
-				gateway.Set(local, "shop")
+				gateway.Set(local, "limo")
 				if err := st.SaveSite(local); err != nil {
 					t.Fatal(err)
 				}
@@ -572,7 +572,7 @@ func TestAdoptStorageConsentBelongsToTheLocalOwner(t *testing.T) {
 				t.Fatalf("adopt did not retain local consent: %+v, %v", adopted, err)
 			}
 			if tc.force {
-				if HostOf(adopted) != "https://owner.example" || NameOf(adopted) != "owner-name" || rawString(adopted, gateway.SettingKey) != "shop" {
+				if HostOf(adopted) != "https://owner.example" || NameOf(adopted) != "owner-name" || rawString(adopted, gateway.SettingKey) != "limo" {
 					t.Fatalf("forced adopt lost local preferences: host %s, name %s, gateway %s", HostOf(adopted), NameOf(adopted), rawString(adopted, gateway.SettingKey))
 				}
 			} else {
@@ -740,7 +740,7 @@ func TestImportPlanetStorageConsentBelongsToTheLocalOwner(t *testing.T) {
 				local := saveStorage(t, st, fixtureID, tc.mode)
 				SetHost(local, "https://owner.example")
 				setRaw(local, NameKey, "owner-name")
-				gateway.Set(local, "shop")
+				gateway.Set(local, "limo")
 				if tc.legacy {
 					delete(local.Raw, store.StorageKey)
 				}
@@ -766,7 +766,7 @@ func TestImportPlanetStorageConsentBelongsToTheLocalOwner(t *testing.T) {
 			}
 			wantHost, wantClaim, wantGateway := "https://native-source.example", "native-name", "crop.top"
 			if tc.force {
-				wantHost, wantClaim, wantGateway = "https://owner.example", "owner-name", "shop"
+				wantHost, wantClaim, wantGateway = "https://owner.example", "owner-name", "limo"
 			}
 			if HostOf(imported) != wantHost || NameOf(imported) != wantClaim || rawString(imported, gateway.SettingKey) != wantGateway {
 				t.Fatalf("native import changed endpoint preferences: host %s, name %s, gateway %s", HostOf(imported), NameOf(imported), rawString(imported, gateway.SettingKey))

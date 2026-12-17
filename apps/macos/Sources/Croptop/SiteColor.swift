@@ -25,6 +25,11 @@ extension EnvironmentValues {
 
 // Shared by the site color controls and their live preview.
 enum SiteColor {
+    // The template's built-in themes (templates/croptop/assets/style.css).
+    // Sites open in light; visitors switch with the theme button.
+    static let lightBackground: UInt32 = 0xFAF9F6, lightForeground: UInt32 = 0x1C1B18
+    static let darkBackground: UInt32 = 0x161615, darkForeground: UInt32 = 0xE6E3DC
+
     static func hex(_ value: String?) -> UInt32? {
         guard let value = value?.trimmingCharacters(in: .whitespacesAndNewlines),
               value.range(of: "^#([A-Fa-f0-9]{3}|[A-Fa-f0-9]{6})$", options: .regularExpression) != nil else { return nil }

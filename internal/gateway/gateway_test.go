@@ -29,9 +29,9 @@ func TestURL(t *testing.T) {
 		t.Fatalf("non-eth domain: %s", got)
 	}
 	site.Domain = &d
-	Set(site, "shop")
+	Set(site, "sucks")
 	urls := URLs(site)
-	if len(urls) != len(Available(site)) || urls[0] != "https://follo.eth.shop/" {
+	if len(urls) != len(Available(site)) || urls[0] != "https://follo.eth.sucks/" {
 		t.Fatalf("urls: %v", urls)
 	}
 }
@@ -39,23 +39,23 @@ func TestURL(t *testing.T) {
 func TestCustomDomainURLsAndClearing(t *testing.T) {
 	ens := "follo.eth"
 	site := &store.Site{IPNS: "k51abc", Domain: &ens}
-	Set(site, "shop")
+	Set(site, "sucks")
 	if err := SetCustomDomain(site, " WWW.Example.com "); err != nil {
 		t.Fatal(err)
 	}
 	if got := URL(site); got != "https://www.example.com/" {
 		t.Fatalf("custom canonical URL: %s", got)
 	}
-	if got := URLs(site); len(got) != len(Available(site))+1 || got[0] != URL(site) || got[1] != "https://follo.eth.shop/" {
+	if got := URLs(site); len(got) != len(Available(site))+1 || got[0] != URL(site) || got[1] != "https://follo.eth.sucks/" {
 		t.Fatalf("custom domain and gateway alternatives: %v", got)
 	}
-	if got := CIDURL(site, "bafyX"); got != "https://bafyX.eth.shop/" {
+	if got := CIDURL(site, "bafyX"); got != "https://bafyX.eth.sucks/" {
 		t.Fatalf("custom domain changed content-specific URL: %s", got)
 	}
 	if err := SetCustomDomain(site, " "); err != nil {
 		t.Fatal(err)
 	}
-	if _, exists := site.Raw[CustomDomainKey]; exists || URL(site) != "https://follo.eth.shop/" || *site.Domain != ens {
+	if _, exists := site.Raw[CustomDomainKey]; exists || URL(site) != "https://follo.eth.sucks/" || *site.Domain != ens {
 		t.Fatal("clearing custom domain did not preserve ENS and restore gateway URL")
 	}
 }
@@ -125,5 +125,23 @@ func TestLimoHasNoNameResolution(t *testing.T) {
 		if strings.Contains(u, "dweb.link") || strings.Contains(u, "ipfs.io") {
 			t.Fatalf("a sunset gateway is still listed: %s", u) // they refuse programmatic fetches since 2026-09-21
 		}
+	}
+}
+
+func TestDropRetiredForgetsUnknownGateways(t *testing.T) {
+	site := &store.Site{Raw: map[string]json.RawMessage{SettingKey: json.RawMessage(`"shop"`)}}
+	if !DropRetired(site) {
+		t.Fatal("eth.shop choice kept")
+	}
+	if _, ok := site.Raw[SettingKey]; ok || Of(site).Key != P2PDefault {
+		t.Fatalf("after drop: %v %s", site.Raw, Of(site).Key)
+	}
+	Set(site, "limo")
+	if DropRetired(site) || Of(site).Key != "limo" {
+		t.Fatal("a current gateway was dropped")
+	}
+	site.Raw[SettingKey] = json.RawMessage(`"future"`)
+	if DropRetired(site) {
+		t.Fatal("an unknown gateway from a newer version was dropped")
 	}
 }

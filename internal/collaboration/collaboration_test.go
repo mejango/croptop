@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mejango/croptop/internal/ipfs"
 	"github.com/mejango/croptop/internal/render"
@@ -210,5 +211,22 @@ func TestRepeatedOriginIsDeduplicated(t *testing.T) {
 	posts, _ := m.Store.Posts(siteID)
 	if len(posts) != 1 {
 		t.Fatal("same origin duplicated across sources")
+	}
+}
+
+func TestStateDoesNotWaitForARefresh(t *testing.T) {
+	m, _, _ := fixture(t)
+	refresh(t, m)
+	m.mu.Lock() // a refresh in progress, fetching sources
+	defer m.mu.Unlock()
+	done := make(chan State, 1)
+	go func() { st, _ := m.State(siteID); done <- st }()
+	select {
+	case st := <-done:
+		if len(st.Contributors) != 1 || st.Updated == 0 {
+			t.Fatalf("state during a refresh: %+v", st)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("State waited for the refresh")
 	}
 }
