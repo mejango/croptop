@@ -1,4 +1,6 @@
 import base64
+import shutil
+import re
 import html
 import hashlib
 import json
@@ -33,7 +35,7 @@ def credit(key):
 def framed(key):
     """The photograph at its card's crop: zoomed past the scan's edges, focused where its card cuts it."""
     zoom,focus=PHOTO_CROP[key]
-    return f'<img src="{photo(key)["photo"]}" alt="" style="object-position:50% {focus*100:.0f}%;transform:scale({zoom});transform-origin:50% {focus*100:.0f}%">'
+    return f'<img src="{key}.jpg" alt="" style="object-position:50% {focus*100:.0f}%;transform:scale({zoom});transform-origin:50% {focus*100:.0f}%">'
 def figure(key):
     """The post's photograph, cut by the frame's top edge like its card, with its credit."""
     return f'<figure class="ct-photo"><div>{framed(key)}</div><figcaption>{credit(key)}</figcaption></figure>'
@@ -46,9 +48,9 @@ posts=[
 <div class="ct-start-sample">'''+''.join(f'<div class="ct-start-photo" data-start-photo="{k}"{" hidden" if k!="writing" else ""}>{framed(k)}</div>' for k in ["writing","music","video","studio"])+f'''<div class="ct-start-choices" role="group" aria-label="Explore post types"><button data-start-kind="writing" aria-pressed="true">Words</button><button data-start-kind="music" aria-pressed="false">Sound</button><button data-start-kind="video" aria-pressed="false">Video</button><button data-start-kind="studio" aria-pressed="false">Code</button></div><a data-start-link href="../{ids['writing']}/">Open example</a></div>
 </div>
 '''+source()},
- {'key':'studio','title':'Custom','label':'Custom','tag':'custom','body':f'<div class="ct-instrument"><h2>Make a loop.</h2><p>Tap the picture to set the beat. Press play.</p><img data-step-photo src="{photo("studio")["photo"]}" alt="" hidden><div data-rhythm></div><p class="ct-photo-credit">{credit("studio")}</p></div>'+source()},
+ {'key':'studio','title':'Custom','label':'Custom','tag':'custom','body':f'<div class="ct-instrument"><h2>Make a loop.</h2><p>Tap the picture to set the beat. Press play.</p><img data-step-photo src="studio.jpg" alt="" hidden><div data-rhythm></div><p class="ct-photo-credit">{credit("studio")}</p></div>'+source()},
  {'key':'art','title':'Embeds','label':'Embeds','tag':'custom','body':figure('art')+(root/'content/embeds.html').read_text()+source()},
- {'key':'network','title':'Peers','label':'Peers','tag':'how it works','body':'''<p class="ct-lead">Help preserve the content you follow.</p><div class="ct-demo"><canvas aria-label="Peer web. Drag or use arrow keys to rotate."></canvas><img data-peer-photo data-zoom="'''+str(PHOTO_CROP['network'][0])+'''" data-focus="'''+str(PHOTO_CROP['network'][1])+'''" src="'''+photo('network')['photo']+'''" alt="" hidden><div class="ct-controls"><button data-add>Add reader +</button><button data-remove>Remove −</button><button data-offline aria-pressed="false">Go offline</button><button data-pause>Pause motion</button></div><div class="ct-status" data-status role="status"></div><p class="ct-photo-credit">'''+credit('network')+'''</p></div>'''+source()},
+ {'key':'network','title':'Peers','label':'Peers','tag':'how it works','body':'''<p class="ct-lead">Help preserve the content you follow.</p><div class="ct-demo"><canvas aria-label="Peer web. Drag or use arrow keys to rotate."></canvas><img data-peer-photo data-zoom="'''+str(PHOTO_CROP['network'][0])+'''" data-focus="'''+str(PHOTO_CROP['network'][1])+'''" src="network.jpg" alt="" hidden><div class="ct-controls"><button data-add>Add reader +</button><button data-remove>Remove −</button><button data-offline aria-pressed="false">Go offline</button><button data-pause>Pause motion</button></div><div class="ct-status" data-status role="status"></div><p class="ct-photo-credit">'''+credit('network')+'''</p></div>'''+source()},
  {'key':'faq','title':'Basics','label':'Basics','tag':'start here','body':figure('faq')+'''<div class="ct-answer"><h3>What is Croptop?</h3><p>Self-serve websites with content feeds and revenue streams baked in. You’re looking at one now: this site is a Croptop site.</p></div><div class="ct-answer"><h3>What can I post?</h3><p>Words, photos, music, video, or your own code. Fully customizable.</p></div><div class="ct-answer"><h3>Do I need an account?</h3><p>No account. The site is a folder on your computer, and you publish it with a key only you have.</p></div><div class="ct-answer"><h3>Where does it live?</h3><p>Your site goes out over a peer-to-peer network. Anyone who follows it in Croptop keeps a copy and helps serve it.</p></div><div class="ct-answer"><h3>Updates?</h3><p>Edit and republish any time. Old versions remain on the web, but your main website always goes to your latest.</p></div><div class="ct-answer"><h3>My own domain?</h3><p>Yes, any ENS or .com, etc.</p></div><div class="ct-answer"><h3>Can I sell?</h3><p>Add a shop if you want people to buy your posts. You need a crypto wallet to open one, and buyers need one to pay. No wallet needed to post: content is peer-to-peer, not blockchain.</p></div><div class="ct-answer"><h3>All devices?</h3><p>Run Croptop on Mac, Windows, or Linux, a small app that hosts the peer-to-peer content and makes posting easy. Read anywhere. Your phone can connect to your node to post.</p></div><div class="ct-answer"><h3>How do I start?</h3><p><a href="https://github.com/mejango/croptop/releases/latest">Download Croptop</a>, make a site, and publish something.</p></div><div class="ct-answer"><h3>Help?</h3><p>Ask on <a href="https://github.com/mejango/croptop">GitHub</a>, or <button class="ct-help-copy" data-help-copy>copy a prompt for your bot</button>.<span class="ct-help-status" data-help-status role="status"></span></p></div>'''+source()}
 ]
 posts[1:1]=[
@@ -73,9 +75,12 @@ for n,p in enumerate(posts):
  preview_code=preview.replace('CONFIG',json.dumps({**{k:p[k] for k in ['key','label','order','media','mediaLabel','waveform','poster'] if k in p},**photo(p['key'])}))
  body=f'<style>{css}</style>\n<script type="croptop/preview">{preview_code}</script>\n<section class="ct-welcome" data-demo="{p["key"]}">{p["body"]}</section>\n<script src="welcome.js?v={script_version}"></script>'
  path=root/'posts'/p['key'];path.mkdir(parents=True,exist_ok=True)
+ # Photos ship as files beside the post: the template rewrites relative image paths, and data: URLs break in its feed view.
+ used=set(re.findall(r'src="(\w+)\.jpg"',p['body']))
+ for k in used:shutil.copyfile(root/'photo'/f'{k}.jpg',path/f'{k}.jpg')
  (path/'post.html').write_text(body)
  # A single portable file: inline the playground and use public URLs for links.
- portable_body=p['body'].replace(source(),'').replace('href="../','href="https://crop.top/')
+ portable_body=re.sub(r'src="(\w+)\.jpg"',lambda m:f'src="{photo(m[1])["photo"]}"',p['body'].replace(source(),'')).replace('href="../','href="https://crop.top/')
  portable=f'''<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{html.escape(p['title'])} — Croptop</title>
 <style>body{{background:#171717;color:#eee;--foreground-color:#eee;--font-family:system-ui,sans-serif;max-width:800px;margin:40px auto;padding:0 24px}}{css}</style></head><body>

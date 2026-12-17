@@ -405,7 +405,8 @@
         if (src) {
           postContentHasImgTags = true;
         }
-        if (!src.startsWith("https://") && !src.startsWith("http://") && !src.startsWith("/")) {
+        // Only relative paths need the post's folder; any URL with a scheme (https:, data:, blob:) or a root path is left alone.
+        if (src && !/^[a-z][a-z0-9+.-]*:/i.test(src) && !src.startsWith("/")) {
           // Fix relative paths for homepage.
           // No need to fix on /UUID/ pages.
           // No need to fix on /slug/ pages.

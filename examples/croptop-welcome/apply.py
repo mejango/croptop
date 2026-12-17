@@ -13,7 +13,7 @@ def save(id,content,files):
  path.write_text(json.dumps(post,ensure_ascii=False,indent=2));print('updated',post['title'])
 manifest=json.loads((root/'manifest.json').read_text())
 for p in manifest:
- d=root/'posts'/p['key'];content=(d/'post.html').read_text();files=[d/'post.html',d/'preview.js',d/'source.html',root/'welcome.js']
+ d=root/'posts'/p['key'];content=(d/'post.html').read_text();files=[d/'post.html',d/'preview.js',d/'source.html',root/'welcome.js',*sorted(d.glob('*.jpg'))]
  if p['key']=='start':
   # Start carries the downloads too; its own Source link already covers them.
   content+='\n\n<div id="get-croptop"></div>\n\n'+download[:download.index('<div class="ct-download-source">')].rstrip();files.append(root/'download/download.js')
