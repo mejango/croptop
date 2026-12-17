@@ -20,7 +20,6 @@ import (
 
 	"github.com/mejango/croptop/internal/host"
 	"github.com/mejango/croptop/internal/ipfs"
-	"github.com/mejango/croptop/internal/render"
 	"github.com/mejango/croptop/internal/siteidentity"
 	"github.com/mejango/croptop/internal/store"
 )
@@ -649,7 +648,7 @@ func (p *Publisher) Claim(ctx context.Context, site *store.Site, name string) er
 	name = strings.ToLower(strings.TrimSpace(name))
 	now := time.Now().Unix()
 	ks := p.Node.Keystore()
-	binding, err := render.OwnerBinding(site, ks, nil)
+	binding, err := ks.EnsureSite(site, p.Store.PublicDir(site.ID))
 	if err != nil {
 		return err
 	}

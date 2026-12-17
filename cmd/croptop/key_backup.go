@@ -51,39 +51,53 @@ func (a *app) keyBackup(site *store.Site, path string, restore bool) error {
 // Match age's scrypt default and bound the cost specified by an input file.
 const backupWorkFactor = 18
 
+func readKeyFile(path string) ([]byte, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	const maxBackup = 64 << 10
+	data, err := io.ReadAll(io.LimitReader(file, maxBackup+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxBackup {
+		return nil, errors.New("site key backup is too large")
+	}
+
+	return data, nil
+}
+
+func decryptBackup(data []byte, pass string) ([]byte, error) {
+	identity, err := age.NewScryptIdentity(pass)
+	if err != nil {
+		return nil, err
+	}
+	identity.SetMaxWorkFactor(backupWorkFactor)
+	reader, err := age.Decrypt(bytes.NewReader(data), identity)
+	if err != nil {
+		return nil, err
+	}
+	// Authenticate the entire payload before changing local keys.
+
+	return io.ReadAll(reader)
+}
+
 func (a *app) keyBackupWithPassphrase(site *store.Site, path string, restore bool, pass string) error {
 	ks := a.keystore()
 	publicDir := a.store.PublicDir(site.ID)
 	if restore {
-		identity, err := age.NewScryptIdentity(pass)
+		data, err := readKeyFile(path)
 		if err != nil {
 			return err
 		}
-		identity.SetMaxWorkFactor(backupWorkFactor)
-		file, err := os.Open(path)
-		if err != nil {
-			return err
-		}
-		defer file.Close()
-		const maxBackup = 64 << 10
-		data, err := io.ReadAll(io.LimitReader(file, maxBackup+1))
-		if err != nil {
-			return err
-		}
-		if len(data) > maxBackup {
-			return errors.New("site key backup is too large")
-		}
-		reader, err := age.Decrypt(bytes.NewReader(data), identity)
-		if err != nil {
-			return err
-		}
-		// Authenticate the entire payload before changing local keys.
-		pem, err := io.ReadAll(reader)
+		pem, err := decryptBackup(data, pass)
 		defer clear(pem)
 		if err != nil {
 			return err
 		}
-		return ks.RestoreSite(site.ID, site.IPNS, publicDir, pem)
+		return ks.RestoreSite(site, publicDir, pem)
 	}
 
 	recipient, err := age.NewScryptRecipient(pass)
@@ -102,7 +116,7 @@ func (a *app) keyBackupWithPassphrase(site *store.Site, path string, restore boo
 			os.Remove(path)
 		}
 	}()
-	if _, err := ks.EnsureSite(site.ID, site.IPNS, publicDir); err != nil {
+	if _, err := ks.EnsureSite(site, publicDir); err != nil {
 		return err
 	}
 	pem, err := ks.ExportPEM(site.ID)

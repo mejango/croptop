@@ -7,7 +7,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"image"
 	_ "image/gif"
@@ -771,43 +770,11 @@ func firstNonEmpty(a, b string) string {
 	return b
 }
 
-// PublishedBindingKey is private site metadata. Preserve the pin across
-// deletion or regeneration of the rendered public directory.
-const PublishedBindingKey = "croptopPublishedBinding"
-
-// CheckPublishedBinding protects a local publisher's last accepted
-// identity, even when the rendered tree is absent.
-func CheckPublishedBinding(site *store.Site, incoming []byte) error {
-	raw := site.Raw[PublishedBindingKey]
-	if len(raw) == 0 {
-		return nil
-	}
-	var pin []byte
-	if err := json.Unmarshal(raw, &pin); err != nil {
+func renderBinding(dir string, ks *ipfs.Keystore, site *store.Site) error {
+	binding, err := ks.EnsureSite(site, dir)
+	if err != nil {
 		return err
 	}
-	return siteidentity.CheckBinding(site.IPNS, pin, incoming)
-}
-
-// OwnerBinding creates a binding only for sites with no previous pin.
-func OwnerBinding(site *store.Site, ks *ipfs.Keystore, previous []byte) ([]byte, error) {
-	var binding []byte
-	var err error
-	if len(site.Raw[PublishedBindingKey]) > 0 || len(previous) > 0 {
-		binding, err = ks.StoredBinding(site.ID)
-	} else {
-		binding, err = ks.Binding(site.ID)
-	}
-	if err != nil {
-		return nil, err
-	}
-	if err := CheckPublishedBinding(site, binding); err != nil {
-		return nil, err
-	}
-	return binding, siteidentity.CheckBinding(site.IPNS, previous, binding)
-}
-
-func renderBinding(dir string, ks *ipfs.Keystore, site *store.Site) error {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
@@ -815,10 +782,6 @@ func renderBinding(dir string, ks *ipfs.Keystore, site *store.Site) error {
 	defer root.Close()
 	previous, err := root.ReadFile(siteidentity.BindingPath)
 	if err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	binding, err := OwnerBinding(site, ks, previous)
-	if err != nil {
 		return err
 	}
 	if bytes.Equal(previous, binding) {

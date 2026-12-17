@@ -5,12 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"path"
 	"path/filepath"
 	"strings"
 
-	"github.com/mejango/croptop/internal/render"
+	"github.com/mejango/croptop/internal/ipfs"
 	"github.com/mejango/croptop/internal/siteidentity"
 	"github.com/mejango/croptop/internal/store"
 )
@@ -48,32 +47,24 @@ func (p *Publisher) readIdentity(ctx context.Context, eng postEngine, hostURL, c
 	return nil
 }
 
-func treeBinding(dir string) ([]byte, error) {
-	b, err := os.ReadFile(filepath.Join(dir, siteidentity.BindingPath))
-	if os.IsNotExist(err) {
-		return nil, nil
-	}
-	if err == nil && len(b) == 0 {
-		return nil, errors.New("empty site binding")
-	}
-	return b, err
-}
-
 func rememberBinding(site *store.Site, binding []byte) {
 	if len(binding) > 0 {
+		if site.Raw == nil {
+			site.Raw = map[string]json.RawMessage{}
+		}
 		raw, _ := json.Marshal(binding)
-		site.Raw[render.PublishedBindingKey] = raw
+		site.Raw[store.PublishedBindingKey] = raw
 	}
 }
 
 func (p *Publisher) checkOwner(key, name, dir string, site *store.Site) ([]byte, error) {
-	remote, err := treeBinding(dir)
+	remote, err := ipfs.ReadPublishedBinding(dir)
 	if err != nil {
 		return nil, err
 	}
 	// A legacy head may still need to be merged before first publication.
 	if site != nil {
-		if err := render.CheckPublishedBinding(site, remote); err != nil {
+		if err := site.CheckPublishedBinding(remote); err != nil {
 			return nil, err
 		}
 	}
@@ -94,7 +85,7 @@ func (p *Publisher) inspectBinding(ctx context.Context, eng postEngine, hostURL,
 	if err := p.readIdentity(ctx, eng, hostURL, entry.CID, dir, links); err != nil {
 		return nil, err
 	}
-	b, err := treeBinding(dir)
+	b, err := ipfs.ReadPublishedBinding(dir)
 	if err != nil {
 		return nil, err
 	}

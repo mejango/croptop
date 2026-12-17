@@ -93,6 +93,9 @@ func ImportPlanet(st *store.Store, ks *ipfs.Keystore, container string, force bo
 			if err := ks.ImportRaw(id, raw); err != nil {
 				return imported, fmt.Errorf("key for %s: %w", site.Name, err)
 			}
+			if _, err := ks.EnsureSite(site, st.PublicDir(id)); err != nil {
+				return imported, fmt.Errorf("key for %s: %w", site.Name, err)
+			}
 		} else {
 			log(fmt.Sprintf("warning: no IPNS key found for %s (%s); import it later with `croptop key import`", site.Name, id))
 		}

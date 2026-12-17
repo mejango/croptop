@@ -196,7 +196,7 @@ func (s *Server) phoneSession(ctx context.Context, site *store.Site) (string, er
 		return "", err
 	}
 	ks := s.Node.Keystore()
-	binding, err := ks.EnsureSite(site.ID, site.IPNS, s.Store.PublicDir(site.ID))
+	binding, err := ks.EnsureSite(site, s.Store.PublicDir(site.ID))
 	if err != nil {
 		return "", err
 	}
@@ -759,12 +759,13 @@ func (s *Server) confirmPhoneConnection(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, 409, errors.New("connection cancelled; start again"))
 		return
 	}
-	if _, err := s.currentPhoneSite(ctx, &store.Site{ID: p.SiteID, IPNS: p.Info.IPNS}, true); err != nil {
+	current, err := s.currentPhoneSite(ctx, &store.Site{ID: p.SiteID, IPNS: p.Info.IPNS}, true)
+	if err != nil {
 		writePhoneProblem(w, err)
 		return
 	}
 	ks := s.Node.Keystore()
-	if _, err := ks.EnsureSite(p.SiteID, p.Info.IPNS, s.Store.PublicDir(p.SiteID)); err != nil {
+	if _, err := ks.EnsureSite(current, s.Store.PublicDir(p.SiteID)); err != nil {
 		writeErr(w, 409, err)
 		return
 	}

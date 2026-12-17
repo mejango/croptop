@@ -268,7 +268,7 @@ func run(args []string) error {
 			return a.keyBackup(site, rest[2], rest[0] == "restore")
 		case "export":
 			ks := a.keystore()
-			if _, err := ks.EnsureSite(site.ID, site.IPNS, a.store.PublicDir(site.ID)); err != nil {
+			if _, err := ks.EnsureSite(site, a.store.PublicDir(site.ID)); err != nil {
 				return err
 			}
 			pem, err := ks.ExportPEM(site.ID)
@@ -286,7 +286,7 @@ func run(args []string) error {
 				return err
 			}
 			ks := a.keystore()
-			if err := ks.RestoreSite(site.ID, site.IPNS, a.store.PublicDir(site.ID), b); err != nil {
+			if err := ks.RestoreSite(site, a.store.PublicDir(site.ID), b); err != nil {
 				return err
 			}
 			fmt.Println("key imported for", site.Name)
@@ -598,7 +598,7 @@ func (a *app) serve(listen string, noOpen bool) error {
 			continue
 		}
 		prior, _ := ks.StoredBinding(site.ID)
-		if _, err := ks.EnsureSite(site.ID, site.IPNS, a.store.PublicDir(site.ID)); err != nil {
+		if _, err := ks.EnsureSite(site, a.store.PublicDir(site.ID)); err != nil {
 			fmt.Fprintf(os.Stderr, "Site %s needs key recovery: %v\n", site.ID, err)
 		} else if len(prior) == 0 {
 			fmt.Fprintf(os.Stderr, "Site %s now has two signing keys. Save a new encrypted backup with croptop key backup.\n", site.ID)

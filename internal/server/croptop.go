@@ -233,7 +233,7 @@ func (s *Server) routesCroptop(mux *http.ServeMux) {
 			return
 		}
 		ks := s.Node.Keystore()
-		if _, err := ks.EnsureSite(site.ID, site.IPNS, s.Store.PublicDir(site.ID)); err != nil {
+		if _, err := ks.EnsureSite(site, s.Store.PublicDir(site.ID)); err != nil {
 			writeErr(w, 409, errors.New("cannot verify both site keys, restore a complete backup"))
 			return
 		}
@@ -257,7 +257,7 @@ func (s *Server) routesCroptop(mux *http.ServeMux) {
 			return
 		}
 		ks := s.Node.Keystore()
-		if err := ks.RestoreSite(site.ID, site.IPNS, s.Store.PublicDir(site.ID), []byte(in.PEM)); err != nil {
+		if err := ks.RestoreSite(site, s.Store.PublicDir(site.ID), []byte(in.PEM)); err != nil {
 			writeErr(w, 400, err)
 			return
 		}

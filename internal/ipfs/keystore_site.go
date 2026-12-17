@@ -7,11 +7,12 @@ import (
 	"os"
 
 	"github.com/mejango/croptop/internal/siteidentity"
+	"github.com/mejango/croptop/internal/store"
 )
 
 // An unpublished site or pre-migration tree can legitimately have no binding.
 // A present but unreadable or empty binding must never authorize migration.
-func publishedBinding(publicDir string) ([]byte, error) {
+func ReadPublishedBinding(publicDir string) ([]byte, error) {
 	root, err := os.OpenRoot(publicDir)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -47,49 +48,52 @@ func publishedBinding(publicDir string) ([]byte, error) {
 }
 
 // EnsureSite only backfills legacy keys when no published binding is present.
-func (k *Keystore) EnsureSite(name, expectedIPNS, publicDir string) ([]byte, error) {
-	pinned, err := publishedBinding(publicDir)
+func (k *Keystore) EnsureSite(site *store.Site, publicDir string) ([]byte, error) {
+	pinned, err := ReadPublishedBinding(publicDir)
 	if err != nil {
 		return nil, err
 	}
 	keyChanges.Lock()
 	defer keyChanges.Unlock()
-	ed, err := k.private(name)
+	ed, err := k.private(site.ID)
 	if err != nil {
 		return nil, err
 	}
-	if ipnsName(ed.Public().(ed25519.PublicKey)) != expectedIPNS {
+	if ipnsName(ed.Public().(ed25519.PublicKey)) != site.IPNS {
 		return nil, errors.New("local key does not match site IPNS name")
 	}
-	s, err := k.keysLocked(name, ed, pinned == nil)
+	s, err := k.keysLocked(site.ID, ed, pinned == nil && len(site.Raw[store.PublishedBindingKey]) == 0)
 	if err != nil {
 		return nil, err
 	}
 	if pinned != nil && s.pq == nil {
 		return nil, errMissingIdentity
 	}
-	if err := siteidentity.CheckBinding(expectedIPNS, pinned, s.binding); err != nil {
+	if err := siteidentity.CheckBinding(site.IPNS, pinned, s.binding); err != nil {
 		return nil, err
 	}
-	return s.binding, nil
+	return s.binding, site.CheckPublishedBinding(s.binding)
 }
 
 // RestoreSite checks the backup against both the site and its published binding
 // before install checks the local keys and writes any files.
-func (k *Keystore) RestoreSite(name, expectedIPNS, publicDir string, pemBytes []byte) error {
-	if expectedIPNS == "" {
+func (k *Keystore) RestoreSite(site *store.Site, publicDir string, pemBytes []byte) error {
+	if site.IPNS == "" {
 		return errors.New("missing expected IPNS name")
 	}
-	s, err := parseBackup(expectedIPNS, pemBytes)
+	s, err := parseBackup(site.IPNS, pemBytes)
 	if err != nil {
 		return err
 	}
-	pinned, err := publishedBinding(publicDir)
+	pinned, err := ReadPublishedBinding(publicDir)
 	if err != nil {
 		return err
 	}
-	if err := siteidentity.CheckBinding(expectedIPNS, pinned, s.binding); err != nil {
+	if err := siteidentity.CheckBinding(site.IPNS, pinned, s.binding); err != nil {
 		return err
 	}
-	return k.install(name, s, false)
+	if err := site.CheckPublishedBinding(s.binding); err != nil {
+		return err
+	}
+	return k.install(site.ID, s, false)
 }

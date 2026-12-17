@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/mejango/croptop/internal/render"
 	"github.com/mejango/croptop/internal/siteidentity"
 	"github.com/mejango/croptop/internal/store"
 )
@@ -47,8 +46,11 @@ func TestOwnerBindingCannotBeStrippedOrRegenerated(t *testing.T) {
 	if _, err := p.checkOwner(fixtureID, name, t.TempDir(), site); err == nil {
 		t.Fatal("accepted stripped binding after publication")
 	}
-	if _, err := render.OwnerBinding(site, ks, nil); err == nil {
+	if _, err := ks.EnsureSite(site, t.TempDir()); err == nil {
 		t.Fatal("replaced a missing key after publication")
+	}
+	if err := ks.RestoreSite(site, t.TempDir(), pem.EncodeToMemory(ed)); err == nil {
+		t.Fatal("restored single key despite saved pin")
 	}
 	if raw, err := ks.StoredBinding(site.ID); err != nil || len(raw) != 0 {
 		t.Fatal("generated a replacement key")

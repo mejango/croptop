@@ -154,7 +154,7 @@ func rebuildSource(st *store.Store, siteID, pubDir string, configure ...func(*st
 		}
 	}
 	delete(pub, "articles")
-	delete(pub, render.PublishedBindingKey)
+	delete(pub, store.PublishedBindingKey)
 	pub["templateName"] = json.RawMessage(`"Croptop"`)
 	siteJSON, _ := json.Marshal(pub)
 	var site store.Site

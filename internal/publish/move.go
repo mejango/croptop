@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/mejango/croptop/internal/ipfs"
-	"github.com/mejango/croptop/internal/render"
 	"github.com/mejango/croptop/internal/siteidentity"
 	"github.com/mejango/croptop/internal/store"
 )
@@ -99,7 +98,7 @@ func (p *Publisher) moveBinding(ctx context.Context, site *store.Site) ([]byte, 
 	if _, err = siteidentity.VerifyBinding(site.IPNS, local); err != nil {
 		return nil, fmt.Errorf("restore both keys for %s before moving: %w", site.Name, err)
 	}
-	if err := render.CheckPublishedBinding(site, local); err != nil {
+	if err := site.CheckPublishedBinding(local); err != nil {
 		return nil, err
 	}
 	var published []byte
