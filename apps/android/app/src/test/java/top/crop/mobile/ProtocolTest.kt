@@ -1,6 +1,12 @@
 package top.crop.mobile
 
+import org.bouncycastle.crypto.params.ParametersWithContext
+import org.bouncycastle.pqc.crypto.mldsa.MLDSAParameters
+import org.bouncycastle.pqc.crypto.mldsa.MLDSAPrivateKeyParameters
+import org.bouncycastle.pqc.crypto.mldsa.MLDSASigner
 import org.json.JSONObject
+import java.math.BigInteger
+import java.time.Instant
 import org.junit.Assert.*
 import org.junit.Test
 import java.nio.charset.StandardCharsets.UTF_8
@@ -46,6 +52,56 @@ class ProtocolTest {
         val (record, push) = validate(operation())
         assertEquals(fixture.getString("recordSignature"), Protocol.sign(der, record))
         assertEquals(fixture.getString("pushSignature"), Protocol.sign(der, push))
+        val body = Protocol.signProposal(der, draft, operation(), image, fixture.getString("host"), clock).body()
+        assertEquals(fixture.getString("recordSignature"), body.getString("recordSignature"))
+        assertFalse(body.has("signedRecord"))
+    }
+
+    @Test fun boundCommitChecksGoProofAndSignsTheExactFiveFieldProposal() {
+        val vector = JSONObject(requireNotNull(javaClass.getResourceAsStream("/ipns-pq-v1.json")).bufferedReader().use { it.readText() })
+        val der = Protocol.importPem(vector.getString("pem"))
+        val site = draft.copy(ipns = vector.getString("name"))
+        val time = Instant.parse(vector.getString("validity")).epochSecond - 3600
+        val operation = operation().put("ipns", site.ipns)
+        val proposal = operation.getJSONObject("proposal")
+        val host = proposal.getString("host")
+        val cid = vector.getString("cid")
+        val sequence = vector.getString("sequence")
+        val push = "croptop-push\n$host\n${site.ipns}\n$cid\n$sequence\n$time".toByteArray()
+        val prefix = "ipns-signature:".toByteArray()
+        val payload = prefix + Protocol.decode(vector.getString("legacy")).drop(69).toByteArray()
+        proposal.put("time", time).put("expiresAt", time + 300).put("cid", cid).put("sequence", sequence)
+            .put("pushPayload", Protocol.encode(push)).put("recordPayload", Protocol.encode(payload))
+        fun commit() = Protocol.signProposal(der, site, operation, image, host, time).body()
+        val body = commit()
+        assertFalse(body.has("recordSignature"))
+        assertEquals(vector.getString("binding"), body.getString("binding"))
+        val native = Protocol.decode(body.getString("signedRecord"))
+        val go = Protocol.decode(vector.getString("record"))
+        val start = go.size - 3309
+        val context = "ipns-ml-dsa-65-v1".toByteArray()
+        val key = MLDSAPrivateKeyParameters(MLDSAParameters.ml_dsa_65, der.copyOfRange(48, 80)).publicKeyParameters
+        val name = BigInteger(site.ipns.drop(1), 36).toByteArray()
+        fun verifies(record: ByteArray, inner: ByteArray): Boolean {
+            val signer = MLDSASigner()
+            signer.init(false, ParametersWithContext(key, context))
+            val message = context + 0.toByte() + name + inner
+            signer.update(message, 0, message.size)
+            return signer.verifySignature(record.copyOfRange(start, record.size))
+        }
+        for (record in listOf(go, native)) {
+            assertEquals(go.size, record.size)
+            assertArrayEquals(go.take(2).toByteArray(), record.take(2).toByteArray())
+            assertArrayEquals(go.copyOfRange(66, start), record.copyOfRange(66, start))
+            assertEquals(Protocol.sign(der, prefix + record.copyOfRange(69, record.size)), Protocol.encode(record.copyOfRange(2, 66)))
+            assertTrue(verifies(record, payload))
+            assertFalse(verifies(record, payload + 0.toByte()))
+        }
+        val stamp = vector.getString("validity").toByteArray()
+        proposal.put("recordPayload", Protocol.encode(replace(payload, stamp, "2099-01-02t03:04:05z".toByteArray())))
+        rejected { commit() }
+        proposal.put("recordPayload", Protocol.encode(prefix + go.copyOfRange(69, go.size)))
+        rejected { commit() }
     }
 
     @Test fun importedKeyRejectsAnotherAlgorithmWrongLengthAndWrappedText() {

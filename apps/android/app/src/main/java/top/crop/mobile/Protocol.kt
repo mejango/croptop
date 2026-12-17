@@ -173,7 +173,12 @@ object Protocol {
         return signer.generateSignature()
     }
 
-    data class Signatures(val proposalId: String, val recordSignature: String, val push: Authorization)
+    class Signatures(val proposalId: String, private val record: String, private val push: Authorization) {
+        fun body(): JSONObject {
+            val field = if (push.binding == null) "recordSignature" else "signedRecord"
+            return push.write(JSONObject().put("proposalId", proposalId).put(field, record), "pushSignature")
+        }
+    }
 
     fun validateOperation(draft: Draft, operation: JSONObject) {
         require(operation.getString("id") == draft.id && operation.getString("postID") == draft.id && operation.getString("ipns") == draft.ipns) { "The publication destination or identity changed." }
@@ -192,17 +197,18 @@ object Protocol {
         return site.getString("ipns") == operation.getString("ipns") && proposal.getString("parent") == site.getString("cid") && proposal.getString("sequence") == (sequence.toLong() + 1).toString()
     }
 
-    fun validateProposal(draft: Draft, operation: JSONObject, image: ByteArray, expectedHost: String, now: Long = Instant.now().epochSecond): Pair<ByteArray, ByteArray> {
+    fun validateProposal(draft: Draft, operation: JSONObject, image: ByteArray, expectedHost: String, now: Long = Instant.now().epochSecond, bound: Boolean = false): Pair<ByteArray, ByteArray> {
         validateOperation(draft, operation)
         require(operation.getString("state") == "needs_signature") { "This publication is not ready to sign." }
         require(operation.getString("mediaType") in setOf("image/png", "image/jpeg", "image/webp")) { "The prepared preview is not a supported still image." }
         require(operation.getString("mediaSHA256") == sha256(image)) { "The image preview does not match the publication." }
         val p = operation.getJSONObject("proposal")
         val cid = p.getString("cid")
-        require(validCID(cid) && validCID(p.getString("parent"))) { "Invalid publication content address." }
+        require(validCID(cid, bound) && validCID(p.getString("parent"))) { "Invalid publication content address." }
         val sequence = p.getString("sequence")
         require(sequence.matches(Regex("0|[1-9][0-9]{0,18}"))) { "Invalid publication sequence." }
         val seq = sequence.toLong()
+        require(!bound || seq > 0) { "Invalid bound publication sequence." }
         val time = p.getLong("time")
         require(p.getString("host") == expectedHost && expectedHost.isNotBlank() && !expectedHost.contains('\n')) { "Unexpected publishing host." }
         require(p.getLong("expiresAt") > now && p.getLong("expiresAt") <= time + 600 && time <= now + 60 && time >= now - 600) { "The publication expired. Check your phone clock and prepare it again." }
@@ -210,19 +216,36 @@ object Protocol {
         val push = decode(p.getString("pushPayload"))
         require(push.contentEquals("croptop-push\n$expectedHost\n${draft.ipns}\n$cid\n$sequence\n$time".toByteArray(Charsets.UTF_8))) { "Invalid host authorization." }
         val record = decode(p.getString("recordPayload"))
-        validateRecord(record, cid, seq, now, time, p.getLong("expiresAt"))
+        validateRecord(record, cid, seq, now, time, p.getLong("expiresAt"), bound)
         return record to push
     }
 
-    fun signProposal(der: ByteArray, draft: Draft, operation: JSONObject, image: ByteArray, host: String): Signatures {
+    fun signProposal(der: ByteArray, draft: Draft, operation: JSONObject, image: ByteArray, host: String, now: Long = Instant.now().epochSecond): Signatures {
         require(identity(der) == draft.ipns) { "Reconnect the original site for this draft." }
-        val (record, push) = validateProposal(draft, operation, image, host)
-        return Signatures(operation.getJSONObject("proposal").getString("id"), sign(der, record), authorize(der, push, Purpose.PUSH))
+        val bound = der.size != ED_SIZE
+        val (record, push) = validateProposal(draft, operation, image, host, now, bound)
+        val signed = if (bound) encode(coSignRecord(der, record)) else sign(der, record)
+        return Signatures(operation.getJSONObject("proposal").getString("id"), signed, authorize(der, push, Purpose.PUSH))
+    }
+
+    private fun coSignRecord(der: ByteArray, record: ByteArray): ByteArray {
+        val name = ipnsPrefix + key(der).generatePublicKey().encoded
+        val proof = pqSignature(der, "ipns-ml-dsa-65-v1", name + record)
+        require(proof.size == 3309)
+        // Preserve the validated five fields exactly. The sixth key sorts last,
+        // with a 14-byte text key and a 3309-byte CBOR byte string.
+        val data = byteArrayOf(0xa6.toByte()) + record.copyOfRange(recordPrefix.size + 1, record.size) +
+            0x6e.toByte() + "_ipnsMLDSA65v1".toByteArray() + byteArrayOf(0x59, 0x0c, 0xed.toByte()) + proof
+        val signature = edSignature(der, recordPrefix + data)
+        // Protobuf SignatureV2 (8) and Data (9). The data length always uses two varint bytes.
+        require(data.size in 128..(10240 - 69))
+        return byteArrayOf(0x42, 64) + signature +
+            byteArrayOf(0x4a, (data.size or 128).toByte(), (data.size ushr 7).toByte()) + data
     }
 
     // Boxo's DAG-CBOR v2 map: exact keys/types, canonical integer/length encoding,
     // fixed TTL and validity type. Unknown/duplicate fields and trailing data fail.
-    fun validateRecord(payload: ByteArray, cid: String, sequence: Long, now: Long, proposalTime: Long = now, proposalExpiry: Long = now) {
+    fun validateRecord(payload: ByteArray, cid: String, sequence: Long, now: Long, proposalTime: Long = now, proposalExpiry: Long = now, bound: Boolean = false) {
         val prefix = recordPrefix
         require(payload.size in prefix.size + 1..4096 && payload.copyOfRange(0, prefix.size).contentEquals(prefix)) { "Invalid IPNS signing domain." }
         val cbor = Cbor(payload.copyOfRange(prefix.size, payload.size))
@@ -240,11 +263,16 @@ object Protocol {
             }
         }
         require(cbor.done()) { "Trailing IPNS record data." }
-        val validUntil = Instant.parse(validity).epochSecond
+        val instant = Instant.parse(validity)
+        if (bound) {
+            require(validity.matches(Regex("""[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{0,8}[1-9])?Z"""))) { "Noncanonical IPNS expiration." }
+            require(instant.toString().take(19) == validity.take(19)) { "Invalid IPNS date." }
+        }
+        val validUntil = instant.epochSecond
         require(validUntil > maxOf(now, proposalExpiry) && validUntil <= proposalTime + 7200L * 3600 + 60) { "Invalid IPNS expiration." }
     }
 
-    fun validCID(value: String): Boolean {
+    fun validCID(value: String, bound: Boolean = false): Boolean {
         if (!value.matches(Regex("b[a-z2-7]{58}"))) return false
         val alphabet = "abcdefghijklmnopqrstuvwxyz234567"
         val decoded = ArrayList<Int>()
@@ -259,7 +287,8 @@ object Protocol {
                 buffer = buffer and ((1 shl bits) - 1)
             }
         }
-        return buffer == 0 && decoded.size == 36 && decoded[0] == 1 && decoded[1] in setOf(0x55, 0x70, 0x71) && decoded[2] == 0x12 && decoded[3] == 32
+        val codecs = if (bound) setOf(0x55, 0x70) else setOf(0x55, 0x70, 0x71)
+        return buffer == 0 && decoded.size == 36 && decoded[0] == 1 && decoded[1] in codecs && decoded[2] == 0x12 && decoded[3] == 32
     }
 
     private class Cbor(private val bytes: ByteArray) {

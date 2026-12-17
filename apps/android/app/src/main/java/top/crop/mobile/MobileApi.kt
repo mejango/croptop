@@ -60,8 +60,7 @@ class MobileApi(private val keys: SiteSigner, private val connect: (URL) -> Http
     override fun prepare(id: String): JSONObject = json("POST", "/operations/$id/prepare", JSONObject())
     override fun preview(id: String, maxBytes: Long): ByteArray = request("GET", "/operations/$id/image", maxBytes = maxBytes)
     override fun commit(id: String, signatures: Protocol.Signatures): JSONObject {
-        val body = JSONObject().put("proposalId", signatures.proposalId).put("recordSignature", signatures.recordSignature)
-        return json("POST", "/operations/$id/commit", signatures.push.write(body, "pushSignature"))
+        return json("POST", "/operations/$id/commit", signatures.body())
     }
 
     override fun upload(draft: Draft, source: File): JSONObject {
