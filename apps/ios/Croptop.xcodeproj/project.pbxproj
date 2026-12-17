@@ -26,6 +26,7 @@
 		681ACB54D70EF538EB2D1AD7 /* ConnectionLifecycleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9FCF3124FF3B58F03B9A4B9E /* ConnectionLifecycleTests.swift */; };
 		69BA9B3DE47D9AAF0CE9B724 /* DeviceStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3FC97EDCC829995AD3018605 /* DeviceStorage.swift */; };
 		6A1AEBD9FE3710122AD13E60 /* ImageIntakeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2D17CEFC40B613E86D10D04 /* ImageIntakeTests.swift */; };
+		9FB1EF4D69EAD78019FB54F5 /* mobile-pairing-v2.json in Resources */ = {isa = PBXBuildFile; fileRef = C958A7DC434711F00EFF87F9 /* mobile-pairing-v2.json */; };
 		A50BE35E9265E2474893D119 /* BoundedFileTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 514C600DFA52E99F239C7F23 /* BoundedFileTests.swift */; };
 		AD8BCE39B6113CC7242F1240 /* ImageIntake.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4279D9076E5C9CE8717B9267 /* ImageIntake.swift */; };
 		B32394ADC255C6FBD8C17FB7 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = C73CC2A6F47FACD351524399 /* PrivacyInfo.xcprivacy */; };
@@ -95,6 +96,7 @@
 		A261458306771FBB447DE0BB /* Croptop.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Croptop.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		B5F2126FCEAC6BA9EBB62688 /* CroptopIntakeTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = CroptopIntakeTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		C73CC2A6F47FACD351524399 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		C958A7DC434711F00EFF87F9 /* mobile-pairing-v2.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "mobile-pairing-v2.json"; sourceTree = "<group>"; };
 		CBFC225400666FDEFEC8D4DA /* CroptopApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CroptopApp.swift; sourceTree = "<group>"; };
 		DF29D2FE001A0ACDC15025AA /* DraftStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DraftStoreTests.swift; sourceTree = "<group>"; };
 		EC9842665D6F40E8EF696159 /* mobile-pairing-v1.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "mobile-pairing-v1.json"; sourceTree = "<group>"; };
@@ -211,6 +213,7 @@
 			isa = PBXGroup;
 			children = (
 				EC9842665D6F40E8EF696159 /* mobile-pairing-v1.json */,
+				C958A7DC434711F00EFF87F9 /* mobile-pairing-v2.json */,
 			);
 			name = testdata;
 			path = ../../testdata;
@@ -437,6 +440,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				60BC6F93D0B4246A5A89E859 /* mobile-pairing-v1.json in Resources */,
+				9FB1EF4D69EAD78019FB54F5 /* mobile-pairing-v2.json in Resources */,
 				5EF54AB8BA5AD14B7ED3E7FA /* mobile-protocol-fixture.json in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

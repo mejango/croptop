@@ -40,7 +40,7 @@ jobs:
         with:
           node-version: "24"
       - name: Browser signing and encrypted pairing conformance
-        run: node --test web/mobile/protocol.test.mjs web/mobile/pairing.test.mjs web/mobile/sw-cache.test.mjs
+        run: node --test web/mobile/protocol.test.mjs web/mobile/pairing.test.mjs web/mobile/pairing-v2.test.mjs web/mobile/sw-cache.test.mjs
       - name: Live smoke safety and commit-dispatch recovery guards
         run: node --test scripts/mobile-smoke/browser.test.mjs
       - name: Install the verified mobile browser engines

@@ -100,6 +100,8 @@ targets:
       - Tests
       - path: ../../docs/design/mobile-protocol-fixture.json
         buildPhase: resources
+      - path: ../../testdata/mobile-pairing-v2.json
+        buildPhase: resources
       - path: ../../testdata/mobile-pairing-v1.json
         buildPhase: resources
     dependencies:
