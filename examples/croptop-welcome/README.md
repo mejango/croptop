@@ -1,6 +1,6 @@
 # Croptop welcome posts
 
-Thirteen editable posts for croptop.eth. `manifest.json` maps their stable post IDs and display order.
+Twelve editable posts for croptop.eth. `manifest.json` maps their stable post IDs and display order; `apply.py` pins them in that order.
 
 `build.py` generates each `posts/<name>/post.html` and `preview.js`. `welcome.js` is a classic script so it can mount again when a feed modal reopens. CSS is scoped to `.ct-welcome`. Every post attaches its HTML, the script, and a feed preview. The playgrounds have no dependencies. Embeds reads a remote manifest and loads the approved external website; the other examples run locally.
 
@@ -14,11 +14,11 @@ Preview code is embedded in each post so it updates with the content, avoiding s
 
 Each post ends with one Source download. `source.html` includes the post markup, scoped styles, and playground JavaScript in a standalone HTML page (external embeds require a network connection). Preview controls adjust layout, rhythm and tempo, garden generation, and peer count without opening the post. FAQ answers remain visible.
 
-`drawing.js` draws the illustrations in Canvas after the scissors logo: one flat black silhouette on white per card, cropped by the card's top edge. The build inlines it into previews and the playground script. Writing, audio, and video posts demonstrate ordinary media; the Custom and Embeds posts demonstrate programmable content. Media samples are original; the video frames are rendered with the same JavaScript drawing code.
+Every card and post shows one 19th-century photograph from the Cleveland Museum of Art Open Access collection (CC0), cropped by the card's top edge and credited on the post. `photo/picked.json` lists them; `python3 photos.py photo/picked.json <print-size dir>` tones them alike into `photo/` and makes the Video (Muybridge, "Dread" trotting) and Film (Marey, herons) clips in `media/`. The photograph is the interaction where a card has one: Custom's beat steps are tiles of it, Bots turns it into a kaleidoscope whose petal count the slider sets, and Peers draws every peer as a copy of it. `drawing.js` draws the peer network.
 
-`rhythm.js` provides the shared Web Audio sequencer for the Custom preview and full post: 40–200 BPM, paired-step swing, and three tracks with drum, percussion, and melodic instrument choices. Start has an open-door illustration. Bots uses the expressive flowers with the original petal slider and offers seven copyable journey prompts through `bots.js`. Embeds uses the site illustration; its full post checks the remote opt-in before replacing a link preview with a live iframe. `download/build.py` builds the separate Get Croptop download cards. `branding/scissors.png` is the original Croptop site logo.
+`rhythm.js` provides the shared Web Audio sequencer for the Custom preview and full post: 40–200 BPM, paired-step swing, and three tracks with drum, percussion, and melodic instrument choices. Bots offers seven copyable journey prompts through `bots.js`. Embeds' full post checks the remote opt-in before replacing a link preview with a live iframe. `download/build.py` builds the separate Get Croptop download cards. `branding/scissors.png` is the original Croptop site logo.
 
-`content/essay.html` and `content/technical.html` hold the full writing samples. `content/embeds.html` holds the external website example.
+`content/technical.html` holds the Documents writing sample. `content/embeds.html` holds the external website example.
 
 `embeds.js` reads the experimental Croptop entry in a remote site’s root manifest. The Embeds post uses Juicebox and keeps an open-site link when embedding is unavailable. See [embed-doc.md](embed-doc.md) for the opt-in format and browser policy. The Basics post also offers a copiable troubleshooting prompt for your bot.
 

@@ -2,7 +2,7 @@
 const CT={paper:'#ffffff',ink:'#0a0a0a'};
 
 function drawCroptopArt(ctx, options) {
- const {kind,width,height,phase=0,density=12,peers=4,online=true,yaw=0,pitch=0,face=null}=options;
+ const {kind,width,height,phase=0,density=12,peers=4,online=true,yaw=0,pitch=0,face=null,photo=null}=options;
  const {paper:white,ink}=CT;
  ctx.save();const scale=Math.min(width,height)/200;ctx.translate((width-200*scale)/2,(height-200*scale)/2);ctx.scale(scale,scale);ctx.lineCap='round';ctx.lineJoin='round';
  // `gap` cuts a white margin around a shape where it crosses another.
@@ -95,14 +95,16 @@ function drawCroptopArt(ctx, options) {
   const connect=(a,b)=>{if(a.id===b.id)return;const key=Math.min(a.id,b.id)+':'+Math.max(a.id,b.id);edges.set(key,[a,b])};
   live.forEach((node,i)=>{if(live.length<2)return;connect(node,live[(i+1)%live.length]);const nearby=live.filter(n=>n!==node).sort((a,b)=>{const d=n=>(n.world.x-node.world.x)**2+(n.world.y-node.world.y)**2+(n.world.z-node.world.z)**2;return d(a)-d(b)});nearby.slice(0,2).forEach(n=>connect(node,n));});
   [...edges.values()].sort((a,b)=>(a[0].z+a[1].z)-(b[0].z+b[1].z)).forEach(([a,b])=>{
-   bar(a.x,a.y,b.x,b.y,count>20?.9:2.6);
-   const t=(phase*.16+(a.id+b.id)*.17)%1;const packet=project({x:a.world.x+(b.world.x-a.world.x)*t,y:a.world.y+(b.world.y-a.world.y)*t,z:a.world.z+(b.world.z-a.world.z)*t});oval(packet.x,packet.y,count>20?1.6:4.4,count>20?1.6:4.4);
+   bar(a.x,a.y,b.x,b.y,photo?(count>20?.5:1.1):count>20?.9:2.6);
+   const t=(phase*.16+(a.id+b.id)*.17)%1;const packet=project({x:a.world.x+(b.world.x-a.world.x)*t,y:a.world.y+(b.world.y-a.world.y)*t,z:a.world.z+(b.world.z-a.world.z)*t});const pr=photo?(count>20?1.1:2.4):count>20?1.6:4.4;oval(packet.x,packet.y,pr,pr);
   });
   const size=Math.max(.3,1-Math.max(0,count-8)*.017);
   nodes.sort((a,b)=>a.z-b.z).forEach(({id,x,y,z,f})=>{
    ctx.save();ctx.translate(x,y);ctx.scale(size*f,size*f);
-   oval(0,0,13.5,13);if(id===0)oval(.6,-.4,8.2,7.6,white);if(id===0&&!online)bar(-13,13,13,-13,3);
-   if(id===0){ctx.fillStyle=ink;ctx.font='700 10px sans-serif';ctx.textAlign='center';ctx.fillText('you',0,26)}ctx.restore();
+   // With a photograph, every peer holds a copy of it; yours is framed heavier.
+   if(photo){const pw=photo.width||photo.naturalWidth,ph=photo.height||photo.naturalHeight,s=Math.min(pw/4,ph/3)*.9;if(id===0&&!online)ctx.globalAlpha=.25;ctx.drawImage(photo,(pw-s*4)/2,(ph-s*3)/2,s*4,s*3,-22,-16.5,44,33);ctx.globalAlpha=1;ctx.strokeStyle=ink;ctx.lineWidth=id===0?2.4:1;ctx.strokeRect(-22,-16.5,44,33);if(id===0&&!online)bar(-22,16.5,22,-16.5,2);}
+   else{oval(0,0,13.5,13);if(id===0)oval(.6,-.4,8.2,7.6,white);if(id===0&&!online)bar(-13,13,13,-13,3);}
+   if(id===0){ctx.fillStyle=ink;ctx.font='700 10px sans-serif';ctx.textAlign='center';ctx.fillText('you',0,photo?29:26)}ctx.restore();
   });
  }else{
   // A question.

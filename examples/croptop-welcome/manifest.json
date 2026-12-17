@@ -8,11 +8,11 @@
     "order": 0
   },
   {
-    "key": "essays",
-    "title": "Essays",
-    "label": "Essays",
-    "tag": "posts",
-    "id": "E2F5F17C-3088-48BB-8440-DA3E357F5104",
+    "key": "faq",
+    "title": "Basics",
+    "label": "Basics",
+    "tag": "start here",
+    "id": "35C0796C-B6AC-4613-AB17-56083B645539",
     "order": 1
   },
   {
@@ -94,13 +94,5 @@
     "tag": "how it works",
     "id": "EDAA9F21-873F-47E2-B5EB-689003FB9B47",
     "order": 11
-  },
-  {
-    "key": "faq",
-    "title": "Basics",
-    "label": "Basics",
-    "tag": "start here",
-    "id": "35C0796C-B6AC-4613-AB17-56083B645539",
-    "order": 12
   }
 ]

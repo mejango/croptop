@@ -6,17 +6,25 @@ articles=Path(sys.argv[1])/'sites/DFF00C4E-05B8-4DD3-8CF4-95DF628F4C95/Articles'
 download=(root/'download/post.md').read_text()
 def save(id,content,files):
  path=articles/f'{id}.json';post=json.loads(path.read_text())
- if post['content']==content:return
- post['content']=content;post['modified']=time.time()-978307200
+ # Only listed attachments are published with the post.
+ attached=post.setdefault('attachments',[]);missing=[f.name for f in files if f.name not in attached]
+ if post['content']==content and not missing:return
+ post['content']=content;post['modified']=time.time()-978307200;attached+=missing
  post.pop('contentRendered',None)
  for f in files:shutil.copyfile(f,articles/id/f.name)
  path.write_text(json.dumps(post,ensure_ascii=False,indent=2));print('updated',post['title'])
-for p in json.loads((root/'manifest.json').read_text()):
- d=root/'posts'/p['key'];content=(d/'post.html').read_text();files=[d/'post.html',d/'preview.js',d/'source.html',root/'welcome.js']
+manifest=json.loads((root/'manifest.json').read_text())
+for p in manifest:
+ d=root/'posts'/p['key'];content=(d/'post.html').read_text();files=[d/'post.html',d/'preview.js',d/'source.html',root/'welcome.js',*sorted(d.glob('*.jpg'))]
  if p['key']=='start':
   # Start carries the downloads too; its own Source link already covers them.
   content+='\n\n<div id="get-croptop"></div>\n\n'+download[:download.index('<div class="ct-download-source">')].rstrip();files.append(root/'download/download.js')
  save(p['id'],content,files)
+# The feed lists pinned posts newest pin first: hand the posts' own pin times out in manifest order.
+pins=sorted((json.loads((articles/f"{p['id']}.json").read_text())['pinned'] for p in manifest),reverse=True)
+for p,pin in zip(manifest,pins):
+ path=articles/f"{p['id']}.json";post=json.loads(path.read_text())
+ if post['pinned']!=pin:post['pinned']=pin;path.write_text(json.dumps(post,ensure_ascii=False,indent=2));print('moved',post['title'])
 save('9E6717AF-A8EF-4475-8FC8-CB3BC64E7846',download,[root/'download/download.js',root/'download/source.html'])
 # Buying allowances keeps its own widget; only its card changes.
 allowances='2FA8D315-0C3D-45E3-BE7C-614D0F237773'
