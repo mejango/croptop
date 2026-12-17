@@ -31,13 +31,7 @@ public enum PairingCrypto {
     public static func derive(privateKey: P256.KeyAgreement.PrivateKey, origin: String, id: String,
                               ipns: String, expiresAt: Int64, senderPublicKey: String,
                               receiverPublicKey: String) throws -> PairingMaterial {
-        guard let url = URL(string: origin),
-              (try? SessionChallengeValidator.validatedOrigin(url)) == origin,
-              validID(id), expiresAt > 0,
-              ipns.hasPrefix("k51"), ipns.utf8.count == 62,
-              ipns.utf8.allSatisfy({ (97...122).contains($0) || (48...57).contains($0) }) else {
-            throw PairingCryptoError.invalidContext
-        }
+        try validateContext(origin: origin, id: id, ipns: ipns, expiresAt: expiresAt)
         guard let sender = strictBase64(senderPublicKey, maximumBytes: 65), sender.count == 65, sender.first == 4,
               let receiver = strictBase64(receiverPublicKey, maximumBytes: 65), receiver.count == 65, receiver.first == 4,
               receiver == privateKey.publicKey.x963Representation,
@@ -52,6 +46,20 @@ public enum PairingCrypto {
             sharedInfo: Data("croptop-pairing-key-v1".utf8), outputByteCount: 32)
         let codeBytes = secret.hkdfDerivedSymmetricKey(using: SHA256.self, salt: salt,
             sharedInfo: Data("croptop-pairing-code-v1".utf8), outputByteCount: 4)
+        return material(transcript: transcript, key: key, codeBytes: codeBytes)
+    }
+
+    private static func validateContext(origin: String, id: String, ipns: String, expiresAt: Int64) throws {
+        guard let url = URL(string: origin),
+              (try? SessionChallengeValidator.validatedOrigin(url)) == origin,
+              validID(id), expiresAt > 0,
+              ipns.hasPrefix("k51"), ipns.utf8.count == 62,
+              ipns.utf8.allSatisfy({ (97...122).contains($0) || (48...57).contains($0) }) else {
+            throw PairingCryptoError.invalidContext
+        }
+    }
+
+    private static func material(transcript: Data, key: SymmetricKey, codeBytes: SymmetricKey) -> PairingMaterial {
         let codeNumber = codeBytes.withUnsafeBytes { $0.reduce(UInt32(0)) { ($0 << 8) | UInt32($1) } } % 100_000_000
         return PairingMaterial(transcript: transcript, key: key, code: String(format: "%08u", codeNumber))
     }
