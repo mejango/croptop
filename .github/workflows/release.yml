@@ -31,18 +31,23 @@ jobs:
           python3 installer/release_guard.py "$GITHUB_REF_NAME" --commit "$GITHUB_SHA" --allow-missing
       - name: Test and vet the tagged engine before building release artifacts
         run: |
-          go test ./...
+          go test -p 1 ./...
           go vet ./...
       - uses: goreleaser/goreleaser-action@v6
         with:
           version: "v2.18.3"
-          args: release --clean --draft
+          args: release --clean --skip=publish
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: Confirm the generated release is still a draft
+      - name: Append verified packages to the operator-created empty draft
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python3 installer/release_guard.py "$GITHUB_REF_NAME" --commit "$GITHUB_SHA"
+        run: |
+          (cd dist && test "$(grep -c . checksums.txt)" -eq 10 && sha256sum --check checksums.txt)
+          guard=(python3 installer/release_guard.py "$GITHUB_REF_NAME" --commit "$GITHUB_SHA")
+          draft=$("${guard[@]}" --json | jq -er 'select(.assets | length == 0) | .id')
+          gh release upload "$GITHUB_REF_NAME" dist/croptop_"${GITHUB_REF_NAME#v}"_*.{tar.gz,zip,deb,rpm} dist/checksums.txt
+          "${guard[@]}" --release-id "$draft" --json | jq -e '.assets | length == 11'
       - name: Retain generated Homebrew formula for post-promotion publishing
         uses: actions/upload-artifact@v4
         with:

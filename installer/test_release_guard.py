@@ -108,11 +108,14 @@ class ReleaseGuardTests(unittest.TestCase):
     def test_workflow_has_no_automatic_stable_or_unsigned_mac_writer(self):
         workflow = (ROOT / ".github/workflows/release.yml").read_text()
         windows = (ROOT / "installer/stage-windows.ps1").read_text()
-        self.assertIn("args: release --clean --draft", workflow)
+        self.assertIn("args: release --clean --skip=publish", workflow)
+        self.assertLess(workflow.index("sha256sum --check"), workflow.index("gh release upload"))
+        self.assertLess(workflow.index("select(.assets | length == 0)"), workflow.index("gh release upload"))
+        self.assertIn('--release-id "$draft"', workflow)
         self.assertIn("cancel-in-progress: false", workflow)
         self.assertIn("test_release_guard.py", workflow)
         self.assertIn("timeout-minutes: 30", workflow)
-        for gate in ("go test ./...", "go vet ./..."):
+        for gate in ("go test -p 1 ./...", "go vet ./..."):
             self.assertLess(workflow.index(gate), workflow.index("uses: goreleaser/goreleaser-action@"))
         self.assertEqual(workflow.count("installer/release_guard.py"), 2)
         self.assertIn('$guard = Join-Path $PSScriptRoot "release_guard.py"', windows)

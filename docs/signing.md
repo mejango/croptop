@@ -17,7 +17,10 @@ the signed updater feed.
    build. Verify the bundled engine's default phone origin against the live
    trusted composer; all CLI architectures and the Mac engine must agree.
 2. Create the version tag once from that commit. Do not move an existing tag or
-   rewrite the pilot. Wait for the tag's `release` workflow to finish staging
+   rewrite the pilot. Immediately create an empty draft with the tag and the
+   full source commit as the target. The workflow checks the target and
+   requires an empty draft before uploading its verified packages.
+   Wait for the tag's `release` workflow to finish staging
    all six CLI archives, Linux packages, and both Windows installers. Its
    `signed-mac-handoff` job is a handoff, not a claim that Mac is released.
 3. On the signing Mac, use a clean checkout of that same tag. Download its draft
