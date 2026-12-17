@@ -127,6 +127,11 @@ func (s *Store) Refresh(ctx context.Context, ipns string) (changed bool, err err
 	if err != nil {
 		return false, err
 	}
+	return s.refresh(ctx, e)
+}
+
+func (s *Store) refresh(ctx context.Context, e *Entry) (changed bool, err error) {
+	ipns := e.IPNS
 	defer func() {
 		e.Checked = store.Now()
 		if err != nil {
@@ -152,6 +157,11 @@ func (s *Store) Refresh(ctx context.Context, ipns string) (changed bool, err err
 	if err := publish.FetchSite(ctx, s.Engine, ipns, cid, tmp, s.log); err != nil {
 		return false, err
 	}
+	return s.install(ctx, e, tmp, cid)
+}
+
+func (s *Store) install(ctx context.Context, e *Entry, tmp, cid string) (bool, error) {
+	ipns := e.IPNS
 	title := e.Title
 	if b, err := os.ReadFile(filepath.Join(tmp, "planet.json")); err == nil {
 		var pj struct {
