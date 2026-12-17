@@ -47,7 +47,8 @@
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
   let running = !reduced, phase = 0, width = 0, height = 0, pointer = .5, frame = 0, last = 0;
   let garden=createCroptopGarden();
-  let density = 11, color = '#0a0a0a', readers = 3, online = true, yaw = 0, pitch = 0;
+  let density = 11, color = '#0a0a0a', readers = 3, online = true;
+  const view={yaw:0,pitch:0};
   const size = () => {
     const b = canvas.getBoundingClientRect(), dpr = Math.min(devicePixelRatio || 1, 2);
     width = Math.max(1,b.width); height = Math.max(1,b.height);
@@ -57,7 +58,7 @@
   const draw = () => {
     ctx.clearRect(0,0,width,height);
     if(mode==='art')drawCroptopGarden(ctx,{width,height,phase,garden,density});
-    else drawCroptopArt(ctx,{kind:'network',width,height,phase,density,peers:readers,online,yaw,pitch,photo:peerCopy()});
+    else drawCroptopArt(ctx,{kind:'network',width,height,phase,density,peers:readers,online,...view,photo:peerCopy()});
   };
   const tick = t => {
     if(!root.isConnected){observer.disconnect();return;}
@@ -78,12 +79,7 @@
     root.querySelectorAll('[data-color]').forEach(b=>b.onclick=()=>{color=b.dataset.color;root.querySelectorAll('[data-color]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));draw();});
     $('[data-save]').onclick=()=>{draw();canvas.toBlob(blob=>{if(blob)download(blob,'croptop-garden.png');},'image/png');$('[data-status]').textContent='Image saved.';};
   }else{
-    canvas.style.touchAction='none';canvas.style.cursor='grab';canvas.tabIndex=0;
-    let drag=null;
-    canvas.onpointerdown=e=>{drag={x:e.clientX,y:e.clientY};canvas.setPointerCapture(e.pointerId);canvas.style.cursor='grabbing';};
-    canvas.onpointermove=e=>{if(!drag)return;yaw+=(e.clientX-drag.x)*.008;pitch=Math.max(-1.3,Math.min(1.3,pitch+(e.clientY-drag.y)*.008));drag={x:e.clientX,y:e.clientY};draw();};
-    canvas.onpointerup=canvas.onpointercancel=()=>{drag=null;canvas.style.cursor='grab';};
-    canvas.onkeydown=e=>{if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key))return;e.preventDefault();if(e.key==='ArrowLeft')yaw-=.15;if(e.key==='ArrowRight')yaw+=.15;if(e.key==='ArrowUp')pitch=Math.max(-1.3,pitch-.15);if(e.key==='ArrowDown')pitch=Math.min(1.3,pitch+.15);draw();};
+    rotatePeers(canvas,view,draw);
     const update=()=>{
       canvas.setAttribute('aria-label',`${readers+1} peers in a 3D web. Drag or use arrow keys to rotate.`);
 

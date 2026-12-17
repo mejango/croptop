@@ -149,3 +149,12 @@ function drawCroptopGarden(ctx,{width,height,phase=0,garden,density=11,petalCoun
  // A wandering pollinator quietly changes its path through the flowers.
  const bx=width*(.5+.36*Math.sin(phase*.45)),by=height*(.23+.12*Math.sin(phase*.65+2));ctx.translate(bx,by);ctx.strokeStyle='#171712';ctx.lineWidth=1.5;const wing=3+2*Math.sin(phase*9);ctx.beginPath();ctx.ellipse(-3,-2,3,wing,-.5,0,Math.PI*2);ctx.ellipse(3,-2,3,wing,.5,0,Math.PI*2);ctx.stroke();ctx.restore();
 }
+
+function rotatePeers(canvas,view,draw){
+    canvas.style.touchAction='none';canvas.style.cursor='grab';canvas.tabIndex=0;
+    let drag=null;
+    canvas.onpointerdown=e=>{drag={x:e.clientX,y:e.clientY};canvas.setPointerCapture(e.pointerId);canvas.style.cursor='grabbing';};
+    canvas.onpointermove=e=>{if(!drag)return;view.yaw+=(e.clientX-drag.x)*.008;view.pitch=Math.max(-1.3,Math.min(1.3,view.pitch+(e.clientY-drag.y)*.008));drag={x:e.clientX,y:e.clientY};draw();};
+    canvas.onpointerup=canvas.onpointercancel=()=>{drag=null;canvas.style.cursor='grab';};
+    canvas.onkeydown=e=>{if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key))return;e.preventDefault();if(e.key==='ArrowLeft')view.yaw-=.15;if(e.key==='ArrowRight')view.yaw+=.15;if(e.key==='ArrowUp')view.pitch=Math.max(-1.3,view.pitch-.15);if(e.key==='ArrowDown')view.pitch=Math.min(1.3,view.pitch+.15);draw();};
+}
