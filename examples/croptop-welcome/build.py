@@ -55,7 +55,7 @@ posts=[
 ]
 posts[1:1]=[
  {'key':'documents','title':'Documents','label':'Documents','tag':'posts','body':figure('documents')+(root/'content/technical.html').read_text()+source()},
- {'key':'writing','title':'Poetry','label':'Poetry','tag':'posts','body':figure('writing')+'<div class="ct-writing"><h2>First cut</h2><p>The frame takes<br>the top of the moon.<br><br>The light<br>keeps going.</p></div>'+source()},
+ {'key':'writing','title':'Poetry','label':'Poetry','tag':'posts','body':figure('writing')+'<div class="ct-writing"><h2>After rain</h2><p>My daughter steps<br>on the moon.<br><br>We wait at the curb<br>for the water<br>to put it back.</p></div>'+source()},
  {'key':'music','title':'Music','label':'Music','tag':'posts','media':audio_uri,'mediaLabel':'Small hours, a twelve-second loop','waveform':waveform,'body':figure('music')+f'<h2>Small hours</h2><div class="ct-audio-wave">{wave(waveform)}</div><audio class="ct-media" controls preload="metadata" aria-label="Small hours, a twelve-second audio loop" src="{audio_uri}"></audio>'+source()},
  {'key':'audio','title':'Audio','label':'Audio','tag':'posts','media':radio_uri,'mediaLabel':'Croptop Radio, a twelve-second spoken intro','waveform':radio_waveform,'body':figure('audio')+f'<h2>Croptop Radio</h2><p>Episode one. A small show about the web you own.</p><div class="ct-audio-wave">{wave(radio_waveform)}</div><audio class="ct-media" controls preload="metadata" aria-label="Croptop Radio, a twelve-second spoken intro" src="{radio_uri}"></audio>'+source()},
  {'key':'video','title':'Video','label':'Video','tag':'posts','media':video_uri,'mediaLabel':'Dread, trotting, an eight-second silent video','poster':poster_uri,'body':f'<video class="ct-media" controls playsinline preload="metadata" poster="{poster_uri}" aria-label="Dread, trotting, an eight-second silent video" src="{video_uri}"></video><p class="ct-photo-credit">After {credit("video")}. Twelve exposures from two cameras, played back.</p>'+source()},
@@ -83,7 +83,7 @@ for n,p in enumerate(posts):
  portable_body=re.sub(r'src="(\w+)\.jpg"',lambda m:f'src="{photo(m[1])["photo"]}"',p['body'].replace(source(),'')).replace('href="../','href="https://crop.top/')
  portable=f'''<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{html.escape(p['title'])} — Croptop</title>
-<style>body{{background:#171717;color:#eee;--foreground-color:#eee;--font-family:system-ui,sans-serif;max-width:800px;margin:40px auto;padding:0 24px}}{css}</style></head><body>
+<style>body{{background:#f8f5ed;color:#171712;--foreground-color:#171712;--font-family:system-ui,sans-serif;max-width:800px;margin:40px auto;padding:0 24px}}{css}</style></head><body>
 <section class="ct-welcome" data-demo="{p['key']}">{portable_body}</section>
 <script>{(root/'welcome.js').read_text()}</script></body></html>'''
  (path/'source.html').write_text(portable)

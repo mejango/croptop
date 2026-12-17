@@ -87,18 +87,34 @@ function drawCroptopArt(ctx, options) {
   }
  }else if(kind==='network'){
   // A growing peer mesh: a ring unfolds into a sphere, without a central node.
-  const count=peers+1,spread=Math.min(1,Math.max(0,(count-9)/8));
+  const count=peers+1;
   const turn=yaw+phase*.09,tilt=pitch-.12,cyaw=Math.cos(turn),syaw=Math.sin(turn),cp=Math.cos(tilt),sp=Math.sin(tilt);
-  const project=({x,y,z})=>{const rx=x*cyaw+z*syaw,rz=-x*syaw+z*cyaw,ry=y*cp-rz*sp,depth=y*sp+rz*cp,f=260/(260-depth);return {x:100+rx*f,y:96+ry*f,z:depth,f}};
-  const nodes=Array.from({length:count},(_,id)=>{const a=id/count*Math.PI*2-Math.PI/2,sy=1-2*(id+.5)/count,sr=Math.sqrt(1-sy*sy),sa=id*Math.PI*(3-Math.sqrt(5));const world={x:(Math.cos(a)*(1-spread)+Math.cos(sa)*sr*spread)*68,y:(Math.sin(a)*(1-spread)+sy*spread)*68,z:Math.sin(sa)*sr*spread*68};return {id,world,...project(world)}});
+  const project=({x,y,z})=>{const rx=x*cyaw+z*syaw,rz=-x*syaw+z*cyaw,ry=y*cp-rz*sp,depth=y*sp+rz*cp,f=260/(260-depth);return {x:100+rx*f,y:100+ry*f,z:depth,f}};
+  const nodes=Array.from({length:count},(_,id)=>{
+   let world;
+   if(count<=9){
+    const angle=id/count*Math.PI*2-Math.PI/2;
+    world={x:68*Math.cos(angle),y:68*Math.sin(angle),z:0};
+   }else{
+    // Distribute larger groups over the sphere at the golden angle.
+    const y=1-2*(id+.5)/count,r=68*Math.sqrt(1-y*y),angle=id*Math.PI*(3-Math.sqrt(5));
+    world={x:r*Math.cos(angle),y:68*y,z:r*Math.sin(angle)};
+   }
+   return {id,world,...project(world)};
+  });
   const live=online?nodes:nodes.slice(1),edges=new Map();
   const connect=(a,b)=>{if(a.id===b.id)return;const key=Math.min(a.id,b.id)+':'+Math.max(a.id,b.id);edges.set(key,[a,b])};
-  live.forEach((node,i)=>{if(live.length<2)return;connect(node,live[(i+1)%live.length]);const nearby=live.filter(n=>n!==node).sort((a,b)=>{const d=n=>(n.world.x-node.world.x)**2+(n.world.y-node.world.y)**2+(n.world.z-node.world.z)**2;return d(a)-d(b)});nearby.slice(0,2).forEach(n=>connect(node,n));});
+  // Follow the ring and cross it. Bound the number of links per peer as the web grows.
+  live.forEach((node,i)=>{
+   for(const step of [1,2,Math.floor(live.length/2)]){
+    connect(node,live[(i+step)%live.length]);
+   }
+  });
   [...edges.values()].sort((a,b)=>(a[0].z+a[1].z)-(b[0].z+b[1].z)).forEach(([a,b])=>{
    bar(a.x,a.y,b.x,b.y,photo?(count>20?.5:1.1):count>20?.9:2.6);
    const t=(phase*.16+(a.id+b.id)*.17)%1;const packet=project({x:a.world.x+(b.world.x-a.world.x)*t,y:a.world.y+(b.world.y-a.world.y)*t,z:a.world.z+(b.world.z-a.world.z)*t});const pr=photo?(count>20?1.1:2.4):count>20?1.6:4.4;oval(packet.x,packet.y,pr,pr);
   });
-  const size=Math.max(.3,1-Math.max(0,count-8)*.017);
+  const size=photo?Math.min(.82,2.1/Math.sqrt(count)):Math.max(.3,1-Math.max(0,count-8)*.017);
   nodes.sort((a,b)=>a.z-b.z).forEach(({id,x,y,z,f})=>{
    ctx.save();ctx.translate(x,y);ctx.scale(size*f,size*f);
    // With a photograph, every peer holds a copy of it; yours is framed heavier.
@@ -151,10 +167,40 @@ function drawCroptopGarden(ctx,{width,height,phase=0,garden,density=11,petalCoun
 }
 
 function rotatePeers(canvas,view,draw){
-    canvas.style.touchAction='none';canvas.style.cursor='grab';canvas.tabIndex=0;
-    let drag=null;
-    canvas.onpointerdown=e=>{drag={x:e.clientX,y:e.clientY};canvas.setPointerCapture(e.pointerId);canvas.style.cursor='grabbing';};
-    canvas.onpointermove=e=>{if(!drag)return;view.yaw+=(e.clientX-drag.x)*.008;view.pitch=Math.max(-1.3,Math.min(1.3,view.pitch+(e.clientY-drag.y)*.008));drag={x:e.clientX,y:e.clientY};draw();};
-    canvas.onpointerup=canvas.onpointercancel=()=>{drag=null;canvas.style.cursor='grab';};
-    canvas.onkeydown=e=>{if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key))return;e.preventDefault();if(e.key==='ArrowLeft')view.yaw-=.15;if(e.key==='ArrowRight')view.yaw+=.15;if(e.key==='ArrowUp')view.pitch=Math.max(-1.3,view.pitch-.15);if(e.key==='ArrowDown')view.pitch=Math.min(1.3,view.pitch+.15);draw();};
+ canvas.style.touchAction='none';
+ canvas.style.cursor='grab';
+ canvas.tabIndex=0;
+ canvas.removeAttribute('aria-hidden');
+ let drag=null,moved=false;
+ const rotate=(dx,dy)=>{
+  view.yaw+=dx;
+  view.pitch=Math.max(-1.3,Math.min(1.3,view.pitch+dy));
+  draw();
+ };
+ canvas.onpointerdown=e=>{
+  if(drag||e.button!==0)return;
+  moved=false;
+  drag={id:e.pointerId,x:e.clientX,y:e.clientY};
+  canvas.setPointerCapture(e.pointerId);
+  canvas.style.cursor='grabbing';
+ };
+ canvas.onpointermove=e=>{
+  if(drag?.id!==e.pointerId)return;
+  const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
+  if(!moved&&Math.hypot(dx,dy)<5)return;
+  moved=true;
+  rotate(dx*.008,dy*.008);
+  drag.x=e.clientX;drag.y=e.clientY;
+ };
+ canvas.onpointerup=canvas.onpointercancel=canvas.onlostpointercapture=e=>{
+  if(drag?.id!==e.pointerId)return;
+  drag=null;
+  canvas.style.cursor='grab';
+ };
+ // Only a tap should reach the feed's open-post handler.
+ canvas.onclick=e=>{if(moved&&e.detail){e.preventDefault();e.stopPropagation()}moved=false};
+ canvas.onkeydown=e=>{
+  const delta={ArrowLeft:[-.15,0],ArrowRight:[.15,0],ArrowUp:[0,-.15],ArrowDown:[0,.15]}[e.key];
+  if(delta){e.preventDefault();e.stopPropagation();rotate(...delta)}
+ };
 }

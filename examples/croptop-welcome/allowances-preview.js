@@ -88,18 +88,34 @@ function drawCroptopArt(ctx, options) {
   }
  }else if(kind==='network'){
   // A growing peer mesh: a ring unfolds into a sphere, without a central node.
-  const count=peers+1,spread=Math.min(1,Math.max(0,(count-9)/8));
+  const count=peers+1;
   const turn=yaw+phase*.09,tilt=pitch-.12,cyaw=Math.cos(turn),syaw=Math.sin(turn),cp=Math.cos(tilt),sp=Math.sin(tilt);
-  const project=({x,y,z})=>{const rx=x*cyaw+z*syaw,rz=-x*syaw+z*cyaw,ry=y*cp-rz*sp,depth=y*sp+rz*cp,f=260/(260-depth);return {x:100+rx*f,y:96+ry*f,z:depth,f}};
-  const nodes=Array.from({length:count},(_,id)=>{const a=id/count*Math.PI*2-Math.PI/2,sy=1-2*(id+.5)/count,sr=Math.sqrt(1-sy*sy),sa=id*Math.PI*(3-Math.sqrt(5));const world={x:(Math.cos(a)*(1-spread)+Math.cos(sa)*sr*spread)*68,y:(Math.sin(a)*(1-spread)+sy*spread)*68,z:Math.sin(sa)*sr*spread*68};return {id,world,...project(world)}});
+  const project=({x,y,z})=>{const rx=x*cyaw+z*syaw,rz=-x*syaw+z*cyaw,ry=y*cp-rz*sp,depth=y*sp+rz*cp,f=260/(260-depth);return {x:100+rx*f,y:100+ry*f,z:depth,f}};
+  const nodes=Array.from({length:count},(_,id)=>{
+   let world;
+   if(count<=9){
+    const angle=id/count*Math.PI*2-Math.PI/2;
+    world={x:68*Math.cos(angle),y:68*Math.sin(angle),z:0};
+   }else{
+    // Distribute larger groups over the sphere at the golden angle.
+    const y=1-2*(id+.5)/count,r=68*Math.sqrt(1-y*y),angle=id*Math.PI*(3-Math.sqrt(5));
+    world={x:r*Math.cos(angle),y:68*y,z:r*Math.sin(angle)};
+   }
+   return {id,world,...project(world)};
+  });
   const live=online?nodes:nodes.slice(1),edges=new Map();
   const connect=(a,b)=>{if(a.id===b.id)return;const key=Math.min(a.id,b.id)+':'+Math.max(a.id,b.id);edges.set(key,[a,b])};
-  live.forEach((node,i)=>{if(live.length<2)return;connect(node,live[(i+1)%live.length]);const nearby=live.filter(n=>n!==node).sort((a,b)=>{const d=n=>(n.world.x-node.world.x)**2+(n.world.y-node.world.y)**2+(n.world.z-node.world.z)**2;return d(a)-d(b)});nearby.slice(0,2).forEach(n=>connect(node,n));});
+  // Follow the ring and cross it. Bound the number of links per peer as the web grows.
+  live.forEach((node,i)=>{
+   for(const step of [1,2,Math.floor(live.length/2)]){
+    connect(node,live[(i+step)%live.length]);
+   }
+  });
   [...edges.values()].sort((a,b)=>(a[0].z+a[1].z)-(b[0].z+b[1].z)).forEach(([a,b])=>{
    bar(a.x,a.y,b.x,b.y,photo?(count>20?.5:1.1):count>20?.9:2.6);
    const t=(phase*.16+(a.id+b.id)*.17)%1;const packet=project({x:a.world.x+(b.world.x-a.world.x)*t,y:a.world.y+(b.world.y-a.world.y)*t,z:a.world.z+(b.world.z-a.world.z)*t});const pr=photo?(count>20?1.1:2.4):count>20?1.6:4.4;oval(packet.x,packet.y,pr,pr);
   });
-  const size=Math.max(.3,1-Math.max(0,count-8)*.017);
+  const size=photo?Math.min(.82,2.1/Math.sqrt(count)):Math.max(.3,1-Math.max(0,count-8)*.017);
   nodes.sort((a,b)=>a.z-b.z).forEach(({id,x,y,z,f})=>{
    ctx.save();ctx.translate(x,y);ctx.scale(size*f,size*f);
    // With a photograph, every peer holds a copy of it; yours is framed heavier.
@@ -152,12 +168,42 @@ function drawCroptopGarden(ctx,{width,height,phase=0,garden,density=11,petalCoun
 }
 
 function rotatePeers(canvas,view,draw){
-    canvas.style.touchAction='none';canvas.style.cursor='grab';canvas.tabIndex=0;
-    let drag=null;
-    canvas.onpointerdown=e=>{drag={x:e.clientX,y:e.clientY};canvas.setPointerCapture(e.pointerId);canvas.style.cursor='grabbing';};
-    canvas.onpointermove=e=>{if(!drag)return;view.yaw+=(e.clientX-drag.x)*.008;view.pitch=Math.max(-1.3,Math.min(1.3,view.pitch+(e.clientY-drag.y)*.008));drag={x:e.clientX,y:e.clientY};draw();};
-    canvas.onpointerup=canvas.onpointercancel=()=>{drag=null;canvas.style.cursor='grab';};
-    canvas.onkeydown=e=>{if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key))return;e.preventDefault();if(e.key==='ArrowLeft')view.yaw-=.15;if(e.key==='ArrowRight')view.yaw+=.15;if(e.key==='ArrowUp')view.pitch=Math.max(-1.3,view.pitch-.15);if(e.key==='ArrowDown')view.pitch=Math.min(1.3,view.pitch+.15);draw();};
+ canvas.style.touchAction='none';
+ canvas.style.cursor='grab';
+ canvas.tabIndex=0;
+ canvas.removeAttribute('aria-hidden');
+ let drag=null,moved=false;
+ const rotate=(dx,dy)=>{
+  view.yaw+=dx;
+  view.pitch=Math.max(-1.3,Math.min(1.3,view.pitch+dy));
+  draw();
+ };
+ canvas.onpointerdown=e=>{
+  if(drag||e.button!==0)return;
+  moved=false;
+  drag={id:e.pointerId,x:e.clientX,y:e.clientY};
+  canvas.setPointerCapture(e.pointerId);
+  canvas.style.cursor='grabbing';
+ };
+ canvas.onpointermove=e=>{
+  if(drag?.id!==e.pointerId)return;
+  const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
+  if(!moved&&Math.hypot(dx,dy)<5)return;
+  moved=true;
+  rotate(dx*.008,dy*.008);
+  drag.x=e.clientX;drag.y=e.clientY;
+ };
+ canvas.onpointerup=canvas.onpointercancel=canvas.onlostpointercapture=e=>{
+  if(drag?.id!==e.pointerId)return;
+  drag=null;
+  canvas.style.cursor='grab';
+ };
+ // Only a tap should reach the feed's open-post handler.
+ canvas.onclick=e=>{if(moved&&e.detail){e.preventDefault();e.stopPropagation()}moved=false};
+ canvas.onkeydown=e=>{
+  const delta={ArrowLeft:[-.15,0],ArrowRight:[.15,0],ArrowUp:[0,-.15],ArrowDown:[0,.15]}[e.key];
+  if(delta){e.preventDefault();e.stopPropagation();rotate(...delta)}
+ };
 }
 
 
@@ -240,7 +286,7 @@ function rotatePeers(canvas,view,draw){
  .ct-preview-photo-steps .ct-rhythm button.ct-rhythm-step[aria-pressed=true]{background:transparent!important}
  .ct-preview-photo-steps .ct-rhythm button.ct-rhythm-step[data-current=true]{outline:0;background:rgba(244,242,236,.45)!important}.ct-preview-photo-steps .ct-rhythm button.ct-rhythm-step[aria-pressed=true][data-current=true]{background:transparent!important;box-shadow:inset 0 0 0 3px ${CT.ink}}
  .ct-preview-photo-steps .ct-rhythm-step::after{display:none}.ct-preview-photo-steps .ct-rhythm button.ct-rhythm-step:not([aria-pressed=true]):hover{background:rgba(244,242,236,.6)!important}
- .ct-preview-photo-steps .ct-rhythm-status{display:none}
+ .ct-preview-photo-steps .ct-rhythm-status{display:none}.ct-preview-photo-steps output{white-space:nowrap}
  .ct-preview-photo-steps .ct-preview-footer .ct-rhythm-controls{margin:0;gap:8px;flex-wrap:nowrap;justify-content:flex-end}.ct-preview-photo-steps .ct-preview-footer .ct-rhythm-controls button[data-transport]{min-height:32px!important;padding:6px 12px!important;min-width:0!important}
  .ct-preview-photo-steps .ct-preview-footer .ct-rhythm-tempo{flex:0 1 150px!important;min-width:90px!important;margin:0}`;
  const canvas=document.createElement('canvas');canvas.setAttribute('aria-hidden','true');canvas.style.cssText='position:absolute;inset:0;width:100%;height:100%';box.appendChild(canvas);
@@ -248,6 +294,7 @@ function rotatePeers(canvas,view,draw){
  const footer=document.createElement('div');footer.className='ct-preview-footer';const label=document.createElement('span');label.className='ct-preview-label';label.textContent=cfg.label;footer.appendChild(label);box.appendChild(footer);
  if(small){footer.style.cssText='left:10px;right:10px;bottom:5px;min-height:18px';label.style.fontSize='12px'}el.appendChild(box);
  const ctx=canvas.getContext('2d');if(!ctx)return;
+ const view={yaw:0,pitch:0};
  const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
  let w=0,h=0,phase=.4,last=0,visible=true,running=!reduced,density=12,peers=4,media;
  // Every card: one photograph in the same full-width frame, cut by the card's top edge, on the same levels.
@@ -281,7 +328,7 @@ function rotatePeers(canvas,view,draw){
     ctx.beginPath();ctx.moveTo(0,0);ctx.arc(0,0,R,-.012,seg+.012);ctx.closePath();ctx.clip();const k=R/Math.min(w,bh);ctx.drawImage(p,-w*k,-bh*k,w*2*k,bh*2*k);ctx.restore();}
   }else{
    // The peer web from the Peers post, every node a copy of the photograph.
-   ctx.fillStyle='#ebe9e3';ctx.fillRect(0,0,w,bh);drawCroptopArt(ctx,{kind:'network',width:w,height:bh,phase,peers,photo:p});
+   ctx.fillStyle='#ebe9e3';ctx.fillRect(0,0,w,bh);drawCroptopArt(ctx,{kind:'network',width:w,height:bh,phase,peers,...view,photo:p});
   }
   ctx.restore();};
  const draw=()=>{
@@ -290,7 +337,7 @@ function rotatePeers(canvas,view,draw){
   const art=!photo||(live&&small);
   if(cfg.key==='writing'&&!small&&!photo){const m=w>h*1.15?h*.74:w*.48;ctx.save();ctx.translate(w-m*.93,-m*.13);drawCroptopArt(ctx,{kind:'moon',width:m,height:m});ctx.restore();}
   if(cfg.key==='studio'||(['writing','essays','documents'].includes(cfg.key)&&!small))return;
-  if(art){ctx.save();ctx.translate(x,y);drawCroptopArt(ctx,{kind:cfg.key==='bots'?'art':cfg.key==='art'?'site':cfg.key,width:size,height:size,phase,density,peers,face:cfg.key==='bots'?(density-8+Math.floor(phase*2))%7:null});ctx.restore();}
+  if(art){ctx.save();ctx.translate(x,y);drawCroptopArt(ctx,{kind:cfg.key==='bots'?'art':cfg.key==='art'?'site':cfg.key,width:size,height:size,phase,density,peers,...view,face:cfg.key==='bots'?(density-8+Math.floor(phase*2))%7:null});ctx.restore();}
   // The sound itself appears once it plays: heavy for what you have heard, fine for what is left.
   const progress=media&&media.duration?media.currentTime/media.duration:0;
   if(cfg.waveform&&!small&&progress){
@@ -302,20 +349,19 @@ function rotatePeers(canvas,view,draw){
  const icons={grid:'<rect x="2" y="2" width="5" height="5"/><rect x="11" y="2" width="5" height="5"/><rect x="2" y="11" width="5" height="5"/><rect x="11" y="11" width="5" height="5"/>',list:'<path d="M2 3h14M2 9h14M2 15h14"/>',symbol:'<path d="M9 1v16M1 9h16M3 3l12 12M3 15L15 3"/>',pause:'<path d="M6 3v12M12 3v12"/>',play:'<path d="m6 3 8 6-8 6z"/>'};
  const setIcon=(b,icon)=>b.innerHTML=`<svg viewBox="0 0 18 18" aria-hidden="true">${icons[icon]}</svg>`;
  const button=(name,content,action)=>{const b=document.createElement('button');b.type='button';b.title=name;b.setAttribute('aria-label',name);if(icons[content])setIcon(b,content);else b.textContent=content;b.onclick=action;choices.appendChild(b);return b;};
- if(cfg.key==='studio'){const instrument=document.createElement('div');instrument.className='ct-preview-instrument';const inner=document.createElement('div');instrument.appendChild(inner);box.appendChild(instrument);mountCroptopRhythm(inner,true);if(small)instrument.style.display='none';else if(photo){box.classList.add('ct-preview-photo-steps');const controls=inner.querySelector('.ct-rhythm-controls');if(controls){const keep=document.createElement('div');keep.className='ct-rhythm ct-rhythm-compact';keep.style.width='auto';keep.appendChild(controls);footer.appendChild(keep);}}}
+ if(cfg.key==='studio'){const instrument=document.createElement('div');instrument.className='ct-preview-instrument';const inner=document.createElement('div');instrument.appendChild(inner);box.appendChild(instrument);mountCroptopRhythm(inner,true);if(small)instrument.style.display='none';else if(photo){box.classList.add('ct-preview-photo-steps');const controls=inner.querySelector('.ct-rhythm-controls');if(controls){choices.classList.add('ct-rhythm','ct-rhythm-compact');choices.style.width='auto';choices.appendChild(controls);}}}
  if(!small){
   footer.appendChild(choices);
   if(cfg.key==='bots'){
    const slider=document.createElement('input');slider.type='range';slider.min=8;slider.max=18;slider.step=1;slider.value=density;slider.setAttribute('aria-label','Petals');slider.oninput=()=>{density=+slider.value;draw()};choices.appendChild(slider);
    const pause=button(running?'Pause animation':'Play animation',running?'pause':'play',()=>{running=!running;setIcon(pause,running?'pause':'play');pause.title=running?'Pause animation':'Play animation';pause.setAttribute('aria-label',pause.title)});
   }else if(cfg.key==='network'){
-   const update=()=>{minus.disabled=peers<=2;plus.disabled=peers>=96;canvas.setAttribute('aria-label',`Illustration: ${peers} peers keeping copies of the photograph`);draw()};const minus=button('Remove peer','−',()=>{peers=Math.max(2,peers-1);update()});const plus=button('Add peer','+',()=>{peers=Math.min(96,peers+1);update()});update();
+   rotatePeers(canvas,view,draw);
+   const update=()=>{minus.disabled=peers<=2;plus.disabled=peers>=96;canvas.setAttribute('aria-label',`${peers+1} peers. Drag or use arrow keys to rotate.`);draw()};const minus=button('Remove peer','−',()=>{peers=Math.max(2,peers-1);update()});const plus=button('Add peer','+',()=>{peers=Math.min(96,peers+1);update()});update();
   }else if(cfg.key==='essays'){
    const text=document.createElement('div');text.className='ct-preview-writing ct-preview-essay';text.innerHTML='<strong>Croptop TLDR</strong><span>Self-serve websites with content feeds and revenue streams baked in.</span><span class="ct-preview-essay-note">You’re looking at it now. This site is a Croptop site.</span>';box.appendChild(text);
   }else if(cfg.key==='documents'){
    const text=document.createElement('div');text.className='ct-preview-writing ct-preview-document';text.innerHTML='<strong>How Croptop works</strong><span><b>Architecture</b>Local files. A publishing key. A network of copies.<b>Technical guide</b>From your first post to the peers that keep it.</span>';box.appendChild(text);
-  }else if(cfg.key==='writing'){
-   const text=document.createElement('div');text.className='ct-preview-writing';text.innerHTML='<strong>First cut</strong><span>The frame takes<br>the top of the moon.<br><br>The light<br>keeps going.</span>';box.appendChild(text);
   }else if(cfg.media){
    const type=cfg.poster?'video':'audio';
    media=document.createElement(type);media.src=cfg.media;media.preload='metadata';media.setAttribute('aria-label',cfg.mediaLabel);

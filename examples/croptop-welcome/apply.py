@@ -26,12 +26,24 @@ for p,pin in zip(manifest,pins):
  path=articles/f"{p['id']}.json";post=json.loads(path.read_text())
  if post['pinned']!=pin:post['pinned']=pin;path.write_text(json.dumps(post,ensure_ascii=False,indent=2));print('moved',post['title'])
 save('9E6717AF-A8EF-4475-8FC8-CB3BC64E7846',download,[root/'download/download.js',root/'download/source.html'])
-# Buying allowances keeps its own widget; only its card changes.
+# Keep the existing wallet module and its mounted form across feed modal visits.
 allowances='2FA8D315-0C3D-45E3-BE7C-614D0F237773'
 card='<script type="croptop/preview">\n'+(root/'allowances-preview.js').read_text()+'\n</script>'
 content=json.loads((articles/f'{allowances}.json').read_text())['content']
 content,n=re.subn(r'<script type="croptop/preview">.*?</script>',lambda _:card,content,flags=re.S)
 assert n==1
+# The module executes once per page. The classic script runs on every open.
+mount='<div id="ct-category-manager"></div>'
+reuse="""<script>
+(() => {
+  const form = document.currentScript.previousElementSibling;
+  if (document.croptopAllowances) form.replaceWith(document.croptopAllowances);
+  else document.croptopAllowances = form;
+})();
+</script>"""
+if reuse not in content:
+ assert content.count(mount)==1
+ content=content.replace(mount,mount+'\n'+reuse)
 save(allowances,content,[])
 # Links and buttons on the cream page: the same pink as jango.eth.
 settings=articles.parent/'templateSettings.json'
