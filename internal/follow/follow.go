@@ -234,18 +234,9 @@ func (s *Store) refresh(ctx context.Context, e *subscription) (changed bool, err
 				return false, nil
 			}
 		}
-		if err := os.RemoveAll(tmp); err != nil {
-			return false, err
-		}
-		if err := publish.FetchSite(ctx, s.Engine, current, cid, tmp, s.log); err != nil {
-			return false, err
-		}
-		binding, err := readStatement(tmp, siteidentity.BindingPath)
+		binding, err := s.fetchBinding(ctx, current, pin, cid, tmp)
 		if err != nil {
 			return false, err
-		}
-		if err := siteidentity.CheckBinding(current, pin, binding); err != nil {
-			return false, fmt.Errorf("verify site binding: %w", err)
 		}
 		statement, err := readStatement(tmp, siteidentity.SuccessionPath)
 		if err != nil {
@@ -288,6 +279,23 @@ func (s *Store) refresh(ctx context.Context, e *subscription) (changed bool, err
 		}
 		current, pin = move.To, move.ToBinding
 	}
+}
+
+func (s *Store) fetchBinding(ctx context.Context, current string, pin []byte, cid, tmp string) ([]byte, error) {
+	if err := os.RemoveAll(tmp); err != nil {
+		return nil, err
+	}
+	if err := publish.FetchSite(ctx, s.Engine, current, cid, tmp, s.log); err != nil {
+		return nil, err
+	}
+	binding, err := readStatement(tmp, siteidentity.BindingPath)
+	if err != nil {
+		return nil, err
+	}
+	if err := siteidentity.CheckBinding(current, pin, binding); err != nil {
+		return nil, fmt.Errorf("verify site binding: %w", err)
+	}
+	return binding, nil
 }
 
 var errConflict = errors.New("conflicting signed site moves detected; automatic updates stopped")
