@@ -4,11 +4,11 @@ package update
 import (
 	"archive/tar"
 	"archive/zip"
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -85,7 +85,6 @@ func parts(v string) [3]int {
 	return out
 }
 
-// Apply downloads the release for this platform, checks its sha256 against
 // errAppBundle is returned when the running binary lives inside a macOS .app;
 // replacing it would break the app's code signature, so the whole app updates instead.
 var errAppBundle = errors.New("the Croptop app updates itself; download the newest version from https://crop.top")
@@ -95,6 +94,7 @@ func InsideAppBundle(exe string) bool {
 	return strings.Contains(exe, ".app/Contents/")
 }
 
+// Apply downloads the platform archive, checks its SHA-256 against
 // checksums.txt, and swaps it in for the running executable. It returns the
 // executable path; the caller restarts.
 func Apply(ctx context.Context, r *Release, log func(string)) (string, error) {
@@ -125,20 +125,20 @@ func Apply(ctx context.Context, r *Release, log func(string)) (string, error) {
 	if asset == nil {
 		return "", fmt.Errorf("release %s has no build for %s/%s", r.Tag, runtime.GOOS, runtime.GOARCH)
 	}
+	if sums == nil {
+		return "", fmt.Errorf("release %s has no checksums.txt", r.Tag)
+	}
 	log("downloading " + asset.Name)
 	archive, err := fetch(ctx, asset.URL)
 	if err != nil {
 		return "", err
 	}
-	if sums != nil {
-		list, err := fetch(ctx, sums.URL)
-		if err != nil {
-			return "", err
-		}
-		sum := hex.EncodeToString(func() []byte { h := sha256.Sum256(archive); return h[:] }())
-		if !strings.Contains(string(list), sum+"  "+asset.Name) {
-			return "", fmt.Errorf("checksum of %s does not match the release", asset.Name)
-		}
+	list, err := fetch(ctx, sums.URL)
+	if err != nil {
+		return "", err
+	}
+	if !checksumMatches(list, archive, asset.Name) {
+		return "", fmt.Errorf("checksum of %s does not match the release", asset.Name)
 	}
 	bin, err := extract(archive, ext)
 	if err != nil {
@@ -162,6 +162,22 @@ func Apply(ctx context.Context, r *Release, log func(string)) (string, error) {
 	}
 	log("installed croptop " + r.Version())
 	return exe, nil
+}
+
+func checksumMatches(list, archive []byte, name string) bool {
+	want := fmt.Sprintf("%x  %s", sha256.Sum256(archive), name)
+	lines := bufio.NewScanner(bytes.NewReader(list))
+	found := false
+	for lines.Scan() {
+		line := lines.Text()
+		if strings.HasSuffix(line, "  "+name) {
+			if found || line != want {
+				return false
+			}
+			found = true
+		}
+	}
+	return found && lines.Err() == nil
 }
 
 // Restart replaces the current process with exe, keeping the arguments.
