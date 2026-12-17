@@ -16,15 +16,18 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/fxamacker/cbor/v2"
 	boxoipns "github.com/ipfs/boxo/ipns"
 	"github.com/ipfs/go-cid"
 	libcrypto "github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/libp2p/go-libp2p/core/peer"
+	"github.com/mejango/croptop/internal/ipfs"
 	"github.com/mejango/croptop/internal/publish"
 	"github.com/mejango/croptop/internal/render"
 	"github.com/mejango/croptop/internal/siteidentity"
@@ -331,10 +334,38 @@ func (f *serviceFixture) prepare(t *testing.T) Operation {
 	}
 	return f.wait(t, id, "needs_signature")
 }
+
+func (f *serviceFixture) signedRecord(t *testing.T, op Operation, shift time.Duration) []byte {
+	t.Helper()
+	prop := op.Proposal
+	var fields struct{ Validity []byte }
+	if err := cbor.Unmarshal(bytes.TrimPrefix(prop.RecordPayload, []byte("ipns-signature:")), &fields); err != nil {
+		t.Fatal(err)
+	}
+	expiry, err := time.Parse(time.RFC3339Nano, string(fields.Validity))
+	if err != nil {
+		t.Fatal(err)
+	}
+	seq, err := strconv.ParseUint(prop.Sequence, 10, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := ipfs.SignExperimentalIPNS(f.name, f.binding, f.key, f.pq, ipfs.PQHead{CID: prop.CID, Sequence: seq}, expiry.Add(shift))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
 func (f *serviceFixture) commitProof(t *testing.T, op Operation) map[string]any {
 	t.Helper()
 	body := f.authorize(t, siteidentity.PushDomain, op.Proposal.PushPayload, "pushSignature")
-	body["proposalId"], body["recordSignature"] = op.Proposal.ID, ed25519.Sign(f.key, op.Proposal.RecordPayload)
+	body["proposalId"] = op.Proposal.ID
+	if f.pq == nil {
+		body["recordSignature"] = ed25519.Sign(f.key, op.Proposal.RecordPayload)
+	} else {
+		body["signedRecord"] = f.signedRecord(t, op, 0)
+	}
 	return body
 }
 
@@ -383,14 +414,29 @@ func TestSiteIdentitySessionAndCommit(t *testing.T) {
 	requireStatus(t, f.request(t, "GET", "/site", nil, legacy), 401)
 	f.token = f.login(t)
 	op := f.prepare(t)
-	for _, field := range []string{"sig_mldsa", "binding", "pushSignature", "recordSignature"} {
-		body := f.commitProof(t, op)
-		delete(body, field)
+	reject := func(body map[string]any) {
+		t.Helper()
 		requireStatus(t, f.request(t, "POST", "/operations/"+op.ID+"/commit", body, f.token), 401)
 	}
+	for _, field := range []string{"sig_mldsa", "binding", "pushSignature", "signedRecord"} {
+		body := f.commitProof(t, op)
+		delete(body, field)
+		reject(body)
+	}
 	body := f.commitProof(t, op)
+	body["recordSignature"] = ed25519.Sign(f.key, op.Proposal.RecordPayload)
+	reject(body)
+	delete(body, "signedRecord")
+	reject(body)
+	delete(body, "recordSignature")
+	body["signedRecord"] = f.signedRecord(t, op, time.Second)
+	reject(body)
+	body = f.commitProof(t, op)
+	body["signedRecord"].([]byte)[20] ^= 1
+	reject(body)
+	body = f.commitProof(t, op)
 	body["sig_mldsa"] = replay["sig_mldsa"]
-	requireStatus(t, f.request(t, "POST", "/operations/"+op.ID+"/commit", body, f.token), 401)
+	reject(body)
 	requireStatus(t, f.commit(t, op), 202)
 	f.wait(t, op.ID, "published")
 	restartPilotService(t, f, func(*Server) {})
@@ -452,7 +498,11 @@ func TestOperationIdempotencyPreviewAndExactSignatures(t *testing.T) {
 	if digest(w.Body.Bytes()) != op.MediaSHA256 || w.Header().Get("Cache-Control") != "no-store" {
 		t.Fatal("preview integrity/privacy mismatch")
 	}
-	wrong := map[string]any{"proposalId": op.Proposal.ID, "recordSignature": ed25519.Sign(f.key, op.Proposal.RecordPayload), "pushSignature": ed25519.Sign(f.key, []byte("other push"))}
+	mixed := f.commitProof(t, op)
+	mixed["signedRecord"] = []byte("unexpected")
+	requireStatus(t, f.request(t, "POST", "/operations/"+op.ID+"/commit", mixed, f.token), 401)
+	wrong := f.commitProof(t, op)
+	wrong["pushSignature"] = ed25519.Sign(f.key, []byte("other push"))
 	requireStatus(t, f.request(t, "POST", "/operations/"+op.ID+"/commit", wrong, f.token), 401)
 	w = f.commit(t, op)
 	if w.Code != 202 && w.Code != 200 {

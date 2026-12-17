@@ -622,6 +622,7 @@ func (s *Server) commitHTTP(w http.ResponseWriter, r *http.Request, op *operatio
 		siteProof
 		ProposalID      string `json:"proposalId"`
 		RecordSignature []byte `json:"recordSignature"`
+		SignedRecord    []byte `json:"signedRecord"`
 		PushSignature   []byte `json:"pushSignature"`
 	}
 	if !decodeJSON(w, r, &body) {
@@ -648,14 +649,24 @@ func (s *Server) commitHTTP(w http.ResponseWriter, r *http.Request, op *operatio
 		apiError(w, 409, "signature_expired", "Prepare this retained draft again for a fresh signature.")
 		return
 	}
-	if !ipfs.VerifyIPNS(op.IPNS, op.Proposal.RecordPayload, body.RecordSignature) ||
-		!body.matches(op.Prepared.Binding, s.auth.Bound[op.IPNS]) ||
+	if !body.matches(op.Prepared.Binding, s.auth.Bound[op.IPNS]) ||
 		!body.valid(op.IPNS, siteidentity.PushDomain, op.Proposal.PushPayload, body.PushSignature) {
 		s.mu.Unlock()
 		apiError(w, 401, "invalid_signature", "The publication signatures could not be verified.")
 		return
 	}
-	record, err := ipfs.CompleteRecord(op.IPNS, op.UnsignedRecord, body.RecordSignature)
+	// Bound phones sign a new envelope containing the ML-DSA proof.
+	// Compare its inner fields to the exact server-issued proposal.
+	record := body.SignedRecord
+	var err error
+	switch {
+	case len(op.Prepared.Binding) > 0 && body.RecordSignature == nil:
+		err = ipfs.VerifySignedProposal(op.IPNS, op.Prepared.Binding, op.UnsignedRecord, record)
+	case len(op.Prepared.Binding) == 0 && record == nil && ipfs.VerifyIPNS(op.IPNS, op.Proposal.RecordPayload, body.RecordSignature):
+		record, err = ipfs.CompleteRecord(op.IPNS, op.UnsignedRecord, body.RecordSignature)
+	default:
+		err = errors.New("unexpected IPNS authorization")
+	}
 	if err != nil {
 		s.mu.Unlock()
 		apiError(w, 401, "invalid_signature", "The signed IPNS record could not be verified.")

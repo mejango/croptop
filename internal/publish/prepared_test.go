@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -14,12 +15,14 @@ import (
 	"testing"
 	"time"
 
+	ipnspb "github.com/ipfs/boxo/ipns/pb"
 	"github.com/mejango/croptop/internal/host"
 	"github.com/mejango/croptop/internal/ipfs"
 	"github.com/mejango/croptop/internal/render"
 	"github.com/mejango/croptop/internal/siteidentity"
 	"github.com/mejango/croptop/internal/store"
 	"github.com/mejango/croptop/templates"
+	"google.golang.org/protobuf/proto"
 )
 
 type preparedFixture struct {
@@ -263,6 +266,18 @@ func TestPreparedPostRejectsMismatchedAuthorization(t *testing.T) {
 	f := newPreparedFixture(t)
 	prepared := f.prepare(t, store.NewID())
 	auth := f.authorize(t, prepared)
+	unsigned, payload, err := ipfs.NewUnsignedRecord(f.ipns, prepared.CID, prepared.Sequence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig, err := f.laptop.Keystore().Sign(fixtureID, payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := ipfs.CompleteRecord(f.ipns, unsigned, sig)
+	if err != nil {
+		t.Fatal(err)
+	}
 	wrongCIDRecord, err := f.laptop.SignRecord(fixtureID, f.base, prepared.Sequence)
 	if err != nil {
 		t.Fatal(err)
@@ -281,6 +296,7 @@ func TestPreparedPostRejectsMismatchedAuthorization(t *testing.T) {
 		{"mismatched ML-DSA signature", func(_ *PreparedPost, a *PostAuthorization) { a.SignatureMLDSA = []byte("invalid") }},
 		{"stripped binding", func(_ *PreparedPost, a *PostAuthorization) { a.SignatureMLDSA = nil; a.Binding = nil }},
 		{"missing signature", func(_ *PreparedPost, a *PostAuthorization) { a.Signature = nil }},
+		{"Ed25519-only record", func(_ *PreparedPost, a *PostAuthorization) { a.Record = legacy }},
 		{"missing record", func(_ *PreparedPost, a *PostAuthorization) { a.Record = nil }},
 		{"record CID", func(_ *PreparedPost, a *PostAuthorization) { a.Record = wrongCIDRecord }},
 		{"record sequence", func(_ *PreparedPost, a *PostAuthorization) { a.Record = wrongSequenceRecord }},
@@ -311,12 +327,14 @@ func TestInspectSiteRequiresSignedHead(t *testing.T) {
 	f := newPreparedFixture(t)
 	upstream, _ := url.Parse(f.hostURL)
 	var contentReads atomic.Int32
+	var response atomic.Value
+	response.Store([]byte("forged record"))
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/ipfs/") || strings.HasPrefix(r.URL.Path, "/v0/host/blocks/") {
 			contentReads.Add(1)
 		}
 		if strings.HasPrefix(r.URL.Path, "/routing/v1/ipns/") {
-			w.Write([]byte("forged record"))
+			w.Write(response.Load().([]byte))
 			return
 		}
 		r.URL.Scheme, r.URL.Host = upstream.Scheme, upstream.Host
@@ -327,13 +345,8 @@ func TestInspectSiteRequiresSignedHead(t *testing.T) {
 			return
 		}
 		defer resp.Body.Close()
-		var body json.RawMessage
-		if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
-			http.Error(w, err.Error(), 502)
-			return
-		}
 		w.WriteHeader(resp.StatusCode)
-		w.Write(body)
+		_, _ = io.Copy(w, resp.Body)
 	}))
 	defer proxy.Close()
 	if _, err := f.service.InspectSite(f.ctx, proxy.URL, f.ipns); err == nil {
@@ -341,6 +354,28 @@ func TestInspectSiteRequiresSignedHead(t *testing.T) {
 	}
 	if contentReads.Load() != 0 {
 		t.Fatal("read content before verifying the site's signature")
+	}
+	raw, err := f.laptop.SignRecord(fixtureID, f.base, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rec ipnspb.IpnsRecord
+	if err := proto.Unmarshal(raw, &rec); err != nil {
+		t.Fatal(err)
+	}
+	// The co-signature is the final byte string in the canonical map.
+	rec.Data[len(rec.Data)-1] ^= 1
+	rec.SignatureV2, err = f.laptop.Keystore().Sign(fixtureID, append([]byte("ipns-signature:"), rec.Data...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err = proto.Marshal(&rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Store(raw)
+	if _, err := f.service.InspectSite(f.ctx, proxy.URL, f.ipns); err == nil || !strings.Contains(err.Error(), "verify IPNS co-signature") {
+		t.Fatalf("expected invalid co-signature under valid Ed25519 envelope, got %v", err)
 	}
 }
 

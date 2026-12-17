@@ -192,7 +192,17 @@ func validatePostAuthorization(prepared PreparedPost, auth PostAuthorization) er
 	if !ipfs.VerifyIPNS(prepared.Site.IPNS, msg, auth.Signature) {
 		return errors.New("invalid device publishing signature")
 	}
-	return validateHeadRecord(prepared.Site.IPNS, prepared.CID, prepared.Sequence, auth.Record)
+	if len(prepared.Binding) == 0 {
+		return validateHeadRecord(prepared.Site.IPNS, prepared.CID, prepared.Sequence, auth.Record)
+	}
+	head, err := ipfs.VerifyExperimentalIPNS(prepared.Site.IPNS, prepared.Binding, auth.Record, ipfs.PQHead{})
+	if err != nil {
+		return err
+	}
+	if head.CID != prepared.CID || head.Sequence != prepared.Sequence {
+		return errors.New("co-signed IPNS record does not authorize the prepared post")
+	}
+	return nil
 }
 
 func validateHeadRecord(ipnsName, c string, sequence uint64, b []byte) error {
@@ -244,11 +254,11 @@ func (p *Publisher) inspectSite(ctx context.Context, hostURL, ipnsName string) (
 	// The query avoids a cached record from the previous head when a host's
 	// routing endpoint caches records but its registry has already advanced.
 	recordURL := hostURL + "/routing/v1/ipns/" + url.PathEscape(ipnsName) + "?sequence=" + strconv.FormatUint(entry.Sequence, 10) + "&cid=" + url.QueryEscape(entry.CID)
-	b, status, err := httpGet(ctx, recordURL)
+	record, status, err := httpGet(ctx, recordURL)
 	if err != nil || status != 200 {
 		return SiteSnapshot{}, nil, fmt.Errorf("cannot verify the host's signed IPNS record (status %d): %v", status, err)
 	}
-	if err := validateHeadRecord(ipnsName, entry.CID, entry.Sequence, b); err != nil {
+	if err := validateHeadRecord(ipnsName, entry.CID, entry.Sequence, record); err != nil {
 		return SiteSnapshot{}, nil, err
 	}
 	links, err := p.links(ctx, eng, hostURL, entry.CID)
@@ -268,7 +278,7 @@ func (p *Publisher) inspectSite(ctx context.Context, hostURL, ipnsName string) (
 	if err := p.readFile(ctx, eng, hostURL, entry.CID, "planet.json", want, file); err != nil {
 		return SiteSnapshot{}, nil, err
 	}
-	b, err = os.ReadFile(file)
+	b, err := os.ReadFile(file)
 	if err != nil {
 		return SiteSnapshot{}, nil, err
 	}
@@ -285,6 +295,13 @@ func (p *Publisher) inspectSite(ctx context.Context, hostURL, ipnsName string) (
 	binding, err := p.inspectBinding(ctx, eng, hostURL, ipnsName, tmp, entry, links)
 	if err != nil {
 		return SiteSnapshot{}, nil, err
+	}
+	// Older heads can predate co-signing. A present proof must verify
+	// against the binding from the authenticated publication.
+	if ipfs.HasIPNSProof(record) {
+		if _, err := ipfs.VerifyExperimentalIPNS(ipnsName, binding, record, ipfs.PQHead{}); err != nil {
+			return SiteSnapshot{}, nil, fmt.Errorf("verify IPNS co-signature: %w", err)
+		}
 	}
 	return SiteSnapshot{Binding: binding, MissingBinding: entry.missingBinding, Site: &site, CID: entry.CID, Sequence: entry.Sequence, AcceptsParent: entry.AcceptsParent}, entry, nil
 }

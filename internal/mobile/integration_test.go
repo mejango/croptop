@@ -299,11 +299,15 @@ func TestMobilePublicationWithRealHostAndRestartRecovery(t *testing.T) {
 	if digest(preview) != op.MediaSHA256 {
 		t.Fatal("signed preview does not identify the normalized image")
 	}
-	w = f.commit(t, op)
+	proof := f.commitProof(t, op)
+	w = f.request(t, "POST", "/operations/"+op.ID+"/commit", proof, f.token)
 	if w.Code != 202 && w.Code != 200 {
 		t.Fatal(w.Body.String())
 	}
 	published := waitFor(op.ID, "published")
+	if !bytes.Equal(getPublic("/routing/v1/ipns/"+name), proof["signedRecord"].([]byte)) {
+		t.Fatal("host did not retain the phone's exact co-signed record")
+	}
 	w = f.request(t, "GET", "/operations/"+op.ID, nil, f.token)
 	requireStatus(t, w, 200)
 	if got := decodeOperation(t, w); got.State != "published" || got.URL == "" || !strings.HasSuffix(got.URL, "/"+op.ID+"/") {

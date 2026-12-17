@@ -150,7 +150,7 @@ func (s *Server) challengeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // A bound authorization cannot be replayed as an unbound Ed25519 request.
-// The signed IPNS record remains standard Ed25519 and is checked separately.
+// IPNS record signatures are checked separately against the saved proposal.
 type siteProof struct {
 	Binding        []byte `json:"binding,omitempty"`
 	SignatureMLDSA []byte `json:"sig_mldsa,omitempty"`
