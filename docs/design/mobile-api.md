@@ -5,12 +5,12 @@ Implementation contract, 2026-10-09. All clients use the same HTTPS service orig
 ## Connection
 
 - `GET /config` → `{version:1, enabled, origin, host, maxImageBytes, maxImagePixels, maxTitleBytes, maxCaptionBytes, formats, maxImages:1}`. `host` is the fixed publishing host's hostname for push-signature validation. Text limits are UTF-8 byte counts, not character counts.
-- `POST /challenge` JSON `{ipns}` → `{id, message, expiresAt}`. Message is UTF-8 `croptop-mobile-session\n<configured origin>\n<ipns>\n<id>\n<expiresAt>`. Client verifies origin/IPNS/ID/expiry before Ed25519 signing. Challenges are random, bounded, expire, and consumed once.
-- `POST /session` JSON `{id, signature}` → `{token, expiresAt}`. Bearer token grants bounded service access, never IPNS signing authority; only its hash is retained by the service. Later endpoints require `Authorization: Bearer <token>`.
+- `POST /challenge` JSON `{ipns}` → `{id, message, expiresAt}`. Message is UTF-8 `croptop-mobile-session\n<configured origin>\n<ipns>\n<id>\n<expiresAt>`. Client verifies origin/IPNS/ID/expiry before signing. Challenges are random, bounded, expire, and consumed once.
+- `POST /session` JSON `{id, signature, binding, sig_mldsa}` → `{token, expiresAt}`. Bearer token grants bounded service access, never IPNS signing authority; only its hash is retained by the service. Later endpoints require `Authorization: Bearer <token>`.
 - `GET /site` → `{ipns,name,url,ready,enabled,reason?,cid,sequence}`. Validates the published hosted policy and the mobile/template compatibility descriptor. Sequence is a decimal string; clients compare proposals against the current head.
 - `PUT /connection` JSON `{enabled:true|false}` → site response. Explicit service consent, separately from published hosting policy. Disable stops uncommitted work, not previously published posts.
 
-Root-key import is PKCS8 Ed25519 PEM. Derive the public key locally and its existing k51 IPNS identity. Browser uses a non-exportable signing CryptoKey in IndexedDB; native clients use protected platform storage. Sessions can be refreshed by signing a new challenge with the local key. Key import must not automatically opt into service use.
+For bound sites, follow the [dual authorization rules](site-identity.md#protocol-v1) for session and commit. Keep the standard IPNS record signature separate. Only legacy unbound sites can omit both additional fields. Key import must not automatically opt into service use.
 
 ## Post operations
 
@@ -18,7 +18,7 @@ Root-key import is PKCS8 Ed25519 PEM. Derive the public key locally and its exis
 - `GET /operations/{id}` → operation. A session may access only its own site's operations. Reconciles uncertain commits against the published site.
 - `GET /operations/{id}/image` → normalized image, authenticated and private with `Cache-Control: no-store`. Clients fetch a blob for previews; no public draft URLs.
 - `POST /operations/{id}/prepare` JSON `{}` → operation. Reconcile first, then rebuild/re-sign a stale or failed attempt with the same logical post ID. Never duplicates an already committed post.
-- `POST /operations/{id}/commit` JSON `{proposalId, recordSignature, pushSignature}` → operation. Validates the proposal, service consent, site policy, signatures and freshness; persists commit intent before host submission. May return 202 and complete asynchronously.
+- `POST /operations/{id}/commit` JSON `{proposalId, recordSignature, pushSignature, binding, sig_mldsa}` → operation. Validates the proposal, service consent, site policy, signatures and freshness; persists commit intent before host submission. May return 202 and complete asynchronously.
 
 Operation shape:
 
@@ -32,7 +32,7 @@ Operation shape:
     "sequence": "12", "host": "crop.top", "time": 1791500000,
     "expiresAt": 1791500540,
     "recordPayload": "base64 bytes to Ed25519-sign",
-    "pushPayload": "base64 bytes to Ed25519-sign"
+    "pushPayload": "base64 message for push authorization"
   },
   "url": "", "error": "", "code": ""
 }

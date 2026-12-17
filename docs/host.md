@@ -158,6 +158,11 @@ by this storage setting.
 
 ## API
 
+The messages below are the original payloads. For bound sites apply the
+[site authorization rules](design/site-identity.md#protocol-v1) before signing.
+Include both signatures and the binding on every claim and push. Only unbound
+sites can still use the original Ed25519 signature alone.
+
 - `POST /v0/host/names` `{name, ipns, time, sig}`: claim a free name. `sig` is
   the site key's ed25519 signature over `croptop-name\n<domain>\n<name>\n<ipns>\n<time>`.
   First come, one name per key; claiming again with a new name releases the old.

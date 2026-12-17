@@ -28,7 +28,7 @@ The example offer and claim are 1,670 and 1,545 bytes of compact JSON. Each fits
 
 ## Compatibility and rollout
 
-The desktop and relay require v2. Upgrade the dedicated phone backend, dedicated Worker and clients together. A mismatched version must fail without retrying under v1. Close stale composer tabs, reopen the updated app and create a new link. Existing connected devices keep their Ed25519 keys. This change protects the key transfer and does not replace site signatures.
+The desktop and relay require v2. Upgrade the dedicated phone backend, dedicated Worker and clients together. A mismatched version must fail without retrying under v1. Close stale composer tabs, reopen the updated app and create a new link. The v2 transport can carry the full [site identity](site-identity.md). Reconnect older Ed25519-only devices after the site registers its binding.
 
 For recovery, restore the matching service and client versions, discard in-flight links and start again. Never silently retry v1. After deployment check new connections on physical phones with a disposable site, verify the displayed site and confirmation code, then verify a previously connected device still works.
 

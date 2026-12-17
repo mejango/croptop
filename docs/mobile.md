@@ -1,6 +1,6 @@
 # Phone posting: setup and native release gates
 
-**New pairings in 0.13.34** require updated software on both devices and the v2 service. Close any old setup tab and create a new link after updating. Existing connections keep working without a new transfer. The [v2 protocol](design/mobile-pairing.md) combines X25519 and ML-KEM-768 for key transfer. Site signing continues to use Ed25519.
+**After the site identity upgrade**, reconnect older phones with an updated desktop and receiver. Once a site is bound, phone sessions and publishing require both Ed25519 and ML-DSA-65. [Pairing v2](design/mobile-pairing.md) uses X25519 and ML-KEM-768 to transfer the [complete site backup](design/site-identity.md).
 
 The mobile website, iPhone companion with Share extension, and Android companion with share receiver use one keyless publishing service. After a one-time connection to an existing site, a phone can select a screenshot, preview it, add optional text, and publish while the desktop is asleep. Native sharing can save an image before connection is set up.
 
@@ -19,7 +19,7 @@ These fixes are deployed. The live phone service automatically converts supporte
 | Release | Delivered surface | Gate before external release |
 |---|---|---|
 | Foundation | Device authentication, encrypted pairing, private image normalization, unsigned preparation, device-signed commit, durable status/retry | Deploy a patched service on a verified trusted origin; verify real-host recovery and resource limits |
-| Mobile website | Image-first composer, browser-held nonexportable key, saved draft, preview/sign/retry and result link | Safari/Chrome device matrix, origin history, privacy review and screenshot fidelity |
+| Mobile website | Image-first composer, browser-held signing keys, saved draft, preview/sign/retry and result link | Safari/Chrome device matrix, origin history, privacy review and screenshot fidelity |
 | iPhone companion | Native photo intake and Share extension, shared protected key/draft storage | Developer signing/App Group setup, physical-device share and lifecycle checks, TestFlight/App Store distribution |
 | Android companion | Native photo intake and ACTION_SEND receiver, Keystore-protected key, owned draft image | Physical-device share/lifecycle checks, release signing and Play distribution |
 
@@ -27,7 +27,7 @@ The two native releases may ship independently after the foundation. Scope is on
 
 ## Trust and privacy
 
-The existing site root key stays on the phone. Browser keys are nonexportable WebCrypto keys in IndexedDB; native storage uses platform protection. Connecting a phone grants **full site authority**, not a limited posting credential. Removing local keys or disabling this service does not revoke a copied root key. Keep the original site key backed up independently.
+Connecting a phone grants **full site authority**. Native apps use protected platform storage. The browser stores a nonexportable Ed25519 key and wraps the ML-DSA seed under a nonexportable AES key in IndexedDB. JavaScript handles the unwrapped seed during signing. Removing local keys or disabling the service cannot revoke another copy. Keep an encrypted backup of both keys independently.
 
 The service receives private image/text drafts and renders proposed site versions. It cannot publish without a fresh device signature, but rendering is still trusted: clients validate protocol bindings and the normalized preview, not every file in the proposed website. This is keyless hosting, not a trustless renderer.
 
@@ -54,7 +54,7 @@ CROPTOP_MOBILE_MAX_OPEN_OPERATIONS=20 \
 
 `croptop mobile` requires an explicit composer origin and starts only the trusted composer/API. The publishing host is a fixed operator setting, never a user-supplied URL. Every backend API request requires the edge secret when configured, except `GET`/`HEAD /v0/mobile/health`; readiness returns only `{"status":"ready"}` after initialization and becomes unavailable on shutdown. It does not assert publication-host reachability. Direct requests to the Railway API without the secret are denied, including `/config`; author/gateway paths return 404 on every hostname.
 
-Enrollment is automatic for an eligible site's proven owner: a one-time Ed25519 signature is verified before a bounded fetch checks the signed crop.top head, explicit hosted-storage policy, compatible template and conflict-safe host capability. Enrollment does not enable phone-publishing consent. Arbitrary new keys cannot allocate durable sessions merely by signing a challenge. `CROPTOP_MOBILE_ALLOW_SITES` / `--mobile-allow-sites` is an optional emergency restriction, left empty for this pilot: kmac does not need manual site registration.
+Enrollment is automatic for an eligible site's proven owner: the service verifies the required signatures on a one-time challenge before a bounded fetch checks the signed crop.top head, explicit hosted-storage policy, compatible template and conflict-safe host capability. Enrollment does not enable phone-publishing consent. Arbitrary new keys cannot allocate durable sessions merely by signing a challenge. `CROPTOP_MOBILE_ALLOW_SITES` / `--mobile-allow-sites` is an optional emergency restriction, left empty for this pilot: kmac does not need manual site registration.
 
 The global 20-open-operation cap includes all sites and concurrent incoming uploads, survives restart, and rejects excess uploads before reading their bodies. Published receipts and definitively expired drafts do not consume this cap. Existing operation status, prepare and commit remain available at capacity; keep the same operation ID. The existing per-site limit, four upload slots and single image-normalization slot remain in force. One process exclusively owns the private data directory; do not run replicas against it.
 
@@ -131,7 +131,7 @@ Unreleased Mac UI follow-up: phone setup moves to **Site settings → Mobile**, 
 
 On a Mac, choose **Croptop → Check for Updates…** and install 0.13.22 or later. Close any older browser setup tab, open the site and choose **Connect phone** (the phone button beside Settings). Setup stays inside Croptop. Under **Post from your phone**, allow hosting only if asked, then choose **Connect**; saved hosting permission is reused. If the published site needs an update, choose **Publish and connect** only when ready to make all saved changes on this Mac public. A signed [Mac download](https://github.com/mejango/croptop/releases/tag/v0.13.22) is available if needed. The app and normal CLI already use the correct trusted service origin; no shell flags or advance site-URL registration are required. Custom deployments may explicitly override `--mobile-origin`.
 
-Scan/open the short-lived link on the phone (native companions can accept the link), compare the displayed confirmation code on both devices, and confirm. This is a one-time desktop step; later posting does not require that desktop to stay awake. Local PKCS8 Ed25519 PEM import remains available. Import alone does not silently enable service use or change a site's hosting policy.
+Scan/open the short-lived link on the phone (native companions can accept the link), compare the displayed confirmation code on both devices, and confirm. This is a one-time desktop step; later posting does not require that desktop to stay awake. Use the full site PEM for local import once a site is bound. Import alone does not silently enable service use or change a site's hosting policy.
 
 If the site uses an unsupported template or another publishing host, connection fails explicitly. Do not migrate the site or opt it into hosting automatically. To stop, disable phone publishing in the connected client; disconnecting locally removes that client's key/session only. Already published posts remain public.
 

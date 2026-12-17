@@ -91,19 +91,22 @@ it is no longer the publisher and stop.
 
 ## Moving to another machine
 
-A site is its IPNS key. Everything else is on IPFS.
+Keep both signing keys together. On the original computer make a fresh
+encrypted backup after upgrading. Keep the passphrase separately.
 
-On the machine you have now, open the site's settings and use *Show key*
-(or `croptop key export <site>`). On the new machine:
-
-```
-croptop adopt yoursite.eth --key site.pem
+```sh
+croptop key backup yoursite site.age
 ```
 
-or use *Adopt a site* in the console and paste the key. Croptop fetches the
-published site, rebuilds the editable files from it, learns the current
-sequence number, and takes over. The old machine does not fight over the
-name: it takes in what the new one publishes.
+Transfer the encrypted file to the new computer and run
+
+```sh
+croptop adopt yoursite.eth --key site.age
+```
+
+Croptop checks the identity, retrieves published content and rebuilds the
+editable files. Back up unpublished changes separately. The console also
+accepts the complete unencrypted PEM export. Keep that file private.
 
 Two machines can share a site. A running console takes in what the other
 one publishes by itself: within a minute when both push to the same host,
@@ -112,8 +115,9 @@ changed, newest edit per post wins, and a post deleted here stays deleted.
 *Sync* (or `croptop sync <site>`) does the same at once, then publishes from
 here.
 
-Keep a copy of the key somewhere safe. It is the only thing IPFS cannot
-give back.
+Changing the public address is a separate, permanent operation.
+Read [site identity and recovery](docs/design/site-identity.md) before moving.
+Losing either key without a backup prevents a verified move.
 
 ## Posting from an agent
 
@@ -248,7 +252,11 @@ croptop import-planet          copy sites and keys from the Croptop Mac app; run
 croptop adopt <name> --key f   take over a published site
 croptop sync <site>            merge the network's version, then publish
 croptop publish <site>         render, add to IPFS, update the IPNS name
-croptop key export <site>      print the site's private key
+croptop key backup <site> f    encrypt both keys with a passphrase
+croptop key restore <site> f   restore an encrypted backup for an existing site
+croptop key export <site>      print both private keys in plain text
+croptop move <old-ipns> <new-ipns> --backed-up
+                               permanently redirect the old site
 croptop key import <site> f    install a key for a site you already have
 croptop post --key f --title t [--content c] [--tags a,b] [--host url] [files]
                                post with only the key; see Posting from an agent

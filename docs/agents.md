@@ -13,8 +13,9 @@ key. It needs no copy of the site, no gateway, and nothing kept between runs.
    croptop key export <site> > site.pem
    ```
 
-   The key controls the site. Keep it in the agent's secret store, never in
-   a repository.
+   The full PEM contains both private keys and the public binding. Replace
+   legacy single-key credentials after the site upgrades. Anyone with the
+   bundle can take over the site. Keep it in the agent's secret store.
 
 ## Each run
 
