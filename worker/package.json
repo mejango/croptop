@@ -1,0 +1,10 @@
+{
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@noble/post-quantum": "0.8.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.27.3"
+  }
+}

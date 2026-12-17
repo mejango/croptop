@@ -3,7 +3,16 @@
 The Cloudflare side of crop.top: a gateway, a store that sites push to on
 publish, and a registry of free names. See `docs/host.md` for the protocol and
 deployment. `wrangler.toml` is production (`crop.top/*`, `*.crop.top/*`);
-`wrangler.test.toml` is staging on `test.crop.top`. Tests: `node --experimental-loader ./text-loader.mjs --test test/`.
+`wrangler.test.toml` is staging on `test.crop.top`. Run `npm ci` here before
+building or testing, then `node --experimental-loader ./text-loader.mjs --test test/*.test.mjs`.
+
+Each site's R2 head keeps its first verified identity binding with the current
+version. Protect and back up `heads/` along with the site files. Losing a head
+loses the pin. Once pinned, claims and pushes require Ed25519 and ML-DSA-65.
+Moves require an existing pin. R2 writes are conditional per site, so a failed
+move can leave a verified binding on the destination without moving the source.
+Retry with the same proof. Resolve ENS through the configured node's
+`/v0/host/ens/` endpoint.
 
 ## Isolated phone pilot
 

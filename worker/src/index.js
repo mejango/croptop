@@ -1,4 +1,5 @@
-import { publicKeyOf, verify, base36Decode } from "./site-identity.js";
+import { resolveENSTarget } from "./ens.js";
+import { publicKeyOf, verify, base36Decode, verifyRequest, verifyMove, compatibleBinding, matchesRecord, sameBindingBody } from "./site-identity.js";
 // crop.top on Cloudflare: a gateway for ENS, IPNS and claimed names, a store
 // that sites push to on publish, and a registry of free names. No IPFS node:
 // pushed sites live in R2, everything else is fetched from a public gateway.
@@ -50,6 +51,17 @@ async function serveBare(request, url, env, ctx) {
   const p = url.pathname;
   if (p.startsWith("/routing/v1/ipns/")) return routing(request, env, p.slice("/routing/v1/ipns/".length).replace(/\/$/, ""));
   if (p.startsWith("/v0/host/")) return api(request, url, env, ctx);
+  if (p.startsWith("/ipns/")) {
+    const [ipns, ...rest] = p.slice(6).split("/");
+    if (!publicKeyOf(ipns)) return text("bad ipns name", 400);
+    const path = "/" + rest.join("/");
+    const head = await headOf(env, ipns);
+    const redirect = moved(env, head, path, url.search);
+    if (redirect) return redirect;
+    if (!rest.length) return Response.redirect(url.origin + p + "/" + url.search, 301);
+    const cid = head?.cid || await resolveKey(env, ipns);
+    return cid ? serveSite(request, env, cid, path, "/ipns/" + ipns) : text("not found", 404);
+  }
   if (p.startsWith("/ipfs/")) {
     // a pushed version by CID, as croptop reads one to add a post to it
     const [cid, ...rest] = p.slice(6).split("/");
@@ -64,6 +76,10 @@ async function serveBare(request, url, env, ctx) {
   if (p === "/directory" || (p === "/" && !env.ROOT)) return directory(env);
   const [name, ...restParts] = p.slice(1).split("/");
   const entry = name && (await entryByName(env, name));
+  if (entry) {
+    const redirect = moved(env, await headOf(env, entry.ipns), "/" + restParts.join("/"), url.search);
+    if (redirect) return redirect;
+  }
   if (entry && entry.cid) {
     if (restParts.length === 0) return Response.redirect(url.origin + "/" + name + "/", 301);
     return serveSite(request, env, entry.cid, "/" + restParts.join("/"), `/${name}`);
@@ -74,13 +90,22 @@ async function serveBare(request, url, env, ctx) {
   return serveSite(request, env, cid, p, "");
 }
 
+function moved(env, head, path, search) {
+  if (!head?.movedTo || proofKind(path)) return null;
+  return Response.redirect("https://" + env.DOMAIN + "/ipns/" + head.movedTo + path + search, 308);
+}
+
 async function serveLabel(request, url, env, ctx, label) {
+  if (label.startsWith("k51")) {
+    const redirect = moved(env, await headOf(env, label), url.pathname, url.search);
+    if (redirect) return redirect;
+  }
   const cid = await resolveAny(env, label.startsWith("bafy") || label.startsWith("qm") || label.startsWith("k51") || label.startsWith("k2k4") ? label : label + ".eth");
   if (!cid) return text(`could not resolve ${label}`, 502);
   return serveSite(request, env, cid, url.pathname, "");
 }
 
-// ---------- resolution: pushed entries first, then ENS DNSLink and delegated IPNS
+// ---------- resolution: pushed entries first, then ENS contenthash and delegated IPNS
 
 async function resolveAny(env, what) {
   what = what.toLowerCase();
@@ -115,27 +140,9 @@ async function resolveKey(env, ipns) {
 }
 
 async function resolveENS(env, ens) {
-  const target = await cached(env, "dnslink:" + ens, async () => {
-    const r = await fetch(`https://dns.eth.limo/dns-query?name=_dnslink.${ens}&type=TXT`, { headers: { Accept: "application/dns-json" } });
-    if (!r.ok) { console.log("dnslink", ens, r.status); return null; }
-    const j = await r.json();
-    for (const a of j.Answer || []) {
-      const m = /dnslink=(\/ip[fn]s\/[^"\s]+)/.exec(a.data);
-      if (m) return m[1];
-    }
-    return null;
-  });
-  if (target && target.startsWith("/ipfs/")) return target.slice(6).split("/")[0];
-  const viaKey = target ? await resolveKey(env, target.slice(6).split("/")[0]) : null;
-  if (viaKey) return viaKey;
-  // the upstream gateways resolve ENS with their own node, which hears IPNS updates over pubsub
-  return cached(env, "ens:" + ens, async () => {
-    for (const up of upstreams(env)) {
-      const c = await rootsOf(upstreamURL(up, "ipns", ens));
-      if (c) return c;
-    }
-    return null;
-  });
+  const target = await cached(env, "ens-v2:" + ens, () => resolveENSTarget(env, ens));
+  if (!target) return null;
+  return target.startsWith("/ipfs/") ? target.slice(6) : resolveKey(env, target.slice(6));
 }
 
 // rootsOf asks a gateway for a path and reads the root CID it resolved to.
@@ -310,6 +317,20 @@ async function headOf(env, ipns, entry) {
   return entry && entry.cid ? { cid: entry.cid, sequence: entry.sequence } : null; // last pushed before heads existed
 }
 
+// Keep identity pins in the same strongly consistent conditional write as
+// the CID. An old request cannot put back an obsolete or missing binding.
+function saveHead(env, ipns, cur, update) {
+  const { etag, ...prior } = cur || {};
+  const onlyIf = etag ? { etagMatches: etag } : { etagDoesNotMatch: "*" };
+  return env.SITES.put(`heads/${ipns}`, JSON.stringify({ ...prior, ...update }), { onlyIf });
+}
+
+async function pinDestination(env, move) {
+  const target = await headOf(env, move.to, await entryByKey(env, move.to));
+  if (target?.movedTo || !await compatibleBinding(move.to, target?.binding, move.binding)) return false;
+  return target?.binding === move.binding || await saveHead(env, move.to, target, { binding: move.binding });
+}
+
 // claimVersion lets only the key that first pushed a version write its files.
 // A signature proves who holds a key, not that the files hash to the CID, so
 // without this any key could replace what crop.top serves for another site's
@@ -319,8 +340,10 @@ async function claimVersion(env, cid, ipns) {
   if (o) return (await o.text()) === ipns;
   const stored = await env.SITES.list({ prefix: `sites/${cid}/`, limit: 1 });
   if (stored.objects.length) return false;
-  await env.SITES.put(`owners/${cid}`, ipns);
-  return true;
+  const owner = await env.SITES.put(`owners/${cid}`, ipns, { onlyIf: { etagDoesNotMatch: "*" } });
+  if (owner) return true;
+  const winner = await env.SITES.get(`owners/${cid}`);
+  return winner && await winner.text() === ipns;
 }
 
 // pushConflict says why a push of cid at seq cannot replace cur, or "". A push
@@ -451,9 +474,16 @@ async function api(request, url, env, ctx) {
   if (p === "push" && request.method === "POST") return push(request, url, env, ctx);
   if (p.startsWith("names/") && request.method === "GET") return entryResponse(await entryByName(env, p.slice(6)));
   if (p.startsWith("keys/") && request.method === "GET") {
-    const ipns = p.slice(5), e = await entryByKey(env, ipns), cur = await headOf(env, ipns, e);
-    // acceptsParent: pushes of only what changed are understood here
-    return entryResponse(cur ? { ipns, ...e, cid: cur.cid, sequence: cur.sequence, acceptsParent: true, acceptsManifest: true } : e);
+    const [ipns, proof, ...extra] = p.slice(5).split("/");
+    const e = await entryByKey(env, ipns), cur = await headOf(env, ipns, e);
+    if (proof !== undefined) {
+      if (extra.length || !["binding", "succession"].includes(proof) || !cur?.[proof]) return text("not found", 404);
+      if (proof === "succession" && cur.conflicted) return text("conflicting moves", 409);
+      return new Response(fromBase64(cur[proof]), { headers: { "content-type": "application/cbor", "cache-control": "no-store" } });
+    }
+    if (!cur && !e) return text("not found", 404);
+    return entryResponse({ ipns, ...e, cid: cur?.cid, sequence: cur?.sequence, acceptsParent: true,
+      acceptsManifest: true, acceptsBinding: true, bound: !!cur?.binding, movedTo: cur?.movedTo });
   }
   if (p.startsWith("versions/") && p.endsWith("/files") && request.method === "GET") {
     const c = p.slice("versions/".length, -"/files".length);
@@ -499,7 +529,7 @@ function entryResponse(e) {
   return json(pub);
 }
 
-const fresh = (t) => Math.abs(Date.now() / 1000 - t) < SKEW;
+const fresh = (t) => Number.isSafeInteger(t) && Math.abs(Date.now() / 1000 - t) < SKEW;
 // Requests are signed over the hostname the client addressed: the Host header
 // (behind Cloudflare it equals the URL host; in local dev it is localhost).
 // SIGNING_HOST (dev only) pins it, because wrangler dev rewrites Host to the zone.
@@ -508,15 +538,22 @@ const claimMessage = (domain, name, ipns, t) => `croptop-name\n${domain}\n${name
 const pushMessage = (domain, ipns, cid, seq, t) => `croptop-push\n${domain}\n${ipns}\n${cid}\n${seq}\n${t}`;
 
 async function claim(request, url, env) {
-  const inp = await request.json().catch(() => ({}));
+  const inp = await request.json().catch(() => null);
+  if (!inp) return text("invalid claim", 400);
   const name = String(inp.name || "").trim().toLowerCase();
   if (!NAME_RE.test(name) || RESERVED.has(name)) return text("that name cannot be claimed", 400);
-  const ok = fresh(inp.time) && (await verify(inp.ipns, claimMessage(signingHost(request, url, env), name, inp.ipns, inp.time), inp.sig));
-  if (!ok) console.log("claim rejected", JSON.stringify({ host: signingHost(request, url, env), name, ipns: inp.ipns, time: inp.time, fresh: fresh(inp.time), sigLen: (inp.sig || "").length }));
-  if (!ok) return text("bad signature", 403);
+  if (!fresh(inp.time) || !publicKeyOf(inp.ipns)) return text("bad signature", 403);
+  const e = (await entryByKey(env, inp.ipns)) || { ipns: inp.ipns };
+  const cur = await headOf(env, inp.ipns, e);
+  const msg = claimMessage(signingHost(request, url, env), name, inp.ipns, inp.time);
+  if (!await verifyRequest(inp.ipns, "croptop-site-claim-v1", msg, inp.sig, inp.binding, inp.sig_mldsa, cur?.binding)) return text("bad signature", 403);
+  if (cur?.movedTo || (cur?.binding && cur.claimTime && (inp.time < cur.claimTime || (inp.time === cur.claimTime && cur.claimName !== name)))) {
+    return text("claim conflicts with recorded identity", 409);
+  }
   const owner = await env.REGISTRY.get("name:" + name);
   if (owner && owner !== inp.ipns) return text("that name is taken", 409);
-  const e = (await entryByKey(env, inp.ipns)) || { ipns: inp.ipns };
+  const updated = inp.binding ? { claimName: name, claimTime: inp.time, binding: inp.binding } : {};
+  if (!await saveHead(env, inp.ipns, cur, updated)) return text("the site changed during this claim", 409);
   if (e.name && e.name !== name) await env.REGISTRY.delete("name:" + e.name); // one name per key
   e.name = name;
   e.updated = new Date().toISOString();
@@ -582,20 +619,61 @@ async function stageMultipart(env, cid, form) {
   return n;
 }
 
+function proofKind(path) {
+  return /^\/*\.well-known\/croptop\/(binding|succession)\.cbor$/.exec(path)?.[1];
+}
+
+// The first redirect is immutable. Followers receive 409 instead of silently
+// accepting one of two valid destinations, including simultaneous requests.
+async function checkMoveConflict(env, ipns, head, move) {
+  if (!move || !head?.movedTo || head.conflicted) return;
+  const first = await verifyMove(ipns, head.binding, head.succession);
+  if (first.to === move.to && sameBindingBody(first.binding, move.binding)) return;
+  console.warn("conflicting signed site moves", ipns);
+  await saveHead(env, ipns, head, { conflicted: true });
+}
+
 async function push(request, url, env, ctx) {
   const h = (k) => request.headers.get("X-Croptop-" + k) || "";
   const ipns = h("Ipns"), cid = h("Cid"), seq = Number(h("Seq")), t = Number(h("Time")), parent = h("Parent");
-  if (!/^(bafy|Qm)[a-zA-Z0-9]+$/.test(cid) || !Number.isFinite(seq)) return text("bad cid or sequence", 400);
-  const ok = fresh(t) && (await verify(ipns, pushMessage(signingHost(request, url, env), ipns, cid, seq, t), h("Sig")));
-  if (!ok) return text("bad signature", 403);
+  if (!/^(bafy|Qm)[a-zA-Z0-9]+$/.test(cid) || !Number.isSafeInteger(seq) || seq < 0) return text("bad cid or sequence", 400);
+  if (!fresh(t) || !publicKeyOf(ipns)) return text("bad signature", 403);
   const existing = await entryByKey(env, ipns);
   const cur = await headOf(env, ipns, existing);
+  const binding = h("Binding"), succession = h("Succession");
+  const msg = pushMessage(signingHost(request, url, env), ipns, cid, seq, t);
+  if (!await verifyRequest(ipns, "croptop-site-push-v1", msg, h("Sig"), binding, h("Sig-MLDSA"), cur?.binding)) return text("bad signature", 403);
+  if (binding && h("Record")) {
+    const raw = fromBase64(h("Record"));
+    if (!raw || raw.length > 10240 || !await matchesRecord(ipns, cid, seq, parseRecord(raw))) return text("record does not match signed version", 403);
+  }
+  let move;
+  if (succession) {
+    if (!binding || binding !== cur?.binding) return text("move requires existing binding", 409);
+    try { move = await verifyMove(ipns, cur?.binding, succession); }
+    catch { return text("invalid succession", 403); }
+  }
+  if (cur?.movedTo && (cid !== cur.cid || seq !== cur.sequence || succession !== cur.succession)) {
+    await checkMoveConflict(env, ipns, cur, move);
+    return text("site already moved", 409);
+  }
+  if (binding && cur?.cid && seq === cur.sequence && cur.cid !== cid) return text("conflicting sequence", 409);
   const conflict = pushConflict(cur, seq, cid, parent);
   if (conflict) return text(conflict, 409);
   if (!(await claimVersion(env, cid, ipns))) return text("that version belongs to another site", 409);
   if (Number(request.headers.get("content-length") || 0) > MAX_PUSH) return text("push too large", 413);
+  if (proofKind(h("File"))) return text("identity files cannot be chunked", 400);
   if (h("File")) return pushChunk(request, env, ctx, cid, h, signingHost(request, url, env));
   const form = await request.formData();
+  for (const [field, file] of form) {
+    if (!field.startsWith("file:")) continue;
+    const kind = proofKind(field.slice(5));
+    if (!kind) continue;
+    const expected = kind === "binding" ? binding : succession;
+    if (!expected || !(file instanceof Blob) || file.size > 24576 || toBase64(await file.arrayBuffer()) !== expected) {
+      return text("invalid identity file", 400);
+    }
+  }
   const manifest = typeof form.get("manifest") === "string" ? form.get("manifest") : null;
   const n = await stageMultipart(env, cid, form);
   if (n === 0) return text("no files", 400);
@@ -618,16 +696,34 @@ async function push(request, url, env, ctx) {
     // that landed while this push ran is never overwritten unseen. A push
     // without a parent that finds the head moved checks again, and goes ahead
     // only if what is there now is still no conflict.
-    const head = JSON.stringify({ cid, sequence: seq });
-    const from = (c) => ({ onlyIf: c && c.etag ? { etagMatches: c.etag } : { etagDoesNotMatch: "*" } });
-    let moved = await env.SITES.put(`heads/${ipns}`, head, from(cur));
-    if (!moved && !parent) {
+    for (const [kind, encoded] of [["binding", binding], ["succession", succession]]) {
+      const obj = await r2(env, cid, ".well-known/croptop/" + kind + ".cbor");
+      if (!encoded && !obj) continue;
+      if (!encoded || !obj || obj.size > 24576 || toBase64(await new Response(obj.body).arrayBuffer()) !== encoded) {
+        return text("site identity file does not match", 400);
+      }
+    }
+    const update = { cid, sequence: seq };
+    if (binding) update.binding = binding;
+    if (move) {
+      if (!cur.movedTo && !await pinDestination(env, move)) return text("conflicting successor", 409);
+      update.movedTo = move.to;
+      update.succession = succession;
+    }
+    let moved = await saveHead(env, ipns, cur, update);
+    if (!moved && move) {
+      const now = await headOf(env, ipns);
+      if (now?.binding === binding) await checkMoveConflict(env, ipns, now, move);
+    }
+    if (!moved && !parent && !move) {
       const now = await headOf(env, ipns, await entryByKey(env, ipns));
+      if (cur?.binding !== now?.binding || now?.movedTo) return text("site identity changed", 409);
       const again = pushConflict(now, seq, cid, parent);
       if (again) return text(again, 409);
-      moved = await env.SITES.put(`heads/${ipns}`, head, from(now));
+      moved = await saveHead(env, ipns, now, update);
     }
     if (!moved) return text("the site changed during this push; post again", 409);
+    if (binding && (e.cid !== cid || e.sequence !== seq)) delete e.record;
     e.cid = cid; e.sequence = seq; e.updated = new Date().toISOString();
     if (h("Record")) e.record = h("Record");
     await saveEntry(env, e);
@@ -641,21 +737,12 @@ async function push(request, url, env, ctx) {
   return json({ cid, sequence: seq, files: n, name: e.name || "" });
 }
 
-async function resolveENSTarget(ens) {
-  const r = await fetch(`https://dns.eth.limo/dns-query?name=_dnslink.${ens}&type=TXT`, { headers: { Accept: "application/dns-json" } });
-  const j = await r.json();
-  for (const a of j.Answer || []) { const m = /dnslink=(\/ip[fn]s\/[^"\s]+)/.exec(a.data); if (m) return m[1]; }
-  return null;
-}
-
 // debugResolve shows each resolution step for a name, read-only.
 async function debugResolve(env, name) {
   const out = { name };
   const probe = async (label, fn) => { try { out[label] = await fn(); } catch (e) { out[label] = "error: " + e.message; } };
-  if (name.endsWith(".eth")) {
-    await probe("dnslink", async () => { const r = await fetch(`https://dns.eth.limo/dns-query?name=_dnslink.${name}&type=TXT`, { headers: { Accept: "application/dns-json" } }); return r.status + " " + (await r.text()).slice(0, 200); });
-  }
-  const key = name.startsWith("k51") ? name : (await resolveENSTarget(name))?.replace("/ipns/", "");
+  if (name.endsWith(".eth")) await probe("contenthash", () => resolveENSTarget(env, name));
+  const key = name.startsWith("k51") ? name : out.contenthash?.startsWith("/ipns/") && out.contenthash.slice(6);
   if (key) {
     await probe("delegated", async () => { const r = await fetch(`https://delegated-ipfs.dev/routing/v1/ipns/${key}`, { headers: { Accept: "application/vnd.ipfs.ipns-record" } }); return r.status + " " + r.headers.get("content-type"); });
   }
@@ -700,7 +787,7 @@ async function notifyNode(env, request, cid, signedHost) {
     const keys = await filesOf(env, cid);
     for (const rel of (await carryOf(env, cid)).keys()) keys.push(rel); // the node rebuilds the whole version
     const headers = { ...UA, "Content-Type": "application/json", "X-Croptop-Signed-Host": signedHost };
-    for (const k of ["Ipns", "Cid", "Seq", "Time", "Sig", "Record"]) { const v = request.headers.get("X-Croptop-" + k); if (v) headers["X-Croptop-" + k] = v; }
+    for (const k of ["Ipns", "Cid", "Seq", "Time", "Sig", "Record", "Binding", "Sig-MLDSA", "Succession"]) { const v = request.headers.get("X-Croptop-" + k); if (v) headers["X-Croptop-" + k] = v; }
     const r = await fetch(`${env.NODE}/v0/host/pull`, { method: "POST", headers, body: JSON.stringify({ base: `https://${cid}.${env.DOMAIN}/`, files: keys }) });
     if (!r.ok) console.log("node pull", r.status, (await r.text()).slice(0, 120));
   } catch (e) {
@@ -739,13 +826,33 @@ async function republishAll(env) {
 
 function parseRecord(b) {
   let i = 0;
-  const varint = () => { let r = 0n, s = 0n; for (;;) { const c = b[i++]; r |= BigInt(c & 127) << s; s += 7n; if (c < 128) return r; } };
-  const out = {};
+  const varint = () => {
+    let value = 0n;
+    for (let shift = 0n; shift < 70n && i < b.length; shift += 7n) {
+      const byte = b[i++];
+      value |= BigInt(byte & 127) << shift;
+      if (byte < 128) return value;
+    }
+    return -1n;
+  };
+  const out = {}, seen = new Set();
   while (i < b.length) {
     const key = Number(varint()), field = key >> 3, wt = key & 7;
-    if (wt === 0) { const v = varint(); if (field === 5) out.sequence = Number(v); }
-    else if (wt === 2) { const len = Number(varint()); const bytes = b.slice(i, i + len); i += len; if (field === 1) out.value = new TextDecoder().decode(bytes); }
-    else break;
+    if (key <= 0 || key > 0x7fffffff || seen.has(field)) return {};
+    seen.add(field);
+    if (wt === 0) {
+      const v = varint();
+      if (v < 0 || ![3,5,6].includes(field)) return {};
+      if (field === 5) out.sequence = Number(v);
+    } else if (wt === 2) {
+      const len = Number(varint());
+      if (len < 0 || len > b.length - i || ![1,2,4,7,8,9].includes(field)) return {};
+      const bytes = b.subarray(i, i + len);
+      i += len;
+      if (field === 1) out.value = new TextDecoder().decode(bytes);
+      if (field === 8) out.signature = bytes;
+      if (field === 9) out.data = bytes;
+    } else return {};
   }
   return out;
 }
