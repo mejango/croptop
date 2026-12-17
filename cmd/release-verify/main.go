@@ -9,14 +9,21 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 
 	rm "github.com/mejango/croptop/internal/releasemanifest"
 )
 
 func main() {
+	build, err := os.ReadFile("installer/macos-build-number")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 	keys, err := rm.Pinned()
 	if err == nil {
-		err = verify(keys, os.Args[1:])
+		err = verify(keys, os.Args[1:], strings.TrimSpace(string(build)))
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -24,7 +31,21 @@ func main() {
 	}
 }
 
-func verify(keys rm.PublicKeys, args []string) error {
+// The complete release has two CLI architectures on three platforms,
+// four Linux packages, two Windows installers and five Mac outputs.
+func payloads(tag, commit, build string) []string {
+	names := []string{"Croptop-" + build + ".dmg", "Croptop.dmg", "appcast.xml", "macos-provenance.json", "source-" + commit[:7] + ".tar.gz"}
+	prefix := "croptop_" + strings.TrimPrefix(tag, "v") + "_"
+	for _, arch := range []string{"arm64", "amd64"} {
+		names = append(names, "croptop-setup-"+arch+".exe", prefix+"darwin_"+arch+".tar.gz", prefix+"windows_"+arch+".zip")
+		for _, suffix := range []string{".tar.gz", ".deb", ".rpm"} {
+			names = append(names, prefix+"linux_"+arch+suffix)
+		}
+	}
+	return names
+}
+
+func verify(keys rm.PublicKeys, args []string, build string) error {
 	if len(args) != 4 || (args[0] != "stage" && args[0] != "release") {
 		return errors.New("usage: release-verify stage|release TAG COMMIT DIRECTORY")
 	}
@@ -62,8 +83,22 @@ func verify(keys rm.PublicKeys, args []string) error {
 		if len(m.SHA256) != 1 || m.SHA256["checksums.txt"] == "" {
 			return errors.New("expected only the staging checksum file")
 		}
-	} else if m.SHA256["checksums.txt"] != "" {
-		return errors.New("staging inventory cannot be used for a release")
+	} else {
+		if n, err := strconv.Atoi(build); err != nil || n < 1 {
+			return errors.New("invalid Mac build number")
+		}
+		want := payloads(tag, m.Commit, build)
+		for _, name := range want {
+			if m.SHA256[name] == "" {
+				return fmt.Errorf("missing signed payload %s", name)
+			}
+		}
+		if len(m.SHA256) != len(want) {
+			return errors.New("unexpected release payloads")
+		}
+		if m.SHA256["Croptop.dmg"] != m.SHA256["Croptop-"+build+".dmg"] {
+			return errors.New("Mac disk images differ")
+		}
 	}
 	for name, want := range m.SHA256 {
 		path := filepath.Join(dir, name)

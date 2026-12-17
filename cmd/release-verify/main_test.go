@@ -4,11 +4,12 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"fmt"
-	rm "github.com/mejango/croptop/internal/releasemanifest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	rm "github.com/mejango/croptop/internal/releasemanifest"
 )
 
 func TestStageApproval(t *testing.T) {
@@ -28,9 +29,14 @@ func TestStageApproval(t *testing.T) {
 	tag, commit := "v1.0.0", strings.Repeat("a", 40)
 	sums := []byte("reviewed checksums")
 	hash := fmt.Sprintf("%x", sha256.Sum256(sums))
-	sign := func(name string) {
+	sign := func(names ...string) {
+		hashes := map[string]string{}
+		for _, name := range names {
+			hashes[name] = hash
+			write(name, sums)
+		}
 		t.Helper()
-		raw, sig, err := s.Sign(rm.Manifest{Repository: rm.Repo, Tag: tag, Commit: commit, SHA256: map[string]string{name: hash}})
+		raw, sig, err := s.Sign(rm.Manifest{Repository: rm.Repo, Tag: tag, Commit: commit, SHA256: hashes})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -38,11 +44,10 @@ func TestStageApproval(t *testing.T) {
 			write(base, raw)
 			write(base+".sig", sig)
 		}
-		write(name, sums)
 	}
 	check := func(mode, sha string, ok bool) {
 		t.Helper()
-		if err := verify(s.Public(), []string{mode, tag, sha, dir}); (err == nil) != ok {
+		if err := verify(s.Public(), []string{mode, tag, sha, dir}, "123"); (err == nil) != ok {
 			t.Fatalf("%s wanted %v: %v", mode, ok, err)
 		}
 	}
@@ -54,6 +59,19 @@ func TestStageApproval(t *testing.T) {
 	check("stage", commit, false)
 	sign("cli.zip")
 	check("stage", commit, false)
+	check("release", commit, false)
+	names := payloads(tag, commit, "123")
+	if len(names) != 17 {
+		t.Fatal("wrong number of required payloads")
+	}
+	for i := range names {
+		remaining := append([]string{}, names[:i]...)
+		sign(append(remaining, names[i+1:]...)...)
+		check("release", commit, false)
+	}
+	sign(append(names, "extra.txt")...)
+	check("release", commit, false)
+	sign(names...)
 	check("release", commit, true)
 	write("manifest.json.sig", nil)
 	check("release", commit, false)

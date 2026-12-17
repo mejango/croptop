@@ -46,7 +46,7 @@ PIN=internal/releasemanifest/public.json
 WORK=$(mktemp -d)
 "$SIGNER" public > "$WORK/public.json"
 cmp "$WORK/public.json" "$PIN"
-python3 installer/release_guard.py "$TAG" --commit "$COMMIT"
+DRAFT=$(python3 installer/release_guard.py "$TAG" --commit "$COMMIT" --json | jq -er 'select(.assets | length == 11) | .id')
 gh release download "$TAG" --dir "$WORK/cli" --pattern 'croptop_*' --pattern checksums.txt
 (cd "$WORK/cli" && test "$(grep -c . checksums.txt)" -eq 10 && shasum -a 256 -c checksums.txt)
 mkdir "$WORK/inputs"
@@ -56,10 +56,11 @@ cp "$WORK/cli/checksums.txt" "$WORK/inputs/"
 mv "$WORK/inputs/manifest.json" "$WORK/inputs/windows-inputs.json"
 mv "$WORK/inputs/manifest.json.sig" "$WORK/inputs/windows-inputs.json.sig"
 go run ./cmd/release-verify stage "$TAG" "$COMMIT" "$WORK/inputs"
-python3 installer/release_guard.py "$TAG" --commit "$COMMIT"
+python3 installer/release_guard.py "$TAG" --commit "$COMMIT" --release-id "$DRAFT"
 gh release upload "$TAG" "$WORK/inputs/windows-inputs.json" "$WORK/inputs/windows-inputs.json.sig"
 ```
 
+There should be 15 assets after Windows staging, including the two approvals.
 The Windows job requires both signatures on an inventory containing only the
 checksum file. It checks the tag, source revision and each Windows ZIP before
 extraction. The staging job waits up to 30 minutes. If that expires, upload
@@ -78,13 +79,14 @@ listed exactly once. Run the following on the signing Mac.
 "$SIGNER" rehearse "$TAG" "$COMMIT" "$STAGE"
 "$SIGNER" sign "$TAG" "$COMMIT" "$STAGE" "$PIN"
 go run ./cmd/release-verify release "$TAG" "$COMMIT" "$STAGE"
-python3 installer/release_guard.py "$TAG" --commit "$COMMIT"
+python3 installer/release_guard.py "$TAG" --commit "$COMMIT" --release-id "$DRAFT"
 gh release upload "$TAG" "$STAGE/manifest.json" "$STAGE/manifest.json.sig"
 ```
 
 Rehearsal uses disposable in-memory keys and writes no release assets. The
 signer refuses to overwrite an existing manifest or signature. Verify the
-draft inventory and downloaded copies again before public promotion. Run the
+24 draft assets (17 payloads, three checksum lists and four signed metadata files)
+and downloaded copies again before public promotion. Run the
 verifier on the exact-tag downloads before setting latest. Deploy the new
 installer Worker **after** the first signed stable release is available.
 Until then its installer routes would return 503. Test both routes after
