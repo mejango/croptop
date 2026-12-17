@@ -4,6 +4,7 @@
 package follow
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -37,9 +38,12 @@ type Entry struct {
 // Keep verification material on disk and out of list/feed API responses.
 type subscription struct {
 	Entry
-	Binding  []byte    `json:"binding,omitempty"`
-	Moves    []receipt `json:"moves,omitempty"`
-	Conflict bool      `json:"conflict,omitempty"`
+	Binding []byte    `json:"binding,omitempty"`
+	Moves   []receipt `json:"moves,omitempty"`
+	// The embedded node owns sequence checkpoints. Keep the requirement
+	// per name here too, so changing engines cannot silently drop it.
+	Strict   map[string]bool `json:"strictIPNS,omitempty"`
+	Conflict bool            `json:"conflict,omitempty"`
 }
 
 // Keep the first verified statement even if fetching its destination fails.
@@ -223,12 +227,18 @@ func (s *Store) refresh(ctx context.Context, e *subscription) (changed bool, err
 		current, pin = move.To, move.ToBinding
 	}
 	for {
-		rec, err := s.Engine.NetworkRecord(ctx, current)
+		hosted := len(pin) != 0 && current == e.CurrentIPNS() && hostedOnCropTop(s.SiteDir(e.IPNS))
+		rec, err := s.resolve(ctx, e, current, pin, hosted)
 		if err != nil {
 			return false, fmt.Errorf("resolve: %w", err)
 		}
 		cid := strings.TrimPrefix(rec.Value, "/ipfs/")
-		if current == e.CurrentIPNS() && cid == e.CID {
+		if current == e.CurrentIPNS() && cid == e.CID && (len(pin) != 0 || !rec.HasProof) {
+			if len(pin) == 0 {
+				if err := s.checkUnbound(ctx, current, rec); err != nil {
+					return false, err
+				}
+			}
 			if _, statErr := os.Stat(filepath.Join(s.SiteDir(e.IPNS), "planet.json")); statErr == nil {
 				s.Engine.Provide(ctx, cid)
 				return false, nil
@@ -237,6 +247,38 @@ func (s *Store) refresh(ctx context.Context, e *subscription) (changed bool, err
 		binding, err := s.fetchBinding(ctx, current, pin, cid, tmp)
 		if err != nil {
 			return false, err
+		}
+		// On first contact the classical record can only locate a candidate
+		// binding. Ask the checkpointing reader to select the actual update.
+		// Keep pin nil so a first-contact move remains ineligible.
+		checked := pin
+		_, canVerify := s.Engine.(followerResolver)
+		if len(binding) == 0 {
+			if err := s.checkUnbound(ctx, current, rec); err != nil {
+				return false, err
+			}
+		} else if len(pin) == 0 && canVerify {
+			checked = binding
+			hadProof := rec.HasProof
+			rec, err = s.resolve(ctx, e, current, checked, hostedOnCropTop(tmp))
+			if err != nil {
+				return false, fmt.Errorf("confirm first site update: %w", err)
+			}
+			if hadProof && !rec.CoSigned {
+				return false, ipfs.ErrPQUnavailable
+			}
+			if selected := strings.TrimPrefix(rec.Value, "/ipfs/"); selected != cid {
+				cid = selected
+				binding, err = s.fetchBinding(ctx, current, checked, cid, tmp)
+				if err != nil {
+					return false, err
+				}
+			}
+		}
+		// The checkpoint includes a digest of the exact binding. A rotation
+		// needs an explicit checkpoint migration before it can be installed.
+		if rec.CoSigned && !bytes.Equal(checked, binding) {
+			return false, ipfs.ErrPQCheckpoint
 		}
 		statement, err := readStatement(tmp, siteidentity.SuccessionPath)
 		if err != nil {
@@ -265,10 +307,7 @@ func (s *Store) refresh(ctx context.Context, e *subscription) (changed bool, err
 		if len(e.Moves) >= 16 {
 			return false, errors.New("too many site moves")
 		}
-		m := receipt{From: current, CID: cid, Binding: pin, Statement: statement}
-		if current == e.CurrentIPNS() {
-			m.Hosted = hostedOnCropTop(s.SiteDir(e.IPNS))
-		}
+		m := receipt{From: current, CID: cid, Binding: pin, Statement: statement, Hosted: hosted}
 		e.Moves = append(e.Moves, m)
 		if m.Hosted && s.hostConflict(ctx, m) {
 			e.Conflict = true
@@ -279,6 +318,73 @@ func (s *Store) refresh(ctx context.Context, e *subscription) (changed bool, err
 		}
 		current, pin = move.To, move.ToBinding
 	}
+}
+
+type followerResolver interface {
+	ResolveFollowerIPNS(context.Context, string, []byte, ...string) (*ipfs.Record, error)
+}
+
+func (s *Store) checkCheckpoint(ctx context.Context, name string, expected bool) error {
+	reader, ok := s.Engine.(interface {
+		HasFollowerCheckpoint(context.Context, string) (bool, error)
+	})
+	if !ok {
+		return nil
+	}
+	known, err := reader.HasFollowerCheckpoint(ctx, name)
+	if err != nil {
+		return err
+	}
+	if known != expected {
+		return ipfs.ErrPQCheckpoint
+	}
+	return nil
+}
+
+// A fresh subscription can have a prior checkpoint, e.g. after unfollow.
+func (s *Store) checkUnbound(ctx context.Context, name string, rec *ipfs.Record) error {
+	if rec.HasProof {
+		return ipfs.ErrPQCheckpoint
+	}
+	return s.checkCheckpoint(ctx, name, false)
+}
+
+func (s *Store) resolve(ctx context.Context, e *subscription, name string, pin []byte, hosted bool) (*ipfs.Record, error) {
+	resolver, ok := s.Engine.(followerResolver)
+	if !ok && len(e.Strict) > 0 {
+		return nil, ipfs.ErrPQUnavailable
+	}
+	if e.Strict[name] {
+		if err := s.checkCheckpoint(ctx, name, true); err != nil {
+			return nil, err
+		}
+	}
+	if !ok || len(pin) == 0 {
+		return s.Engine.NetworkRecord(ctx, name)
+	}
+	var origins []string
+	if hosted {
+		origins = []string{publish.DefaultHost}
+	}
+	rec, err := resolver.ResolveFollowerIPNS(ctx, name, pin, origins...)
+	if err != nil {
+		return nil, err
+	}
+	if (e.Strict[name] || rec.HasProof) && !rec.CoSigned {
+		return nil, ipfs.ErrPQUnavailable
+	}
+	if rec.CoSigned && !e.Strict[name] {
+		if e.Strict == nil {
+			e.Strict = make(map[string]bool)
+		}
+		e.Strict[name] = true
+		// A download can fail or be interrupted after the embedded node
+		// advances its checkpoint. Persist the engine requirement first.
+		if err := s.save(e); err != nil {
+			return nil, err
+		}
+	}
+	return rec, nil
 }
 
 func (s *Store) fetchBinding(ctx context.Context, current string, pin []byte, cid, tmp string) ([]byte, error) {
@@ -319,7 +425,7 @@ func (s *Store) checkHistory(ctx context.Context, e *subscription, tmp string) e
 			e.Conflict = true
 			return errConflict
 		}
-		rec, err := s.Engine.NetworkRecord(ctx, m.From)
+		rec, err := s.resolve(ctx, e, m.From, m.Binding, m.Hosted)
 		if err != nil || rec.Value == "/ipfs/"+m.CID {
 			continue
 		}
