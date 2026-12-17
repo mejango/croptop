@@ -321,6 +321,10 @@ final class API {
     func claimName(_ id: String, name: String) async throws -> Site {
         try decoder.decode(Site.self, from: try await send("POST", "/v0/croptop/sites/\(id)/name", json: ["name": name]))
     }
+    func moveSite(_ id: String, from: String, to: String) async throws {
+        _ = try await send("POST", "/v0/croptop/sites/\(id)/move", json: ["from": from, "to": to, "backedUp": true] as [String: Any], timeout: 610)
+    }
+
     func exportKey(_ id: String) async throws -> Data { try await send("GET", "/v0/croptop/sites/\(id)/key") }
     func deleteSite(_ id: String) async throws { _ = try await send("DELETE", "/v0/planets/my/\(id)") }
     func renderMarkdown(_ content: String) async throws -> String {

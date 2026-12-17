@@ -41,6 +41,8 @@ const usage = `croptop — publish Croptop sites to IPFS
   croptop import-planet    copy sites and keys from the Croptop Mac app (again: merge newer posts)
   croptop adopt <name> --key site.pem
                            take over a published site on this machine
+  croptop move <old IPNS> <new IPNS> --backed-up
+                           permanently redirect a site after backing up both key pairs
   croptop sync <site>      merge what another machine published, then publish
   croptop publish <site>   render, add to IPFS, update the IPNS name
   croptop key export <site>   print the site's private key (PEM)
@@ -106,6 +108,7 @@ func run(args []string) error {
 	fs.StringVar(&a.templatesDir, "templates", "", "use a template directory instead of the embedded one")
 	listen := fs.String("listen", "", "address to listen on (default from config, 127.0.0.1:8086)")
 	noOpen := fs.Bool("no-open", false, "do not open the browser")
+	backedUp := fs.Bool("backed-up", false, "confirm both sites have current encrypted key backups and permanently redirect the old site (move)")
 	force := fs.Bool("force", false, "override safety checks")
 	keyFile := fs.String("key", "", "PEM key file (adopt, post)")
 	title := fs.String("title", "", "post title (post --key)")
@@ -300,6 +303,20 @@ func run(args []string) error {
 		}
 		fmt.Printf("posted %s\n  cid      %s\n  sequence %d\n", res.URL, res.CID, res.Sequence)
 		return nil
+	case "move":
+		if len(rest) != 2 || !*backedUp {
+			return fmt.Errorf("usage: croptop move <old IPNS> <new IPNS> --backed-up (permanent, requires encrypted backups of both sites)")
+		}
+		from, err := a.findSite(rest[0])
+		if err != nil {
+			return err
+		}
+		res, err := a.pub.Move(ctx, from.ID, rest[0], rest[1], *backedUp)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("Moved %s to ipns://%s at sequence %d. Update any ENS contenthash in your wallet.\n", from.Name, rest[1], res.Sequence)
+		return nil
 	case "publish":
 		a.pubWait = true
 		if len(rest) < 1 {
@@ -420,7 +437,7 @@ func run(args []string) error {
 // `croptop key export MySite --data .data` works; Go's flag package stops
 // at the first positional otherwise.
 func flagsFirst(args []string) []string {
-	boolFlags := map[string]bool{"no-open": true, "force": true, "h": true, "help": true}
+	boolFlags := map[string]bool{"backed-up": true, "no-open": true, "force": true, "h": true, "help": true}
 	var flags, rest []string
 	for i := 0; i < len(args); i++ {
 		a := args[i]

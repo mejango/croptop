@@ -735,7 +735,24 @@
         await api("DELETE", `/v0/planets/my/${id}`); await loadSites(); toast("Site deleted from this machine"); location.hash = "#/";
       }}, "Delete site from this machine"), h("span", { class: "help" }, "Copies on IPFS stay reachable until they expire. The key is deleted too, so export it first.")));
 
-    panels.Advanced.append(keySection, danger);
+    const destination = h("select", {}, h("option", {value: ""}, "Choose an existing published site"),
+      state.sites.filter(s => s.ipns && s.ipns !== site.ipns && !s.archived)
+        .map(s => h("option", {value: s.ipns}, s.name + " (" + s.ipns + ")")));
+    const move = h("fieldset", {}, h("legend", {}, "Move this site"),
+      h("p", {class: "help"}, "This permanently redirects the old address. Publish both sites first. Posts are not copied. Save encrypted copies of both sites’ key backups before moving."),
+      destination,
+      h("button", {class: "btn danger", type: "button", onclick: async event => {
+        const to = destination.value;
+        if (!to || !confirm(`Permanently move ${site.name} to ipns://${to}? Only continue if you have backed up both key pairs. This cannot be undone.`)) return;
+        const button = event.currentTarget;
+        button.disabled = true;
+        try {
+          await api("POST", `/v0/croptop/sites/${id}/move`, { from: site.ipns, to, backedUp: true });
+          toast("Site moved. Update any ENS contenthash in your wallet.");
+          await loadSites();
+        } catch (e) { button.disabled = false; toast(e.message, true); }
+      }}, "Move this site"));
+    panels.Advanced.append(keySection, move, danger);
     m.replaceChildren(h("div", { class: "head" }, h("div", {}, h("h1", {}, "Site settings"), h("p", {}, site.name))), form);
   };
 
