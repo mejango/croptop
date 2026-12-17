@@ -43,8 +43,13 @@ class MobileApi(private val keys: SiteSigner, private val connect: (URL) -> Http
         val challenge = json("POST", "/challenge", JSONObject().put("ipns", connection.ipns), false, expected)
         val payload = Protocol.challenge(connection.origin, connection.ipns, challenge)
         keys.requireCurrent(expected)
-        val signature = keys.withKey { keys.requireCurrent(expected); require(Protocol.identity(it) == connection.ipns) { "The signing key changed during connection setup." }; Protocol.sign(it, payload) }
-        val session = json("POST", "/session", JSONObject().put("id", challenge.getString("id")).put("signature", signature), false, expected)
+        val authorization = keys.withKey {
+            keys.requireCurrent(expected)
+            require(Protocol.identity(it) == connection.ipns) { "The signing key changed during connection setup." }
+            Protocol.authorize(it, payload)
+        }
+        val body = authorization.write(JSONObject().put("id", challenge.getString("id")), "signature")
+        val session = json("POST", "/session", body, false, expected)
         keys.requireCurrent(expected)
         token = session.getString("token")
         tokenExpiry = session.getLong("expiresAt")
@@ -54,8 +59,10 @@ class MobileApi(private val keys: SiteSigner, private val connect: (URL) -> Http
     override fun operation(id: String): JSONObject = json("GET", "/operations/$id")
     override fun prepare(id: String): JSONObject = json("POST", "/operations/$id/prepare", JSONObject())
     override fun preview(id: String, maxBytes: Long): ByteArray = request("GET", "/operations/$id/image", maxBytes = maxBytes)
-    override fun commit(id: String, signatures: Protocol.Signatures): JSONObject = json("POST", "/operations/$id/commit", JSONObject()
-        .put("proposalId", signatures.proposalId).put("recordSignature", signatures.recordSignature).put("pushSignature", signatures.pushSignature))
+    override fun commit(id: String, signatures: Protocol.Signatures): JSONObject {
+        val body = JSONObject().put("proposalId", signatures.proposalId).put("recordSignature", signatures.recordSignature)
+        return json("POST", "/operations/$id/commit", signatures.push.write(body, "pushSignature"))
+    }
 
     override fun upload(draft: Draft, source: File): JSONObject {
         val boundary = "croptop-${UUID.randomUUID()}"

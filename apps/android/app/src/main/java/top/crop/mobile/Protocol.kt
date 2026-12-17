@@ -53,7 +53,13 @@ object Protocol {
         return expected.toByteArray(Charsets.UTF_8)
     }
 
-    data class Signatures(val proposalId: String, val recordSignature: String, val pushSignature: String)
+    data class Authorization(val signature: String) {
+        fun write(body: JSONObject, field: String): JSONObject = body.put(field, signature)
+    }
+
+    fun authorize(der: ByteArray, payload: ByteArray): Authorization = Authorization(sign(der, payload))
+
+    data class Signatures(val proposalId: String, val recordSignature: String, val push: Authorization)
 
     fun validateOperation(draft: Draft, operation: JSONObject) {
         require(operation.getString("id") == draft.id && operation.getString("postID") == draft.id && operation.getString("ipns") == draft.ipns) { "The publication destination or identity changed." }
@@ -97,7 +103,7 @@ object Protocol {
     fun signProposal(der: ByteArray, draft: Draft, operation: JSONObject, image: ByteArray, host: String): Signatures {
         require(identity(der) == draft.ipns) { "Reconnect the original site for this draft." }
         val (record, push) = validateProposal(draft, operation, image, host)
-        return Signatures(operation.getJSONObject("proposal").getString("id"), sign(der, record), sign(der, push))
+        return Signatures(operation.getJSONObject("proposal").getString("id"), sign(der, record), authorize(der, push))
     }
 
     // Boxo's DAG-CBOR v2 map: exact keys/types, canonical integer/length encoding,
