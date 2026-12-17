@@ -20,8 +20,9 @@ the signed updater feed.
    rewrite the pilot. Immediately create an empty draft with the tag and the
    full source commit as the target. The workflow checks the target and
    requires an empty draft before uploading its verified packages.
-   Wait for the tag's `release` workflow to finish staging
-   all six CLI archives, Linux packages, and both Windows installers. Its
+   When the ten CLI packages and their checksum file appear, follow the
+   [Windows input approval](release-manifests.md#approve-windows-inputs)
+   procedure on the signing Mac. Wait for both Windows installers. The
    `signed-mac-handoff` job is a handoff, not a claim that Mac is released.
 3. On the signing Mac, use a clean checkout of that same tag. Download its draft
    Darwin archives with authenticated `gh release download`, verify their
@@ -40,7 +41,9 @@ the signed updater feed.
    requires the remote tag to resolve to that exact commit and refuses all
    published releases, including prereleases. Upload `Croptop.dmg`, the
    immutable numbered DMG, signed appcast, provenance, and complete checksums
-   into the draft. Do not use `--clobber` on published artifacts.
+   into the draft. Follow the [final release approval](release-manifests.md#approve-the-complete-release)
+   procedure to sign and verify the complete inventory before promotion.
+   Do not use `--clobber` on published artifacts.
 6. Verify every required asset, hash, signature, notarization ticket, version,
    build number, source pin, and appcast enclosure URL. Publish the complete
    release initially with `--draft=false --prerelease --latest=false`, verify
