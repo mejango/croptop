@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"os/exec"
 	"strings"
 	"testing"
@@ -20,7 +21,7 @@ func TestHybridPairingExchange(t *testing.T) {
 	if err != nil {
 		t.Skip("Node WebCrypto unavailable")
 	}
-	if exec.Command(node, "-e", "process.exit(typeof globalThis.crypto?.subtle?.encapsulateBits === 'function' ? 0 : 1)").Run() != nil {
+	if os.Getenv("CROPTOP_TEST_MLKEM_WASM") == "" && exec.Command(node, "-e", "process.exit(typeof globalThis.crypto?.subtle?.encapsulateBits === 'function' ? 0 : 1)").Run() != nil {
 		t.Skip("Node needs ML-KEM WebCrypto support")
 	}
 	s, site, h := phoneTestServer(t)

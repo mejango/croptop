@@ -47,3 +47,31 @@ Keep iOS 17, Android API 26 and the current browser targets pending implementati
 - [Noble post-quantum](https://github.com/paulmillr/noble-post-quantum#security) reports a self-audit and no independent audit. Do not describe it as independently audited.
 
 For any fallback, record an immutable source revision, artifact hashes, license, review scope and update procedure. Verify both the shared vector and fresh desktop exchange with packaged clients before enabling v2. Never silently retry v1 after a failed v2 offer.
+
+## Client library experiment, 2026-12-17
+
+**Recommendation.** Keep the existing targets. Advance the encapsulation-only build of [mlkem-native v2.1.0](https://github.com/pq-code-package/mlkem-native/releases/tag/v2.1.0) to integration review for older iOS and browsers. Retain platform crypto for X25519, randomness, HKDF and AES-GCM. There is no activation or dependency change in the shipping apps.
+
+The [build check](../../scripts/pairing-check/build.sh) pins the source archive for commit `4d69d6b0358e678e3a694ea1bb8404a41770f68e`. The GitHub tag resolved directly to that commit. GitHub did not mark the commit as verified or the release as immutable. The hash freezes the bytes evaluated here. Independent provenance review is outstanding. Preserve the [upstream copyright and license terms](https://github.com/pq-code-package/mlkem-native/blob/v2.1.0/LICENSE) when packaging. See the project's [verification assumptions](https://github.com/pq-code-package/mlkem-native/blob/v2.1.0/SOUNDNESS.md) before assessing coverage of these builds.
+
+| Test | Local result |
+| --- | --- |
+| Apple | Swift on macOS matched the fixture ciphertext and shared secret and rejected an invalid encapsulation key. The arm64 iOS binary linked with minimum OS 17.0 and SDK 18.4. No iPhone execution. |
+| WebAssembly | Two clean source builds produced the same pinned 8,979 bytes, 4,412 gzip bytes. No runtime imports. The only exported function was encapsulation. An altered artifact failed the digest check. |
+| Browser | Chromium 153 and WebKit 26.6 reproduced both fixture outputs, rejected malformed keys and produced distinct ciphertexts with fresh browser randomness. The current policy blocked compilation. A dedicated module worker with its own policy succeeded while the main page still blocked compilation. |
+| Exchange | With this module replacing Node's native encapsulation, the independent test receiver passed three fresh exchanges against the Go desktop and relay under the Go race detector. The browser tests exercise encapsulation separately. |
+
+The browser experiment sets `default-src 'none'; script-src 'wasm-unsafe-eval'` only on a dedicated test worker. Its parent passes the verified module bytes. No Worker route, app CSP or service worker cache has changed. Production integration needs a pinned asset served with the app, an integrity check before compilation, and review of the worker boundary and offline updates. Do not expose the test-only fixed coins option to callers. Test on physical devices and review the actual binaries, platform randomness and secret lifetime before enabling v2.
+
+### Repeat the experiment
+
+Use an empty output directory, Go 1.27, Node 24 with Playwright and [WASI SDK 35](https://github.com/WebAssembly/wasi-sdk/releases/tag/wasi-sdk-35). The evaluated arm64 macOS SDK archive SHA-256 was `257b6c4cf1fa06006418c59e7c53a5ccf7d7020a8f18698ddef5550c17db3109`. Set WASI_SDK_PATH to its extracted absolute path. On macOS the script also uses Xcode. PLAYWRIGHT_MODULE can select a local Playwright installation.
+
+```sh
+out=$(mktemp -d)
+sh scripts/pairing-check/build.sh "$out"
+node scripts/pairing-check/browser.mjs "$out/kem.wasm"
+CROPTOP_TEST_MLKEM_WASM="$out/kem.wasm" go test -race ./internal/server -run '^TestHybridPairingExchange$' -count=3 -v
+```
+
+Confirm the exchange actually ran. Go skips the cross-runtime test without Node. A changed hash requires review of the compiler, source and resulting artifact before updating the pin.

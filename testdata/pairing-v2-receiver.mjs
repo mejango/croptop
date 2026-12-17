@@ -34,8 +34,17 @@ const encode = value => Buffer.from(value).toString('base64');
 const keys = await subtle.generateKey('X25519', false, ['deriveBits']);
 const peer = await subtle.importKey('raw', bytes(offer.senderPublicKey), 'X25519', false, []);
 const classic = await subtle.deriveBits({ name: 'X25519', public: peer }, keys.privateKey, 256);
-const kem = await subtle.importKey('raw-public', bytes(offer.kemPublicKey), 'ML-KEM-768', false, ['encapsulateBits']);
-const { sharedKey, ciphertext } = await subtle.encapsulateBits('ML-KEM-768', kem);
+async function encapsulate(publicKey) {
+  if (process.env.CROPTOP_TEST_MLKEM_WASM) {
+    const { loadModule } = await import('../scripts/pairing-check/load.mjs');
+    const { encapsulate: runWasm } = await import('../scripts/pairing-check/encapsulate.mjs');
+    const module = await WebAssembly.compile(await loadModule(process.env.CROPTOP_TEST_MLKEM_WASM));
+    return runWasm(module, publicKey);
+  }
+  const kem = await subtle.importKey('raw-public', publicKey, 'ML-KEM-768', false, ['encapsulateBits']);
+  return subtle.encapsulateBits('ML-KEM-768', kem);
+}
+const { sharedKey, ciphertext } = await encapsulate(bytes(offer.kemPublicKey));
 const receiverPublicKey = encode(await subtle.exportKey('raw', keys.publicKey));
 const claim = { v: 2, receiverPublicKey, kemCiphertext: encode(ciphertext) };
 await request('/claim', { receiverPublicKey }, 400);
