@@ -673,22 +673,31 @@ func (h *Host) claim(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, pub)
 }
 
-func (h *Host) push(w http.ResponseWriter, r *http.Request) {
+// Both direct uploads and mirrored pulls use the publisher's push proof.
+func (h *Host) authorizePush(w http.ResponseWriter, r *http.Request) (string, string, uint64, []byte, bool) {
 	ipnsName, c := r.Header.Get("X-Croptop-Ipns"), r.Header.Get("X-Croptop-Cid")
 	seq, _ := strconv.ParseUint(r.Header.Get("X-Croptop-Seq"), 10, 64)
 	t, _ := strconv.ParseInt(r.Header.Get("X-Croptop-Time"), 10, 64)
 	sig, _ := base64.StdEncoding.DecodeString(r.Header.Get("X-Croptop-Sig"))
 	if !cidRe.MatchString(c) {
 		http.Error(w, "bad cid", 400)
-		return
+		return "", "", 0, nil, false
 	}
 	if !fresh(t) || !ipfs.VerifyIPNS(ipnsName, PushMessage(h.signingHost(r), ipnsName, c, seq, t), sig) {
 		http.Error(w, "bad signature", 403)
-		return
+		return "", "", 0, nil, false
 	}
 	var rec []byte
 	if b64 := r.Header.Get("X-Croptop-Record"); b64 != "" {
 		rec, _ = base64.StdEncoding.DecodeString(b64)
+	}
+	return ipnsName, c, seq, rec, true
+}
+
+func (h *Host) push(w http.ResponseWriter, r *http.Request) {
+	ipnsName, c, seq, rec, ok := h.authorizePush(w, r)
+	if !ok {
+		return
 	}
 	parent := r.Header.Get("X-Croptop-Parent")
 	h.mu.Lock()
@@ -989,21 +998,9 @@ func saveChunk(r *http.Request, stage, rel string) error {
 // background; the root must hash to the cid, with missing blocks fetched
 // from the network as a last resort.
 func (h *Host) pull(w http.ResponseWriter, r *http.Request) {
-	ipnsName, c := r.Header.Get("X-Croptop-Ipns"), r.Header.Get("X-Croptop-Cid")
-	seq, _ := strconv.ParseUint(r.Header.Get("X-Croptop-Seq"), 10, 64)
-	t, _ := strconv.ParseInt(r.Header.Get("X-Croptop-Time"), 10, 64)
-	sig, _ := base64.StdEncoding.DecodeString(r.Header.Get("X-Croptop-Sig"))
-	if !cidRe.MatchString(c) {
-		http.Error(w, "bad cid", 400)
+	ipnsName, c, seq, rec, ok := h.authorizePush(w, r)
+	if !ok {
 		return
-	}
-	if !fresh(t) || !ipfs.VerifyIPNS(ipnsName, PushMessage(h.signingHost(r), ipnsName, c, seq, t), sig) {
-		http.Error(w, "bad signature", 403)
-		return
-	}
-	var rec []byte
-	if b64 := r.Header.Get("X-Croptop-Record"); b64 != "" {
-		rec, _ = base64.StdEncoding.DecodeString(b64)
 	}
 	var in struct {
 		Base  string
