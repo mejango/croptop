@@ -11,6 +11,8 @@ final class ImageSearch: ObservableObject {
     @Published private(set) var busy = false
     @Published private(set) var status = ""
     @Published private(set) var revision = 0
+    private var vocabulary: [String: [String]] = [:]
+    private var topics: [String: [TopicSuggestion]] = [:]
     private var records: [ImageRecord] = []
     var local: Bool { API.shared.base.host == "127.0.0.1" || API.shared.base.host == "localhost" }
 
@@ -20,6 +22,7 @@ final class ImageSearch: ObservableObject {
         UserDefaults.standard.set(value, forKey: preference)
         paused = false
         records = []
+        topics = [:]
         revision += 1
         status = ""
         if value { refresh() }
@@ -38,11 +41,13 @@ final class ImageSearch: ObservableObject {
 
     func clear() async {
         enable(false)
+        UserDefaults.standard.removeObject(forKey: SuggestedTags.dismissalKey)
         do { try await archive.clear() }
         catch { status = "Couldn’t clear the image cache. Try again." }
     }
 
-    func refresh() {
+    func refresh(using tags: [String: [String]]? = nil) {
+        if let tags { vocabulary = tags }
         guard local, enabled, !paused else { return }
         stop()
         busy = true
@@ -56,6 +61,9 @@ final class ImageSearch: ObservableObject {
                     await self?.report(done, total, token: token)
                 }
                 guard token == generation else { return }
+                let classified = try await archive.classify(next, vocabulary: vocabulary)
+                guard token == generation else { return }
+                topics = classified
                 records = next
                 revision += 1
                 status = "\(next.count) images analyzed"
@@ -76,20 +84,44 @@ final class ImageSearch: ObservableObject {
         refresh()
     }
 
+    func suggestions(site: String, post: String) async -> [TopicSuggestion] {
+        guard enabled else { return [] }
+        let selected = await archive.current(records.filter { $0.item.siteID == site && $0.item.postID == post })
+        var seen = Set<String>()
+        return selected.flatMap { topics[$0.item.id + "/" + $0.digest] ?? [] }
+            .filter { seen.insert($0.name.lowercased()).inserted }
+    }
+
+    func popular(_ scope: SearchScope) -> [String] {
+        guard enabled, scope.includesOwned else { return [] }
+        var groups: [String: Set<String>] = [:]
+        for record in records {
+            if case .site(let id) = scope, id != record.item.siteID { continue }
+            for suggestion in topics[record.item.id + "/" + record.digest] ?? [] {
+                groups[suggestion.name, default: []].insert(record.item.id)
+            }
+        }
+        return groups.keys.sorted {
+            let a = groups[$0]!.count, b = groups[$1]!.count
+            return a == b ? $0 < $1 : a > b
+        }.prefix(12).map { $0 }
+    }
+
     func results(_ query: PostQuery) async -> [FeedItem] {
         guard enabled, !records.isEmpty, query.scope.includesOwned, !query.text.isEmpty else { return [] }
         let token = generation
-        let matches = await archive.matches(records, query: query)
+        let matches = await archive.matches(records, topics: topics, query: query)
         guard !matches.isEmpty, token == generation, let live = try? await API.shared.imagePosts(),
               token == generation else { return [] }
         let members = Dictionary(live.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var seen = Set<String>()
-        return matches.compactMap { record in
+        return matches.compactMap { match in
+            let record = match.record
             guard var item = members[record.item.id], item.attachments?.contains(record.filename) == true,
                   seen.insert(item.id).inserted else { return nil }
-            item.match = "Text in image"
+            item.match = match.kind
             item.hero = record.filename
-            item.summary = record.text
+            item.summary = match.summary
             return item
         }
     }
@@ -104,19 +136,6 @@ extension SearchScope {
     }
 }
 
-extension ImageArchive {
-    func matches(_ records: [ImageRecord], query: PostQuery) -> [ImageRecord] {
-        let terms = query.text.matches(of: #/\"[^\"]+\"|[^\s\"]+/#).map {
-            String($0.output).trimmingCharacters(in: CharacterSet(charactersIn: "\""))
-        }
-        guard !terms.isEmpty else { return [] }
-        return current(records.filter { record in
-            if case .site(let id) = query.scope, id != record.item.siteID { return false }
-            return terms.allSatisfy { record.text.localizedCaseInsensitiveContains($0) }
-        })
-    }
-}
-
 struct ImageSearchControls: View {
     @ObservedObject var images: ImageSearch
     @State private var settings = false
@@ -128,8 +147,8 @@ struct ImageSearchControls: View {
         .buttonStyle(TextActionButtonStyle())
         .popover(isPresented: $settings) {
             VStack(alignment: .leading, spacing: 12) {
-                Toggle("Search text in my images", isOn: Binding(get: { images.enabled }, set: images.enable))
-                Text("Analyze images in your saved posts on this Mac. Recognized text stays in a local cache and is never published. Turning this off hides matches. Clear the cache to erase them.")
+                Toggle("Search my images and suggest topics", isOn: Binding(get: { images.enabled }, set: images.enable))
+                Text("Analyze images in your saved posts on this Mac. Recognized text and image labels stay on this Mac. Only tags you add in the editor can become public. Turning this off hides matches. Clear the cache to erase them.")
                     .fixedSize(horizontal: false, vertical: true)
                 if !images.status.isEmpty { Text(images.status) }
                 HStack {

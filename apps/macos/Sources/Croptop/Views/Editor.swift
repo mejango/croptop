@@ -134,6 +134,10 @@ struct EditorView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Tags").font(Theme.formLabel)
                     TagSelector(tags: $tags, choices: model.tagChoices(for: siteID))
+                    if let postID, !existing.isEmpty, removed.isEmpty {
+                        SuggestedTags(images: model.imageSearch, site: siteID, post: postID, tags: $tags)
+                            .id(postID)
+                    }
                 }
                 if !isNew {
                     VStack(alignment: .leading, spacing: 16) {

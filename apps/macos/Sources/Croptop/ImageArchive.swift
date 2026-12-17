@@ -2,13 +2,20 @@ import Foundation
 import CryptoKit
 import Vision
 import ImageIO
+import NaturalLanguage
 
 struct ImageRecord {
     let item: FeedItem
     let filename: String
     let text: String
+    let labels: [String]
     let digest: String
     fileprivate let stamp: ImageStamp
+}
+
+private struct ImageAnalysis: Codable {
+    let text: String
+    let labels: [String]
 }
 
 private struct ImageStamp: Hashable {
@@ -31,6 +38,24 @@ private struct ImageStamp: Hashable {
 }
 
 actor ImageArchive {
+    private lazy var english = NLEmbedding.wordEmbedding(for: .english)
+
+    func relatedLabels(_ query: String, labels: Set<String>) -> Set<String> {
+        let word = query.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !word.isEmpty else { return [] }
+        var result = labels.filter { $0.localizedCaseInsensitiveContains(word) }
+        guard (3...48).contains(word.count), word.allSatisfy(\.isLetter),
+              let english, english.contains(word) else { return result }
+        for label in labels where !result.contains(label) {
+            if Task.isCancelled { break }
+            let other = label.lowercased()
+            if english.contains(other), english.distance(between: word, and: other) <= 0.90 {
+                result.insert(label)
+            }
+        }
+        return result
+    }
+
     private let root: URL
     private let cache: URL
     private var recent: [ImageStamp: ImageRecord] = [:]
@@ -99,34 +124,35 @@ actor ImageArchive {
         return valid
     }
 
-    private func cacheName(_ digest: String) -> String { "vision1-" + digest }
+    private func cacheName(_ digest: String) -> String { "vision2-" + digest }
 
     private func read(_ item: FeedItem, _ name: String) throws -> ImageRecord? {
         guard let file = openImage(item, name) else { return nil }
         defer { try? file.close() }
         guard let stamp = ImageStamp(file) else { return nil }
         if let known = recent[stamp] {
-            return ImageRecord(item: item, filename: name, text: known.text, digest: known.digest, stamp: stamp)
+            return ImageRecord(item: item, filename: name, text: known.text, labels: known.labels, digest: known.digest, stamp: stamp)
         }
         guard let data = try? file.read(upToCount: Int(stamp.size)),
               data.count == stamp.size, stamp == ImageStamp(file) else { return nil }
         let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
         let target = cache.appendingPathComponent(cacheName(digest))
-        let text: String
-        if let saved = try? String(contentsOf: target, encoding: .utf8) {
-            text = saved
+        let analysis: ImageAnalysis
+        if let bytes = try? Data(contentsOf: target),
+           let saved = try? JSONDecoder().decode(ImageAnalysis.self, from: bytes) {
+            analysis = saved
         } else {
             let free = try cache.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity
             if let free, free < 128 * 1024 * 1024 { throw CocoaError(.fileWriteOutOfSpace) }
             guard let recognized = recognize(data) else { return nil }
             try Task.checkCancellation()
-            text = recognized
-            try text.write(to: target, atomically: true, encoding: .utf8)
+            analysis = recognized
+            try JSONEncoder().encode(analysis).write(to: target, options: .atomic)
         }
-        return ImageRecord(item: item, filename: name, text: text, digest: digest, stamp: stamp)
+        return ImageRecord(item: item, filename: name, text: analysis.text, labels: analysis.labels, digest: digest, stamp: stamp)
     }
 
-    private func recognize(_ data: Data) -> String? {
+    private func recognize(_ data: Data) -> ImageAnalysis? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = properties[kCGImagePropertyPixelWidth] as? Int,
@@ -140,14 +166,24 @@ actor ImageArchive {
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
         let request = VNRecognizeTextRequest()
         request.automaticallyDetectsLanguage = true
+        let classifier = VNClassifyImageRequest()
+        let handler = VNImageRequestHandler(cgImage: image)
+        // Perform independently so a failure in one framework request preserves the other result.
+        try? perform(request, with: handler)
+        guard !Task.isCancelled else { return nil }
+        try? perform(classifier, with: handler)
+        guard request.results != nil || classifier.results != nil else { return nil }
+        let words = request.results?.compactMap { $0.topCandidates(1).first?.string } ?? []
+        let labels = (classifier.results ?? []).filter { $0.confidence >= 0.5 }.prefix(4).map {
+            $0.identifier.lowercased().replacingOccurrences(of: "_", with: " ")
+        }
+        return ImageAnalysis(text: words.joined(separator: "\n"), labels: labels)
+    }
+
+    private func perform(_ request: VNRequest, with handler: VNImageRequestHandler) throws {
         let timeout = DispatchWorkItem { request.cancel() }
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 20, execute: timeout)
         defer { timeout.cancel() }
-        do {
-            try VNImageRequestHandler(cgImage: image).perform([request])
-            return request.results?.compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
-        } catch {
-            return nil
-        }
+        try handler.perform([request])
     }
 }

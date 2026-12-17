@@ -1,5 +1,6 @@
 import XCTest
 import AppKit
+import NaturalLanguage
 @testable import Croptop
 
 final class ImageArchiveTests: XCTestCase {
@@ -52,6 +53,16 @@ final class ImageArchiveTests: XCTestCase {
         XCTAssertEqual(records.map(\.filename), ["photo.png", "copy.png"])
         XCTAssertEqual(Set(records.map(\.digest)).count, 1)
         XCTAssertTrue(records.first?.text.uppercased().contains("ORCHARD") == true)
+        XCTAssertFalse(try XCTUnwrap(records.first).labels.isEmpty)
+        XCTAssertTrue(records.allSatisfy { $0.labels.count <= 4 })
+        let topics = try await archive.classify(records, vocabulary: [site: ["Orchard"]])
+        let found = await archive.matches(records, topics: topics, query: PostQuery(scope: .site(site), text: "orchard"))
+        XCTAssertEqual(found.first?.kind, "Text in image")
+        XCTAssertTrue(topics.values.first?.contains(where: { $0.name == "Orchard" }) == true)
+        for excluded in [SearchScope.site("other"), .following] {
+            let excludedHits = await archive.matches(records, topics: topics, query: PostQuery(scope: excluded, text: "orchard"))
+            XCTAssertTrue(excludedHits.isEmpty)
+        }
         let cached = try fm.contentsOfDirectory(at: cache, includingPropertiesForKeys: nil)
         XCTAssertEqual(cached.count, 1)
         let mode = try fm.attributesOfItem(atPath: cache.path)[.posixPermissions] as? Int
@@ -60,6 +71,7 @@ final class ImageArchiveTests: XCTestCase {
         let modified = try target.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
         let restarted = ImageArchive(root: root, cache: cache)
         let results = try await restarted.scan([source]) { _,_ in }
+        XCTAssertEqual(results.map(\.labels), records.map(\.labels))
         XCTAssertEqual(results.map(\.text), records.map(\.text))
         XCTAssertEqual(try target.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate, modified)
         var changed = source
@@ -92,6 +104,21 @@ final class ImageArchiveTests: XCTestCase {
         followed.postID = post
         let records = try await archive.scan([item(["link.png", "./source.png", "../\(post)/source.png"]), linked, followed]) { _,_ in }
         XCTAssertTrue(records.isEmpty)
+    }
+
+    func testLocalEmbeddingAndLiteralFallback() async throws {
+        let archive = ImageArchive(root: root, cache: cache)
+        let labels: Set<String> = ["automobile", "night sky", "screen", "calculator"]
+        let literal = await archive.relatedLabels("Night SKY", labels: labels)
+        XCTAssertEqual(literal, ["night sky"])
+        let missing = await archive.relatedLabels("z9q7", labels: labels)
+        XCTAssertTrue(missing.isEmpty)
+        guard NLEmbedding.wordEmbedding(for: .english) != nil else {
+            throw XCTSkip("English word embedding unavailable on this Mac")
+        }
+        let related = await archive.relatedLabels("car", labels: labels)
+        XCTAssertTrue(related.contains("automobile"))
+        XCTAssertFalse(related.contains("calculator"))
     }
 
     func testClearDuringProgressInvalidatesScan() async throws {

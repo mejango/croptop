@@ -140,6 +140,14 @@ struct SearchView: View {
             }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
+                    if query.text.isEmpty && !images.popular(scope).isEmpty {
+                        Text("Suggested topics on this Mac").font(Theme.bold(16)).padding(.vertical, 10)
+                        ForEach(images.popular(scope), id: \.self) { topic in
+                            Button { text = topic } label: {
+                                Label(topic, systemImage: "tag").padding(8)
+                            }.buttonStyle(TextActionButtonStyle())
+                        }
+                    }
                     ForEach(displayed) { item in
                         Button { opening = item } label: {
                             VStack(alignment: .leading, spacing: 5) {
@@ -172,8 +180,8 @@ struct SearchView: View {
             guard let opening else { return }
             do {
                 var item = try await API.shared.searchPost(opening)
-                if opening.match == "Text in image", let file = opening.hero, item.attachments?.contains(file) == true {
-                    item.match = opening.match
+                if imageHits.contains(where: { $0.id == opening.id && $0.match == opening.match }), let file = opening.hero, item.attachments?.contains(file) == true {
+                    item.match = "Text in image"
                     item.hero = file
                 }
                 guard !Task.isCancelled else { return }

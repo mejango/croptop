@@ -93,7 +93,7 @@ final class AppModel: ObservableObject {
             following = try await f
             status = try await st
             feed = try await fe
-            imageSearch.refresh()
+            refreshImageSearch()
         } catch { show(error) }
         if statusTask == nil {
             statusTask = Task { [weak self] in
@@ -147,8 +147,13 @@ final class AppModel: ObservableObject {
         return choices
     }
 
+    private func refreshImageSearch() {
+        imageSearch.refresh(using: Dictionary(sites.map { ($0.id, Array(tagChoices(for: $0.id).keys)) },
+                                              uniquingKeysWith: { first, _ in first }))
+    }
+
     func loadPosts(_ site: String) async {
-        defer { imageSearch.refresh() }
+        defer { refreshImageSearch() }
         do { posts[site] = try await api.posts(site: site).sorted { ($0.pinned ?? 0, $0.created) > ($1.pinned ?? 0, $1.created) } }
         catch { show(error) }
     }
