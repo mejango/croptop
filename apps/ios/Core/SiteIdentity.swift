@@ -79,7 +79,7 @@ public struct SiteIdentity: Sendable {
         let message = Data("croptop-site-auth-v1\0".utf8) + Data(SHA256.hash(data: binding.raw)) + payload
         return [domain.signatureField: try sign(message).base64EncodedString(),
                 "binding": binding.raw.base64EncodedString(),
-                "sig_mldsa": try binding.sign(message, domain: domain).base64EncodedString()]
+                "sig_mldsa": try binding.sign(message, domain: domain.rawValue).base64EncodedString()]
     }
 
     public var seed: Data { key.rawRepresentation }

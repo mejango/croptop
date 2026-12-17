@@ -70,8 +70,8 @@ struct SiteBinding: Sendable {
         } catch { throw SigningValidationError.invalidKey }
     }
 
-    func sign(_ authorization: Data, domain: SiteAuthorization) throws -> Data {
-        let context = Array(domain.rawValue.utf8)
+    func sign(_ authorization: Data, domain: String) throws -> Data {
+        let context = Array(domain.utf8)
         let message = context + [0] + Array(authorization)
         return try Self.withKeys(seed) { _, secretKey in
             var signature = [UInt8](repeating: 0, count: 3309)
