@@ -15,46 +15,60 @@ app='../9E6717AF-A8EF-4475-8FC8-CB3BC64E7846/'
 def source():return '<div class="ct-source"><a href="source.html" download>Source</a></div>'
 def uri(filename,mime):return 'data:'+mime+';base64,'+base64.b64encode((root/'media'/filename).read_bytes()).decode()
 audio_uri=uri('small-hours.m4a','audio/mp4')
-video_uri=uri('passing-light.mp4','video/mp4')
-poster_uri=uri('passing-light.png','image/png')
+video_uri=uri('dread-trotting.mp4','video/mp4')
+poster_uri=uri('dread-trotting.jpg','image/jpeg')
 radio_uri=uri('croptop-radio.m4a','audio/mp4')
-film_uri=uri('paper-sun.mp4','video/mp4')
-film_poster_uri=uri('paper-sun.jpg','image/jpeg')
+film_uri=uri('herons.mp4','video/mp4')
+film_poster_uri=uri('herons.jpg','image/jpeg')
 waveform=json.loads((root/'media'/'waveform.json').read_text())
 radio_waveform=json.loads((root/'media'/'radio-waveform.json').read_text())
+PHOTO_CROP={'start':(1.04,.62),'essays':(1.3,.55),'music':(1.14,.42),'documents':(1.18,.55),'video':(1.12,.5),'writing':(1.4,.45),'audio':(1.1,.6),'film':(1.4,.5),'art':(1.06,.5),'bots':(1.14,.5),'network':(2.1,.52),'faq':(1.05,.6),'studio':(1.05,.4)}
+def photo(key):
+    f=root/'photo'/(key+'.jpg')
+    return {'photo':'data:image/jpeg;base64,'+base64.b64encode(f.read_bytes()).decode(),'photoCrop':PHOTO_CROP[key]} if f.exists() else {}
+credits=json.loads((root/'photo'/'credits.json').read_text())
+def credit(key):
+    c=credits[key];by=c['by'].split(' (')[0] or 'Unknown photographer'
+    return f'{html.escape(by)}, <i>{html.escape(c["title"])}</i>, {html.escape(c["date"])}'
+def framed(key):
+    """The photograph at its card's crop: zoomed past the scan's edges, focused where its card cuts it."""
+    zoom,focus=PHOTO_CROP[key]
+    return f'<img src="{photo(key)["photo"]}" alt="" style="object-position:50% {focus*100:.0f}%;transform:scale({zoom});transform-origin:50% {focus*100:.0f}%">'
+def figure(key):
+    """The post's photograph, cut by the frame's top edge like its card, with its credit."""
+    return f'<figure class="ct-photo"><div>{framed(key)}</div><figcaption>{credit(key)}</figcaption></figure>'
 def wave(values):return '<svg viewBox="0 0 640 140" aria-hidden="true">'+''.join(f'<line x1="{5+i*10}" x2="{5+i*10}" y1="{70-max(2,v*55)}" y2="{70+max(2,v*55)}" stroke="currentColor" stroke-width="2"/>' for i,v in enumerate(values))+'</svg>'
 
 posts=[
  {'key':'start','title':'Start here','label':'Start','tag':'start here','body':f'''
 <div class="ct-start">
 <div class="ct-start-copy"><h2>Make a site.<br>Add a post.<br>Publish to peers.</h2><p>Words, sound, video,<br>and your own code.</p><a class="ct-button ct-primary" href="{app}">Get Croptop</a><p class="ct-start-note">No account needed.</p></div>
-<div class="ct-start-sample"><canvas data-start-art aria-hidden="true"></canvas><div class="ct-start-choices" role="group" aria-label="Explore post types"><button data-start-kind="writing" aria-pressed="true">Words</button><button data-start-kind="music" aria-pressed="false">Sound</button><button data-start-kind="video" aria-pressed="false">Video</button><button data-start-kind="studio" aria-pressed="false">Code</button></div><a data-start-link href="../{ids['writing']}/">Open example</a></div>
+<div class="ct-start-sample">'''+''.join(f'<div class="ct-start-photo" data-start-photo="{k}"{" hidden" if k!="writing" else ""}>{framed(k)}</div>' for k in ["writing","music","video","studio"])+f'''<div class="ct-start-choices" role="group" aria-label="Explore post types"><button data-start-kind="writing" aria-pressed="true">Words</button><button data-start-kind="music" aria-pressed="false">Sound</button><button data-start-kind="video" aria-pressed="false">Video</button><button data-start-kind="studio" aria-pressed="false">Code</button></div><a data-start-link href="../{ids['writing']}/">Open example</a></div>
 </div>
 '''+source()},
- {'key':'studio','title':'Custom','label':'Custom','tag':'custom','body':'<div class="ct-instrument"><h2>Make a loop.</h2><p>Tap a pattern. Press play.</p><div data-rhythm></div></div>'+source()},
- {'key':'art','title':'Embeds','label':'Embeds','tag':'custom','body':(root/'content/embeds.html').read_text()+source()},
- {'key':'network','title':'Peers','label':'Peers','tag':'how it works','body':'''<p class="ct-lead">Help preserve the content you follow.</p><div class="ct-demo"><canvas aria-label="Peer web. Drag or use arrow keys to rotate."></canvas><div class="ct-controls"><button data-add>Add reader +</button><button data-remove>Remove −</button><button data-offline aria-pressed="false">Go offline</button><button data-pause>Pause motion</button></div><div class="ct-status" data-status role="status"></div></div>'''+source()},
- {'key':'faq','title':'Basics','label':'Basics','tag':'start here','body':'''<div class="ct-answer"><h3>Where does it live?</h3><p>Publish to peers through IPFS. Followers of sites keep copies of them.</p></div><div class="ct-answer"><h3>Updates?</h3><p>Edit and republish any time. Old versions remain on the web, but your main website always goes to your latest.</p></div><div class="ct-answer"><h3>My own domain?</h3><p>Yes, any ENS or .com, etc.</p></div><div class="ct-answer"><h3>Wallet?</h3><p>Only if you want to buy something. No wallet needed to post, content is peer-to-peer not blockchain.</p></div><div class="ct-answer"><h3>All devices?</h3><p>Run Croptop on Mac, Windows, or Linux, a small app that hosts the peer-to-peer content and makes posting easy. Read anywhere. Your phone can connect to your node to post.</p></div><div class="ct-answer"><h3>Help?</h3><p><a href="https://github.com/mejango/croptop">GitHub</a> · <button class="ct-help-copy" data-help-copy>Copy prompt for your bot</button><span class="ct-help-status" data-help-status role="status"></span></p></div>'''+source()}
+ {'key':'studio','title':'Custom','label':'Custom','tag':'custom','body':f'<div class="ct-instrument"><h2>Make a loop.</h2><p>Tap the picture to set the beat. Press play.</p><img data-step-photo src="{photo("studio")["photo"]}" alt="" hidden><div data-rhythm></div><p class="ct-photo-credit">{credit("studio")}</p></div>'+source()},
+ {'key':'art','title':'Embeds','label':'Embeds','tag':'custom','body':figure('art')+(root/'content/embeds.html').read_text()+source()},
+ {'key':'network','title':'Peers','label':'Peers','tag':'how it works','body':'''<p class="ct-lead">Help preserve the content you follow.</p><div class="ct-demo"><canvas aria-label="Peer web. Drag or use arrow keys to rotate."></canvas><img data-peer-photo data-zoom="'''+str(PHOTO_CROP['network'][0])+'''" data-focus="'''+str(PHOTO_CROP['network'][1])+'''" src="'''+photo('network')['photo']+'''" alt="" hidden><div class="ct-controls"><button data-add>Add reader +</button><button data-remove>Remove −</button><button data-offline aria-pressed="false">Go offline</button><button data-pause>Pause motion</button></div><div class="ct-status" data-status role="status"></div><p class="ct-photo-credit">'''+credit('network')+'''</p></div>'''+source()},
+ {'key':'faq','title':'Basics','label':'Basics','tag':'start here','body':figure('faq')+'''<div class="ct-answer"><h3>Where does it live?</h3><p>Publish to peers through IPFS. Followers of sites keep copies of them.</p></div><div class="ct-answer"><h3>Updates?</h3><p>Edit and republish any time. Old versions remain on the web, but your main website always goes to your latest.</p></div><div class="ct-answer"><h3>My own domain?</h3><p>Yes, any ENS or .com, etc.</p></div><div class="ct-answer"><h3>Wallet?</h3><p>Only if you want to buy something. No wallet needed to post, content is peer-to-peer not blockchain.</p></div><div class="ct-answer"><h3>All devices?</h3><p>Run Croptop on Mac, Windows, or Linux, a small app that hosts the peer-to-peer content and makes posting easy. Read anywhere. Your phone can connect to your node to post.</p></div><div class="ct-answer"><h3>Help?</h3><p>Ask on <a href="https://github.com/mejango/croptop">GitHub</a>, or <button class="ct-help-copy" data-help-copy>copy a prompt for your bot</button>.<span class="ct-help-status" data-help-status role="status"></span></p></div>'''+source()}
 ]
 posts[1:1]=[
- {'key':'essays','title':'Essays','label':'Essays','tag':'posts','body':(root/'content/essay.html').read_text()+source()},
- {'key':'documents','title':'Documents','label':'Documents','tag':'posts','body':(root/'content/technical.html').read_text()+source()},
- {'key':'writing','title':'Poetry','label':'Poetry','tag':'posts','body':'<div class="ct-writing"><canvas data-poem-art aria-hidden="true"></canvas><h2>First cut</h2><p>Someone snips<br>the top off the night.<br><br>The morning<br>falls out.</p></div>'+source()},
- {'key':'music','title':'Music','label':'Music','tag':'posts','media':audio_uri,'mediaLabel':'Small hours, a twelve-second loop','waveform':waveform,'body':f'<h2>Small hours</h2><div class="ct-audio-wave">{wave(waveform)}</div><audio class="ct-media" controls preload="metadata" aria-label="Small hours, a twelve-second audio loop" src="{audio_uri}"></audio>'+source()},
- {'key':'audio','title':'Audio','label':'Audio','tag':'posts','media':radio_uri,'mediaLabel':'Croptop Radio, a twelve-second spoken intro','waveform':radio_waveform,'body':f'<h2>Croptop Radio</h2><p>Episode one. A small show about the web you own.</p><div class="ct-audio-wave">{wave(radio_waveform)}</div><audio class="ct-media" controls preload="metadata" aria-label="Croptop Radio, a twelve-second spoken intro" src="{radio_uri}"></audio>'+source()},
- {'key':'video','title':'Video','label':'Video','tag':'posts','media':video_uri,'mediaLabel':'Passing light, an eight-second silent video','poster':poster_uri,'body':f'<video class="ct-media" controls playsinline preload="metadata" poster="{poster_uri}" aria-label="Passing light, an eight-second silent video" src="{video_uri}"></video>'+source()},
- {'key':'film','title':'Film','label':'Film','tag':'posts','media':film_uri,'mediaLabel':'Paper Sun, a twelve-second film with sound','poster':film_poster_uri,'body':f'<h2>Paper Sun</h2><p>A Croptop film. Twelve seconds, with sound.</p><video class="ct-media" controls playsinline preload="metadata" poster="{film_poster_uri}" aria-label="Paper Sun, a twelve-second letterboxed film with sound" src="{film_uri}"></video>'+source()}
+ {'key':'documents','title':'Documents','label':'Documents','tag':'posts','body':figure('documents')+(root/'content/technical.html').read_text()+source()},
+ {'key':'writing','title':'Poetry','label':'Poetry','tag':'posts','body':figure('writing')+'<div class="ct-writing"><h2>First cut</h2><p>The frame takes<br>the top of the moon.<br><br>The light<br>keeps going.</p></div>'+source()},
+ {'key':'music','title':'Music','label':'Music','tag':'posts','media':audio_uri,'mediaLabel':'Small hours, a twelve-second loop','waveform':waveform,'body':figure('music')+f'<h2>Small hours</h2><div class="ct-audio-wave">{wave(waveform)}</div><audio class="ct-media" controls preload="metadata" aria-label="Small hours, a twelve-second audio loop" src="{audio_uri}"></audio>'+source()},
+ {'key':'audio','title':'Audio','label':'Audio','tag':'posts','media':radio_uri,'mediaLabel':'Croptop Radio, a twelve-second spoken intro','waveform':radio_waveform,'body':figure('audio')+f'<h2>Croptop Radio</h2><p>Episode one. A small show about the web you own.</p><div class="ct-audio-wave">{wave(radio_waveform)}</div><audio class="ct-media" controls preload="metadata" aria-label="Croptop Radio, a twelve-second spoken intro" src="{radio_uri}"></audio>'+source()},
+ {'key':'video','title':'Video','label':'Video','tag':'posts','media':video_uri,'mediaLabel':'Dread, trotting, an eight-second silent video','poster':poster_uri,'body':f'<video class="ct-media" controls playsinline preload="metadata" poster="{poster_uri}" aria-label="Dread, trotting, an eight-second silent video" src="{video_uri}"></video><p class="ct-photo-credit">After {credit("video")}. Twelve exposures from two cameras, played back.</p>'+source()},
+ {'key':'film','title':'Film','label':'Film','tag':'posts','media':film_uri,'mediaLabel':'Herons, a twelve-second film with sound','poster':film_poster_uri,'body':f'<h2>Herons</h2><p>A heron crosses the frame, caught again and again. Twelve seconds, with sound.</p><video class="ct-media" controls playsinline preload="metadata" poster="{film_poster_uri}" aria-label="Herons, a twelve-second film with sound" src="{film_uri}"></video><p class="ct-photo-credit">After {credit("film")}.</p>'+source()}
 ]
 
-posts.append({'key':'bots','title':'Bots','label':'Bots','tag':'start here','body':(root/'content/bots.html').read_text()+source()})
-order=['start','essays','music','documents','video','writing','audio','film','studio','art','bots','network','faq']
+posts.append({'key':'bots','title':'Bots','label':'Bots','tag':'start here','body':figure('bots')+(root/'content/bots.html').read_text()+source()})
+order=['start','faq','music','documents','video','writing','audio','film','studio','art','bots','network']
 posts.sort(key=lambda post:order.index(post['key']))
 
 preview=(root/'preview-template.js').read_text().replace('ILLUSTRATIONS',drawing).replace('RHYTHM',(root/'rhythm.js').read_text())
 script_version=hashlib.sha256((root/'welcome.js').read_bytes()).hexdigest()[:12]
 for n,p in enumerate(posts):
  p['id']=ids[p['key']];p['order']=n
- preview_code=preview.replace('CONFIG',json.dumps({k:p[k] for k in ['key','label','order','media','mediaLabel','waveform','poster'] if k in p}))
+ preview_code=preview.replace('CONFIG',json.dumps({**{k:p[k] for k in ['key','label','order','media','mediaLabel','waveform','poster'] if k in p},**photo(p['key'])}))
  body=f'<style>{css}</style>\n<script type="croptop/preview">{preview_code}</script>\n<section class="ct-welcome" data-demo="{p["key"]}">{p["body"]}</section>\n<script src="welcome.js?v={script_version}"></script>'
  path=root/'posts'/p['key'];path.mkdir(parents=True,exist_ok=True)
  (path/'post.html').write_text(body)

@@ -11,12 +11,18 @@ def save(id,content,files):
  post.pop('contentRendered',None)
  for f in files:shutil.copyfile(f,articles/id/f.name)
  path.write_text(json.dumps(post,ensure_ascii=False,indent=2));print('updated',post['title'])
-for p in json.loads((root/'manifest.json').read_text()):
+manifest=json.loads((root/'manifest.json').read_text())
+for p in manifest:
  d=root/'posts'/p['key'];content=(d/'post.html').read_text();files=[d/'post.html',d/'preview.js',d/'source.html',root/'welcome.js']
  if p['key']=='start':
   # Start carries the downloads too; its own Source link already covers them.
   content+='\n\n<div id="get-croptop"></div>\n\n'+download[:download.index('<div class="ct-download-source">')].rstrip();files.append(root/'download/download.js')
  save(p['id'],content,files)
+# The feed lists pinned posts newest pin first: hand the posts' own pin times out in manifest order.
+pins=sorted((json.loads((articles/f"{p['id']}.json").read_text())['pinned'] for p in manifest),reverse=True)
+for p,pin in zip(manifest,pins):
+ path=articles/f"{p['id']}.json";post=json.loads(path.read_text())
+ if post['pinned']!=pin:post['pinned']=pin;path.write_text(json.dumps(post,ensure_ascii=False,indent=2));print('moved',post['title'])
 save('9E6717AF-A8EF-4475-8FC8-CB3BC64E7846',download,[root/'download/download.js',root/'download/source.html'])
 # Buying allowances keeps its own widget; only its card changes.
 allowances='2FA8D315-0C3D-45E3-BE7C-614D0F237773'

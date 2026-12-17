@@ -19,16 +19,9 @@
     a.href = url; a.download = filename; a.click(); setTimeout(() => URL.revokeObjectURL(url), 30000);
   };
   if (mode === 'start') {
-    const canvas=$('[data-start-art]'), ctx=canvas.getContext('2d');
     const examples={writing:'9CB0B19C-061C-4378-9D27-9E434C796B76',music:'C7215628-0976-4CC6-AC20-7950C93A83F3',video:'77E6E2AE-B847-4BF2-B904-93E59021712E',studio:'71E4547B-9F51-490B-B8CB-7FEA4FBF9DA7'};
-    canvas.width=600;canvas.height=440;
-    const show=kind=>{ctx.clearRect(0,0,600,440);ctx.save();ctx.translate(80,0);drawCroptopArt(ctx,{kind,width:440,height:440});ctx.restore();$('[data-start-link]').href=new URL('../'+examples[kind]+'/',scriptURL).href;root.querySelectorAll('[data-start-kind]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.startKind===kind)));};
+    const show=kind=>{root.querySelectorAll('[data-start-photo]').forEach(photo=>photo.hidden=photo.dataset.startPhoto!==kind);$('[data-start-link]').href=new URL('../'+examples[kind]+'/',scriptURL).href;root.querySelectorAll('[data-start-kind]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.startKind===kind)));};
     root.querySelectorAll('[data-start-kind]').forEach(b=>b.onclick=()=>show(b.dataset.startKind));show('writing');
-  }
-  if (mode === 'writing') {
-    const art=$('[data-poem-art]');
-    const paint=()=>{const w=art.clientWidth,h=art.clientHeight,d=Math.min(devicePixelRatio||1,2);if(!w)return;art.width=w*d;art.height=h*d;const c=art.getContext('2d');c.scale(d,d);const narrow=w<500,m=narrow?210:Math.min(h*.82,w*.46);c.translate(w-m*(narrow?1.04:1.1),-m*.13);drawCroptopArt(c,{kind:'moon',width:m,height:m});};
-    new ResizeObserver(paint).observe(art);paint();
   }
   if (mode === 'faq') {
     $('[data-help-copy]').onclick=async()=>{
@@ -40,7 +33,14 @@
   }
   if (mode === 'art') mountCroptopEmbed(root);
   if (mode === 'bots') mountCroptopBots(root);
-  if (mode === 'studio') mountCroptopRhythm($('[data-rhythm]'));
+  if (mode === 'studio') {
+    // The steps are tiles of one photograph: each shows its own piece, washed out until it is on.
+    const host=$('[data-rhythm]'),img=$('[data-step-photo]');mountCroptopRhythm(host);host.classList.add('ct-photo-steps');
+    const tile=()=>{const steps=[...host.querySelectorAll('.ct-rhythm-step')];if(!steps.length||!img.naturalWidth)return;const first=steps[0],last=steps[steps.length-1];
+      const gw=last.offsetLeft+last.offsetWidth-first.offsetLeft,gh=last.offsetTop+last.offsetHeight-first.offsetTop,s=Math.max(gw/img.naturalWidth,gh/img.naturalHeight),iw=img.naturalWidth*s,ih=img.naturalHeight*s;
+      steps.forEach(b=>{const set=(k,v)=>b.style.setProperty(k,v,'important');set('background-image',`url("${img.src}")`);set('background-size',`${iw}px ${ih}px`);set('background-position',`${-(b.offsetLeft-first.offsetLeft+(iw-gw)/2)}px ${-(b.offsetTop-first.offsetTop+(ih-gh)*.4)}px`);});};
+    if(img.complete)tile();else img.onload=tile;new ResizeObserver(tile).observe(host);
+  }
   if (mode !== 'network') { root.dataset.ready = 'true'; return; }
   const canvas = $('canvas'), ctx = canvas.getContext('2d');
   if (!ctx) { $('[data-status]').textContent = 'Canvas unavailable in this browser.'; return; }
@@ -57,7 +57,7 @@
   const draw = () => {
     ctx.clearRect(0,0,width,height);
     if(mode==='art')drawCroptopGarden(ctx,{width,height,phase,garden,density});
-    else drawCroptopArt(ctx,{kind:'network',width,height,phase,density,peers:readers,online,yaw,pitch});
+    else drawCroptopArt(ctx,{kind:'network',width,height,phase,density,peers:readers,online,yaw,pitch,photo:peerCopy()});
   };
   const tick = t => {
     if(!root.isConnected){observer.disconnect();return;}
@@ -65,6 +65,10 @@
     frame=requestAnimationFrame(tick);
   };
   const observer = new ResizeObserver(size);observer.observe(canvas);
+  // Each peer's copy is the photograph at its card's crop: zoomed past the mat, cut where the card cuts it.
+  const peerPhoto=$('[data-peer-photo]');let copy=null;
+  const peerCopy=()=>{if(copy||!peerPhoto||!peerPhoto.naturalWidth)return copy;const c=document.createElement('canvas');c.width=400;c.height=300;const z=+peerPhoto.dataset.zoom||1,f=+peerPhoto.dataset.focus||.5,s=Math.max(400/peerPhoto.naturalWidth,300/peerPhoto.naturalHeight)*z,iw=peerPhoto.naturalWidth*s,ih=peerPhoto.naturalHeight*s;c.getContext('2d').drawImage(peerPhoto,(400-iw)/2,(300-ih)*f,iw,ih);return copy=c;};
+  if(peerPhoto&&!peerPhoto.complete)peerPhoto.onload=()=>draw();
   $('[data-pause]').textContent=running?'Pause motion':'Play motion';
   $('[data-pause]').onclick=()=>{running=!running;$('[data-pause]').textContent=running?'Pause motion':'Play motion';};
   if(mode==='art'){

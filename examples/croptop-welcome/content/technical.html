@@ -2,9 +2,9 @@
 <h2>How Croptop works</h2>
 <p class="ct-document-subtitle">Technical overview · September 2026</p>
 <p>Croptop is a local publishing application with an IPFS node. It turns editable site files into a published directory, distributes that directory to peers, and signs a name record that points to the current version. Reading a published site does not require the editing application.</p>
-<div class="ct-spec-flow" aria-label="Publishing pipeline"><span>Source files</span><span>↓ Render</span><span>Site directory</span><span>↓ Add to IPFS</span><span>Content ID</span><span>↓ Sign with the site key</span><span>IPNS name → current version</span></div>
+<ol class="ct-spec-flow" aria-label="Publishing pipeline"><li><b>Source files</b><span>Your posts, pages and template.</span></li><li class="ct-spec-step">Render</li><li><b>Site directory</b><span>The finished website, as plain files.</span></li><li class="ct-spec-step">Add to IPFS</li><li><b>Content ID</b><span>A fingerprint of this exact version.</span></li><li class="ct-spec-step">Sign with the site key</li><li><b>IPNS name</b><span>Your site’s address. It always points to the current version.</span></li></ol>
 <section><h3>01 · Application and node</h3>
-<p>The node is written in Go and runs on macOS, Windows, and Linux. It manages site files, renders pages, runs the publishing and following services, and exposes the browser console and API. The native macOS application is another interface to the same local node.</p>
+<p>The node is open source, written in Go, and runs on macOS, Windows, and Linux. It manages site files, renders pages, runs the publishing and following services, and exposes the browser console and API. The native macOS application is another interface to the same local node.</p>
 <p>The default IPFS engine runs inside the Croptop process using Boxo, the libraries also used by Kubo. An alternative engine manages a Kubo child process. Both implement the same publishing operations and share site keys.</p>
 <p>The console normally opens at <code>http://127.0.0.1:8086</code>. A node can also run on an always-on computer and accept edits from other devices. Remote access needs deliberate network configuration and authentication; a published website is a separate, public surface.</p>
 </section>
