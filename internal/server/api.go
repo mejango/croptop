@@ -59,15 +59,15 @@ func (s *Server) routesAPI(mux *http.ServeMux) {
 		}
 		writeJSON(w, 200, out)
 	})
-	mux.HandleFunc("POST /v0/planets/my", s.createSite)
+	handleConsole(mux, "POST /v0/planets/my", s.createSite)
 	mux.HandleFunc("GET /v0/planets/my/{id}", func(w http.ResponseWriter, r *http.Request) {
 		site, ok := s.site(w, r)
 		if ok {
 			writeJSON(w, 200, siteResponse(site))
 		}
 	})
-	mux.HandleFunc("POST /v0/planets/my/{id}", s.modifySite)
-	mux.HandleFunc("DELETE /v0/planets/my/{id}", func(w http.ResponseWriter, r *http.Request) {
+	handleConsole(mux, "POST /v0/planets/my/{id}", s.modifySite)
+	handleConsole(mux, "DELETE /v0/planets/my/{id}", func(w http.ResponseWriter, r *http.Request) {
 		site, ok := s.site(w, r)
 		if !ok {
 			return
@@ -78,7 +78,7 @@ func (s *Server) routesAPI(mux *http.ServeMux) {
 		}
 		writeJSON(w, 200, map[string]string{"deleted": site.ID})
 	})
-	mux.HandleFunc("POST /v0/planets/my/{id}/publish", func(w http.ResponseWriter, r *http.Request) {
+	handleConsole(mux, "POST /v0/planets/my/{id}/publish", func(w http.ResponseWriter, r *http.Request) {
 		s.publishSite(w, r, r.URL.Query().Get("force") == "true")
 	})
 	mux.HandleFunc("GET /v0/planets/my/{id}/public", func(w http.ResponseWriter, r *http.Request) {
@@ -100,15 +100,15 @@ func (s *Server) routesAPI(mux *http.ServeMux) {
 		}
 		writeJSON(w, 200, posts)
 	})
-	mux.HandleFunc("POST /v0/planets/my/{id}/articles", s.createPost)
+	handleConsole(mux, "POST /v0/planets/my/{id}/articles", s.createPost)
 	mux.HandleFunc("GET /v0/planets/my/{id}/articles/{post}", func(w http.ResponseWriter, r *http.Request) {
 		_, post, ok := s.post(w, r)
 		if ok {
 			writeJSON(w, 200, post)
 		}
 	})
-	mux.HandleFunc("POST /v0/planets/my/{id}/articles/{post}", s.modifyPost)
-	mux.HandleFunc("DELETE /v0/planets/my/{id}/articles/{post}", func(w http.ResponseWriter, r *http.Request) {
+	handleConsole(mux, "POST /v0/planets/my/{id}/articles/{post}", s.modifyPost)
+	handleConsole(mux, "DELETE /v0/planets/my/{id}/articles/{post}", func(w http.ResponseWriter, r *http.Request) {
 		site, post, ok := s.post(w, r)
 		if !ok {
 			return
@@ -130,7 +130,7 @@ func (s *Server) routesAPI(mux *http.ServeMux) {
 			writeJSON(w, 200, post.Attachments)
 		}
 	})
-	mux.HandleFunc("POST /v0/planets/my/{id}/articles/{post}/attachments", func(w http.ResponseWriter, r *http.Request) {
+	handleConsole(mux, "POST /v0/planets/my/{id}/articles/{post}/attachments", func(w http.ResponseWriter, r *http.Request) {
 		site, post, ok := s.post(w, r)
 		if !ok {
 			return
@@ -145,7 +145,7 @@ func (s *Server) routesAPI(mux *http.ServeMux) {
 		}
 		s.savePostAndRender(w, r, site.ID, post)
 	})
-	mux.HandleFunc("DELETE /v0/planets/my/{id}/articles/{post}/attachments/{name}", func(w http.ResponseWriter, r *http.Request) {
+	handleConsole(mux, "DELETE /v0/planets/my/{id}/articles/{post}/attachments/{name}", func(w http.ResponseWriter, r *http.Request) {
 		site, post, ok := s.post(w, r)
 		if !ok {
 			return

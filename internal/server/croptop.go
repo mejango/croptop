@@ -43,7 +43,7 @@ func (s *Server) routesCroptop(mux *http.ServeMux) {
 			},
 		})
 	})
-	mux.HandleFunc("POST /v0/croptop/legacy/retire", func(w http.ResponseWriter, r *http.Request) {
+	handleConsole(mux, "POST /v0/croptop/legacy/retire", func(w http.ResponseWriter, r *http.Request) {
 		container := s.PlanetContainer
 		if container == "" {
 			container = publish.DefaultPlanetContainer()
@@ -65,7 +65,7 @@ func (s *Server) routesCroptop(mux *http.ServeMux) {
 		s.log("retired the old Croptop app (%d sites, %d posts merged)", len(sites), merged)
 		writeJSON(w, 200, map[string]int{"sites": len(sites), "merged": merged})
 	})
-	mux.HandleFunc("POST /v0/croptop/update", func(w http.ResponseWriter, r *http.Request) {
+	handleConsole(mux, "POST /v0/croptop/update", func(w http.ResponseWriter, r *http.Request) {
 		rel, err := update.Latest(r.Context())
 		if err != nil {
 			writeErr(w, 502, err)
@@ -89,7 +89,7 @@ func (s *Server) routesCroptop(mux *http.ServeMux) {
 			}
 		}()
 	})
-	mux.HandleFunc("POST /v0/croptop/quit", func(w http.ResponseWriter, r *http.Request) {
+	handleConsole(mux, "POST /v0/croptop/quit", func(w http.ResponseWriter, r *http.Request) {
 		if s.Quit == nil {
 			writeErr(w, 400, fmt.Errorf("this console cannot quit itself"))
 			return
@@ -97,7 +97,7 @@ func (s *Server) routesCroptop(mux *http.ServeMux) {
 		writeJSON(w, 200, map[string]any{"quitting": true})
 		go func() { time.Sleep(300 * time.Millisecond); s.Quit() }()
 	})
-	mux.HandleFunc("POST /v0/croptop/markdown", func(w http.ResponseWriter, r *http.Request) {
+	handleConsole(mux, "POST /v0/croptop/markdown", func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(io.LimitReader(r.Body, 4<<20))
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Write([]byte(render.Markdown(string(b))))
@@ -130,9 +130,9 @@ func (s *Server) routesCroptop(mux *http.ServeMux) {
 		}
 		writeJSON(w, 200, meta.SettingsWithDefaults(stored))
 	})
-	mux.HandleFunc("PUT /v0/croptop/sites/{id}/settings", s.saveShopAwareSettings)
-	mux.HandleFunc("PATCH /v0/croptop/sites/{id}/settings", s.saveShopAwareSettings)
-	mux.HandleFunc("PUT /v0/croptop/sites/{id}", func(w http.ResponseWriter, r *http.Request) {
+	handleConsole(mux, "PUT /v0/croptop/sites/{id}/settings", s.saveShopAwareSettings)
+	handleConsole(mux, "PATCH /v0/croptop/sites/{id}/settings", s.saveShopAwareSettings)
+	handleConsole(mux, "PUT /v0/croptop/sites/{id}", func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		changedID := ""
 		defer func() {
@@ -210,7 +210,7 @@ func (s *Server) routesCroptop(mux *http.ServeMux) {
 		changedID = site.ID
 		writeJSON(w, 200, siteResponse(site))
 	})
-	mux.HandleFunc("POST /v0/croptop/sites/{id}/name", func(w http.ResponseWriter, r *http.Request) {
+	handleConsole(mux, "POST /v0/croptop/sites/{id}/name", func(w http.ResponseWriter, r *http.Request) {
 		site, ok := s.site(w, r)
 		if !ok {
 			return
@@ -227,7 +227,7 @@ func (s *Server) routesCroptop(mux *http.ServeMux) {
 		s.render(r.Context(), site.ID)
 		writeJSON(w, 200, siteResponse(site))
 	})
-	mux.HandleFunc("GET /v0/croptop/sites/{id}/key", func(w http.ResponseWriter, r *http.Request) {
+	handleConsole(mux, "GET /v0/croptop/sites/{id}/key", func(w http.ResponseWriter, r *http.Request) {
 		site, ok := s.site(w, r)
 		if !ok {
 			return
@@ -237,10 +237,11 @@ func (s *Server) routesCroptop(mux *http.ServeMux) {
 			writeErr(w, 404, errors.New("no key for this site on this machine"))
 			return
 		}
+		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Type", "application/x-pem-file")
 		w.Write(pem)
 	})
-	mux.HandleFunc("POST /v0/croptop/sites/{id}/key", func(w http.ResponseWriter, r *http.Request) {
+	handleConsole(mux, "POST /v0/croptop/sites/{id}/key", func(w http.ResponseWriter, r *http.Request) {
 		site, ok := s.site(w, r)
 		if !ok {
 			return
@@ -262,7 +263,7 @@ func (s *Server) routesCroptop(mux *http.ServeMux) {
 		}
 		writeJSON(w, 200, map[string]string{"ipns": site.IPNS})
 	})
-	mux.HandleFunc("POST /v0/croptop/adopt", func(w http.ResponseWriter, r *http.Request) {
+	handleConsole(mux, "POST /v0/croptop/adopt", func(w http.ResponseWriter, r *http.Request) {
 		var in struct{ Name, PEM string }
 		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 			writeErr(w, 400, err)
@@ -280,7 +281,7 @@ func (s *Server) routesCroptop(mux *http.ServeMux) {
 		s.Pub.Render.Render(ctx, id)
 		writeJSON(w, 200, map[string]string{"id": id})
 	})
-	mux.HandleFunc("POST /v0/croptop/sites/{id}/sync", func(w http.ResponseWriter, r *http.Request) {
+	handleConsole(mux, "POST /v0/croptop/sites/{id}/sync", func(w http.ResponseWriter, r *http.Request) {
 		site, ok := s.site(w, r)
 		if !ok {
 			return
@@ -296,7 +297,7 @@ func (s *Server) routesCroptop(mux *http.ServeMux) {
 		}
 		writeJSON(w, 200, res)
 	})
-	mux.HandleFunc("POST /v0/croptop/sites/{id}/publish", func(w http.ResponseWriter, r *http.Request) {
+	handleConsole(mux, "POST /v0/croptop/sites/{id}/publish", func(w http.ResponseWriter, r *http.Request) {
 		s.publishSite(w, r, r.URL.Query().Get("force") == "true")
 	})
 	mux.HandleFunc("GET /v0/croptop/sites/{id}/url", func(w http.ResponseWriter, r *http.Request) {

@@ -30,7 +30,7 @@ func (s *Server) routesFollow(mux *http.ServeMux) {
 		}
 		writeJSON(w, 200, list)
 	})
-	mux.HandleFunc("POST /v0/croptop/following", func(w http.ResponseWriter, r *http.Request) {
+	handleConsole(mux, "POST /v0/croptop/following", func(w http.ResponseWriter, r *http.Request) {
 		var in struct{ Name string }
 		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 			writeErr(w, 400, err)
@@ -45,14 +45,14 @@ func (s *Server) routesFollow(mux *http.ServeMux) {
 		}
 		writeJSON(w, 200, e)
 	})
-	mux.HandleFunc("DELETE /v0/croptop/following/{ipns}", func(w http.ResponseWriter, r *http.Request) {
+	handleConsole(mux, "DELETE /v0/croptop/following/{ipns}", func(w http.ResponseWriter, r *http.Request) {
 		if err := s.Follow.Unfollow(r.PathValue("ipns")); err != nil {
 			writeErr(w, 404, err)
 			return
 		}
 		writeJSON(w, 200, map[string]string{"unfollowed": r.PathValue("ipns")})
 	})
-	mux.HandleFunc("POST /v0/croptop/following/{ipns}/refresh", func(w http.ResponseWriter, r *http.Request) {
+	handleConsole(mux, "POST /v0/croptop/following/{ipns}/refresh", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 		defer cancel()
 		changed, err := s.Follow.Refresh(ctx, r.PathValue("ipns"))

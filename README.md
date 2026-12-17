@@ -264,8 +264,10 @@ croptop version
 ## API
 
 The console speaks Planet's REST API at `/v0` (see Planet's
-`Technotes/API.md`), so Planet's `pn` CLI and other clients work. The
-console's own routes live under `/v0/croptop/`.
+`Technotes/API.md`). Native Planet clients such as `pn` can still read and
+POST without a custom header. DELETE requires `X-Croptop-Console: 1`.
+Send that header for browser writes, key export and writes under
+`/v0/croptop/`. Shop and phone routes use their own headers.
 
 Selling a site's posts into a Juicebox project (pointing its collection
 addresses at a project's NFT hook and opening posting) is a recipe in

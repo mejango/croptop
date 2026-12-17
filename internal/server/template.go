@@ -21,7 +21,7 @@ func (s *Server) routesTemplate(mux *http.ServeMux) {
 		}
 		writeJSON(w, 200, list)
 	})
-	mux.HandleFunc("POST /v0/croptop/templates", func(w http.ResponseWriter, r *http.Request) {
+	handleConsole(mux, "POST /v0/croptop/templates", func(w http.ResponseWriter, r *http.Request) {
 		var in struct{ Name string }
 		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 			writeErr(w, 400, err)
@@ -59,7 +59,7 @@ func (s *Server) routesTemplate(mux *http.ServeMux) {
 		}
 		writeJSON(w, 200, map[string]any{"choice": tpl.ChoiceOf(site), "source": source, "files": files, "editable": editable})
 	})
-	mux.HandleFunc("PUT /v0/croptop/sites/{id}/template", func(w http.ResponseWriter, r *http.Request) {
+	handleConsole(mux, "PUT /v0/croptop/sites/{id}/template", func(w http.ResponseWriter, r *http.Request) {
 		site, ok := s.site(w, r)
 		if !ok {
 			return
@@ -76,7 +76,7 @@ func (s *Server) routesTemplate(mux *http.ServeMux) {
 		s.render(r.Context(), site.ID)
 		writeJSON(w, 200, map[string]string{"cid": in.CID})
 	})
-	mux.HandleFunc("POST /v0/croptop/sites/{id}/template/fork", func(w http.ResponseWriter, r *http.Request) {
+	handleConsole(mux, "POST /v0/croptop/sites/{id}/template/fork", func(w http.ResponseWriter, r *http.Request) {
 		site, ok := s.site(w, r)
 		if !ok {
 			return
@@ -87,7 +87,7 @@ func (s *Server) routesTemplate(mux *http.ServeMux) {
 		}
 		writeJSON(w, 200, map[string]bool{"forked": true})
 	})
-	mux.HandleFunc("POST /v0/croptop/sites/{id}/template/reset", func(w http.ResponseWriter, r *http.Request) {
+	handleConsole(mux, "POST /v0/croptop/sites/{id}/template/reset", func(w http.ResponseWriter, r *http.Request) {
 		site, ok := s.site(w, r)
 		if !ok {
 			return
@@ -112,7 +112,7 @@ func (s *Server) routesTemplate(mux *http.ServeMux) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Write(b)
 	})
-	mux.HandleFunc("PUT /v0/croptop/sites/{id}/template/file", func(w http.ResponseWriter, r *http.Request) {
+	handleConsole(mux, "PUT /v0/croptop/sites/{id}/template/file", func(w http.ResponseWriter, r *http.Request) {
 		site, ok := s.site(w, r)
 		if !ok {
 			return
@@ -143,7 +143,7 @@ func (s *Server) routesTemplate(mux *http.ServeMux) {
 		}
 		writeJSON(w, 200, st)
 	})
-	mux.HandleFunc("POST /v0/croptop/sites/{id}/template/upstream/take", func(w http.ResponseWriter, r *http.Request) {
+	handleConsole(mux, "POST /v0/croptop/sites/{id}/template/upstream/take", func(w http.ResponseWriter, r *http.Request) {
 		site, ok := s.site(w, r)
 		if !ok {
 			return

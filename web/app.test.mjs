@@ -33,6 +33,8 @@ test('Storage requires saved opt-in and preserves settings across tabs and P2P s
       page.setDefaultTimeout(10000);
       await page.route('**/v0/**', async route => {
         const request = route.request(), path = new URL(request.url()).pathname;
+        if (request.method() !== 'GET' || path.endsWith('/key')) assert.equal(request.headers()['x-croptop-console'], '1');
+        if (path === `/v0/croptop/sites/${id}/key`) return route.fulfill({body: 'fixture key'});
         let result;
         if (request.method() !== 'GET') mutations.push({method: request.method(), path, body: request.postDataJSON()});
         if (path === '/v0/croptop/status') result = {version: 'test', ipfs: {running: true, peers: 1}};
@@ -84,6 +86,14 @@ test('Storage requires saved opt-in and preserves settings across tabs and P2P s
       await tab('Money').click();
       await page.locator('[name="ts:collectionCategory"]').fill('2');
       await tab('Advanced').click();
+      await page.getByRole('button', {name: 'Show key'}).click();
+      await page.locator('textarea.pem').waitFor();
+      assert.equal(await page.locator('textarea.pem').inputValue(), 'fixture key');
+      const downloaded = page.waitForEvent('download');
+      await page.getByRole('button', {name: 'Download', exact: true}).click();
+      const download = await downloaded;
+      assert.equal(download.suggestedFilename(), 'Legacy site.pem');
+      assert.equal(await readFile(await download.path(), 'utf8'), 'fixture key');
       await page.locator('[name=customCodeHead]').fill('<meta name="example" content="kept">');
       await page.getByRole('button', {name: 'Save settings', exact: true}).click();
       await page.getByRole('heading', {name: 'Legacy site', exact: true}).waitFor();

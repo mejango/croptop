@@ -67,6 +67,7 @@ func multipartBody(t *testing.T, fields map[string]string, files map[string][]by
 func do(t *testing.T, method, url string, body io.Reader, ctype string) (int, map[string]any) {
 	t.Helper()
 	req, _ := http.NewRequest(method, url, body)
+	req.Header.Set(ConsoleHeader, "1")
 	if ctype != "" {
 		req.Header.Set("Content-Type", ctype)
 	}

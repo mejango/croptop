@@ -193,6 +193,7 @@ final class API {
     // Blocking, for applicationWillTerminate.
     func quitSync() {
         var r = URLRequest(url: url("/v0/croptop/quit"))
+        r.setValue("1", forHTTPHeaderField: "X-Croptop-Console")
         r.httpMethod = "POST"
         r.timeoutInterval = 3
         let done = DispatchSemaphore(value: 0)
@@ -202,6 +203,7 @@ final class API {
 
     private func send(_ method: String, _ path: String, json: Any? = nil, form: Multipart? = nil, timeout: TimeInterval = 30) async throws -> Data {
         var r = URLRequest(url: url(path))
+        r.setValue("1", forHTTPHeaderField: "X-Croptop-Console")
         r.httpMethod = method
         r.timeoutInterval = timeout
         if let json = json {
@@ -323,6 +325,7 @@ final class API {
     func deleteSite(_ id: String) async throws { _ = try await send("DELETE", "/v0/planets/my/\(id)") }
     func renderMarkdown(_ content: String) async throws -> String {
         var request = URLRequest(url: url("/v0/croptop/markdown"))
+        request.setValue("1", forHTTPHeaderField: "X-Croptop-Console")
         request.httpMethod = "POST"
         request.httpBody = Data(content.utf8)
         request.setValue("text/plain; charset=utf-8", forHTTPHeaderField: "Content-Type")

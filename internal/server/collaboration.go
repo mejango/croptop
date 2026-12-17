@@ -57,7 +57,7 @@ func (s *Server) routesCollaboration(mux *http.ServeMux) {
 		}
 		writeJSON(w, 200, st)
 	})
-	mux.HandleFunc("POST "+base+"/sources", func(w http.ResponseWriter, r *http.Request) {
+	handleConsole(mux, "POST "+base+"/sources", func(w http.ResponseWriter, r *http.Request) {
 		site, ok := s.site(w, r)
 		if !ok {
 			return
@@ -85,7 +85,7 @@ func (s *Server) routesCollaboration(mux *http.ServeMux) {
 		}
 		writeJSON(w, 200, st)
 	})
-	mux.HandleFunc("POST "+base+"/refresh", func(w http.ResponseWriter, r *http.Request) {
+	handleConsole(mux, "POST "+base+"/refresh", func(w http.ResponseWriter, r *http.Request) {
 		site, ok := s.site(w, r)
 		if !ok {
 			return

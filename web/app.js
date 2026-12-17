@@ -29,8 +29,9 @@
     clearTimeout(toastTimer); toastTimer = setTimeout(() => (t.hidden = true), err ? 8000 : 3000);
   };
 
+  const consoleHeaders = { "X-Croptop-Console": "1" };
   const api = async (method, url, body, isForm) => {
-    const opts = { method, headers: {} };
+    const opts = { method, headers: { ...consoleHeaders } };
     if (body !== undefined) {
       if (isForm) opts.body = body;
       else { opts.body = JSON.stringify(body); opts.headers["Content-Type"] = "application/json"; }
@@ -161,7 +162,7 @@
         fd.set("title", title.value); fd.set("content", inline.join("\n") + "\n\n" + words.value); fd.set("tags", tags.value);
         if (hero) fd.set("heroImage", hero);
         const post = await api("POST", `/v0/planets/my/${sid}/articles`, fd, true);
-        await fetch(`/v0/croptop/quick/${id}`, { method: "DELETE" });
+        await fetch(`/v0/croptop/quick/${id}`, { headers: consoleHeaders, method: "DELETE" });
         if (publish) { toast("Posted. Publishing…"); await api("POST", `/v0/croptop/sites/${sid}/publish`, {}); toast("Published."); }
         else toast("Posted. Publish the site when you're ready.");
         location.hash = `#/site/${sid}/post/${post.id}`;
@@ -173,7 +174,7 @@
       h("label", {}, "Title", title),
       h("label", {}, "Body", words),
       h("label", {}, "Tags", tags),
-      h("div", { class: "row" }, h("button", { class: "btn hot", type: "submit" }, "Post"), h("button", { class: "btn", type: "button", onclick: () => submit(true) }, "Post and publish"), h("a", { class: "btn quiet", href: "#/", onclick: () => fetch(`/v0/croptop/quick/${id}`, { method: "DELETE" }) }, "Discard")));
+      h("div", { class: "row" }, h("button", { class: "btn hot", type: "submit" }, "Post"), h("button", { class: "btn", type: "button", onclick: () => submit(true) }, "Post and publish"), h("a", { class: "btn quiet", href: "#/", onclick: () => fetch(`/v0/croptop/quick/${id}`, { headers: consoleHeaders, method: "DELETE" }) }, "Discard")));
     form.addEventListener("keydown", (e) => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); submit(e.shiftKey); } });
     m.replaceChildren(h("div", { class: "head" }, h("div", {}, h("h1", {}, "Quick post"), h("p", {}, `${group.files.length} file${group.files.length === 1 ? "" : "s"}. Command Enter posts, Command Shift Enter posts and publishes.`))), form);
     title.focus();
@@ -429,7 +430,7 @@
             h("iframe", { class: "post-frame", src: `/${id}/${pid}/?t=${Date.now()}`, sandbox: "allow-scripts allow-same-origin", title: "Post" }));
           return;
         }
-        const r = await fetch("/v0/croptop/markdown", { method: "POST", body: content.value });
+        const r = await fetch("/v0/croptop/markdown", { headers: consoleHeaders, method: "POST", body: content.value });
         preview.innerHTML = await r.text();
         for (const img of preview.querySelectorAll("img")) {
           const src = img.getAttribute("src") || "";
@@ -704,15 +705,27 @@
     setTimeout(refreshShop, 5000);
 
     const keyBox = h("textarea", { class: "pem", readonly: "", hidden: "" });
+    const exportKey = async download => {
+      try {
+        const response = await fetch(`/v0/croptop/sites/${id}/key`, { headers: consoleHeaders });
+        if (!response.ok) throw new Error((await response.json()).error);
+        if (download) {
+          const href = URL.createObjectURL(await response.blob());
+          h("a", { href, download: `${site.name}.pem` }).click();
+          setTimeout(() => URL.revokeObjectURL(href), 1000);
+        } else {
+          keyBox.value = await response.text();
+          keyBox.hidden = false;
+          keyBox.select();
+        }
+      } catch (err) { toast(err.message, true); }
+    };
     const keySection = h("fieldset", {}, h("legend", {}, "Move to another machine"),
       h("p", { style: "margin:0" }, "The key is the only thing IPFS cannot give back to you. Keep a copy somewhere safe. To publish from another computer, install Croptop there, choose Adopt a site, and paste this key with ", h("code", {}, site.ipns), "."),
       h("div", { class: "row" },
-        h("button", { class: "btn", type: "button", onclick: async () => {
-          try { const r = await fetch(`/v0/croptop/sites/${id}/key`); if (!r.ok) throw new Error((await r.json()).error); keyBox.value = await r.text(); keyBox.hidden = false; keyBox.select(); }
-          catch (err) { toast(err.message, true); }
-        }}, "Show key"),
+        h("button", { class: "btn", type: "button", onclick: () => exportKey(false) }, "Show key"),
         h("button", { class: "btn quiet", type: "button", onclick: async () => { if (!keyBox.value) return; await navigator.clipboard.writeText(keyBox.value); toast("Key copied"); } }, "Copy"),
-        h("a", { class: "btn quiet", href: `/v0/croptop/sites/${id}/key`, download: `${site.name}.pem` }, "Download")),
+        h("button", { class: "btn quiet", type: "button", onclick: () => exportKey(true) }, "Download")),
       keyBox,
       h("div", { class: "row" }, h("button", { class: "btn quiet", type: "button", onclick: () => sync(site) }, "Sync from network"), h("span", { class: "help" }, "Posts published from another machine come in by themselves; this pulls them now, then publishes from here.")));
 
@@ -747,7 +760,7 @@
       if (!current) return;
       save.disabled = true; save.textContent = "Saving…";
       try {
-        const r = await fetch(`/v0/croptop/sites/${id}/template/file?path=${encodeURIComponent(current)}`, { method: "PUT", body: editor.value });
+        const r = await fetch(`/v0/croptop/sites/${id}/template/file?path=${encodeURIComponent(current)}`, { headers: consoleHeaders, method: "PUT", body: editor.value });
         if (!r.ok) throw new Error((await r.json()).error);
         toast("Saved and re-rendered"); reload();
       } catch (err) { toast(err.message, true); }

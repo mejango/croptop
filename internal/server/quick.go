@@ -19,7 +19,7 @@ var errNoFiles = errors.New("no files: send them as multipart fields named files
 // into a post.
 func (s *Server) quickRoutes(mux *http.ServeMux) {
 	dir := filepath.Join(s.DataDir, "quick")
-	mux.HandleFunc("POST /v0/croptop/quick", func(w http.ResponseWriter, r *http.Request) {
+	handleConsole(mux, "POST /v0/croptop/quick", func(w http.ResponseWriter, r *http.Request) {
 		if err := r.ParseMultipartForm(512 << 20); err != nil {
 			writeErr(w, 400, err)
 			return
@@ -79,7 +79,7 @@ func (s *Server) quickRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v0/croptop/quick/{id}/{name}", func(w http.ResponseWriter, r *http.Request) {
 		http.ServeFile(w, r, filepath.Join(dir, filepath.Base(r.PathValue("id")), filepath.Base(r.PathValue("name"))))
 	})
-	mux.HandleFunc("DELETE /v0/croptop/quick/{id}", func(w http.ResponseWriter, r *http.Request) {
+	handleConsole(mux, "DELETE /v0/croptop/quick/{id}", func(w http.ResponseWriter, r *http.Request) {
 		os.RemoveAll(filepath.Join(dir, filepath.Base(r.PathValue("id"))))
 		w.WriteHeader(204)
 	})

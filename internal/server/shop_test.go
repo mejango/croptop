@@ -24,7 +24,11 @@ func shopReq(t *testing.T, handler http.Handler, method, path, token string, bod
 	t.Helper()
 	b, _ := json.Marshal(body)
 	req := httptest.NewRequest(method, "http://127.0.0.1:8086"+path, bytes.NewReader(b))
-	req.Header.Set("X-Croptop-Shop", "1")
+	if method == "PATCH" {
+		req.Header.Set(ConsoleHeader, "1")
+	} else {
+		req.Header.Set("X-Croptop-Shop", "1")
+	}
 	req.Header.Set("X-Shop-Token", token)
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, req)

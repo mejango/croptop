@@ -40,7 +40,9 @@ func (a *app) service(sub string) error {
 		// A console started by hand holds the port and the datastore: ask it to leave first.
 		if up(base) {
 			fmt.Println("asking the running console to quit so the service can take over")
-			http.Post(base+"/v0/croptop/quit", "application/json", nil)
+			if resp, err := consolePost(base+"/v0/croptop/quit", "application/json", nil); err == nil {
+				resp.Body.Close()
+			}
 			for i := 0; i < 30 && up(base); i++ {
 				time.Sleep(500 * time.Millisecond)
 			}
