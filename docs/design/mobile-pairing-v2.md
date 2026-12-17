@@ -59,9 +59,9 @@ The [build check](../../scripts/pairing-check/build.sh) pins the source archive 
 | Apple | Swift on macOS matched the fixture ciphertext and shared secret and rejected an invalid encapsulation key. The arm64 iOS binary linked with minimum OS 17.0 and SDK 18.4. No iPhone execution. |
 | WebAssembly | Two clean source builds produced the same pinned 8,979 bytes, 4,412 gzip bytes. No runtime imports. The only exported function was encapsulation. An altered artifact failed the digest check. |
 | Browser | Chromium 153 and WebKit 26.6 reproduced both fixture outputs, rejected malformed keys and produced distinct ciphertexts with fresh browser randomness. The current policy blocked compilation. A dedicated module worker with its own policy succeeded while the main page still blocked compilation. |
-| Exchange | With this module replacing Node's native encapsulation, the independent test receiver passed three fresh exchanges against the Go desktop and relay under the Go race detector. The browser tests exercise encapsulation separately. |
+| Exchange | With this module replacing Node's native encapsulation, the independent test receiver passed three fresh exchanges against the Go desktop and relay under the Go race detector. See the receiver tests below for browser exchanges. |
 
-The browser experiment sets `default-src 'none'; script-src 'wasm-unsafe-eval'` only on a dedicated test worker. Its parent passes the verified module bytes. No Worker route, app CSP or service worker cache has changed. Production integration needs a pinned asset served with the app, an integrity check before compilation, and review of the worker boundary and offline updates. Do not expose the test-only fixed coins option to callers. Test on physical devices and review the actual binaries, platform randomness and secret lifetime before enabling v2.
+The browser experiment sets `default-src 'none'; script-src 'wasm-unsafe-eval'` only on a dedicated test worker. Its parent passes the verified module bytes. The prototype updates the cached pairing.js digest. Worker routes and the deployed policy are unchanged. Production integration needs a pinned asset served with the app, an integrity check before compilation, and review of the worker boundary and offline updates. Do not expose the test-only fixed coins option to callers. Test on physical devices and review the actual binaries, platform randomness and secret lifetime before enabling v2.
 
 ### Repeat the experiment
 
@@ -75,3 +75,20 @@ CROPTOP_TEST_MLKEM_WASM="$out/kem.wasm" go test -race ./internal/server -run '^T
 ```
 
 Confirm the exchange actually ran. Go skips the cross-runtime test without Node. A changed hash requires review of the compiler, source and resulting artifact before updating the pin.
+
+## Opt-in receiver integration
+
+The browser and Swift receivers select v2 only when the test supplies an encapsulation provider. Android uses a separate Kotlin receiver with the existing Bouncy Castle dependency. All shipping entry points still use v1. A failed v2 exchange ends without a v1 retry.
+
+After building the artifacts above, select one receiver per invocation. The browser harness intercepts local assets, checks the Wasm digest in Node and passes the bytes to a short-lived worker. Only pairing requests reach the loopback relay. The Swift executable runs on macOS. See the [Android JVM instructions](../../apps/android/README.md) for the fourth receiver.
+
+```sh
+for engine in chromium webkit; do
+  CROPTOP_TEST_BROWSER="$engine" CROPTOP_TEST_MLKEM_WASM="$out/kem.wasm" \
+    go test -race ./internal/server -run '^TestHybridPairingExchange$' -count=3 -v
+done
+CROPTOP_TEST_SWIFT_RECEIVER="$out/macosx-receiver" \
+  go test -race ./internal/server -run '^TestHybridPairingExchange$' -count=3 -v
+```
+
+Three fresh exchanges per receiver passed with the Go race detector. The desktop rejected a wrong code then accepted the matching code. Swift compared the IPNS name derived from the imported key. Chromium, WebKit and Kotlin compared a SHA-256 digest of the disposable PEM. The browser tests stop before persistent key import. These results cover local interoperability. Physical devices, Android packaging, production asset integrity, version negotiation and independent cryptographic review remain open.

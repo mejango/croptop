@@ -16,14 +16,33 @@ import (
 	"time"
 )
 
-func TestHybridPairingExchange(t *testing.T) {
+func hybridReceiverCommand(t *testing.T, ctx context.Context) *exec.Cmd {
+	t.Helper()
+	for _, env := range []string{"CROPTOP_TEST_SWIFT_RECEIVER", "CROPTOP_TEST_ANDROID_RECEIVER"} {
+		if executable := os.Getenv(env); executable != "" {
+			t.Log("Testing", env)
+			return exec.CommandContext(ctx, executable)
+		}
+	}
+
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("Node WebCrypto unavailable")
 	}
-	if os.Getenv("CROPTOP_TEST_MLKEM_WASM") == "" && exec.Command(node, "-e", "process.exit(typeof globalThis.crypto?.subtle?.encapsulateBits === 'function' ? 0 : 1)").Run() != nil {
+	if os.Getenv("CROPTOP_TEST_BROWSER") == "" && os.Getenv("CROPTOP_TEST_MLKEM_WASM") == "" && exec.Command(node, "-e", "process.exit(typeof globalThis.crypto?.subtle?.encapsulateBits === 'function' ? 0 : 1)").Run() != nil {
 		t.Skip("Node needs ML-KEM WebCrypto support")
 	}
+	if engine := os.Getenv("CROPTOP_TEST_BROWSER"); engine != "" {
+		t.Log("Testing browser", engine)
+		return exec.CommandContext(ctx, node, "../../scripts/pairing-check/receiver.mjs", engine)
+	}
+	return exec.CommandContext(ctx, node, "../../testdata/pairing-v2-receiver.mjs")
+}
+
+func TestHybridPairingExchange(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	cmd := hybridReceiverCommand(t, ctx)
 	s, site, h := phoneTestServer(t)
 	s.hybridPairing = true
 	markPhoneHosted(t, s, site)
@@ -43,9 +62,6 @@ func TestHybridPairingExchange(t *testing.T) {
 		t.Fatal("no pairing offer")
 	}
 	path := "/v0/croptop/sites/" + site.ID + "/phone/" + status.Connection.ID
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, node, "../../testdata/pairing-v2-receiver.mjs")
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -88,7 +104,12 @@ func TestHybridPairingExchange(t *testing.T) {
 	fmt.Fprintln(in, "confirmed")
 	in.Close()
 	pem, err := s.Node.Keystore().ExportPEM(site.ID)
-	if err != nil || !scanner.Scan() || scanner.Text() != fmt.Sprintf("%x", sha256.Sum256(pem)) {
+	expected := fmt.Sprintf("%x", sha256.Sum256(pem))
+	if os.Getenv("CROPTOP_TEST_SWIFT_RECEIVER") != "" {
+		// Swift exposes only the identity derived from the imported key.
+		expected = site.IPNS
+	}
+	if err != nil || !scanner.Scan() || scanner.Text() != expected {
 		t.Fatal("receiver did not restore fixture identity")
 	}
 	if err := cmd.Wait(); err != nil {

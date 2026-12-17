@@ -77,3 +77,57 @@ test('phone receiver erases the capability URL, confirms before consuming, and r
     globalThis.location = previous.location; globalThis.history = previous.history; globalThis.fetch = previous.fetch;
   }
 });
+
+test('hybrid receiver rejects invalid offers, changes and cancellation without falling back', async t => {
+  const vector = JSON.parse(await readFile(new URL('../../testdata/mobile-pairing-v2.json', import.meta.url)));
+  const { id, origin, senderPublicKey, ipns } = vector.info;
+  const capability = 'C'.repeat(43);
+  const previous = { location: globalThis.location, history: globalThis.history, fetch: globalThis.fetch };
+  t.after(() => Object.assign(globalThis, previous));
+  for (const [scenario, expected] of [
+    ['downgrade', ['offer']], ['short key', ['offer']], ['abort', ['offer', 'kem']],
+    ['changed claim', ['offer', 'kem', 'claim']], ['cancel', ['offer', 'kem', 'claim', 'confirm']],
+    ['changed envelope', ['offer', 'kem', 'claim', 'confirm', 'consume']],
+  ]) {
+    const events = [];
+    const controller = new AbortController();
+    globalThis.location = { hash: '#pair=' + id + '.' + capability, origin, pathname: '/', search: '' };
+    globalThis.history = { replaceState() { globalThis.location.hash = ''; } };
+    const offer = { id, origin, senderPublicKey, ipns, state: 'waiting', expiresAt: Math.floor(Date.now()/1000) + 600,
+      v: scenario === 'downgrade' ? 1 : 2, kemPublicKey: scenario === 'short key' ? 'AA==' : vector.kemPublicKey };
+    let claim;
+    globalThis.fetch = async (url, options) => {
+      assert.equal(location.hash, '');
+      assert.equal(options.headers['X-Croptop-Pairing'], capability);
+      if (options.method === 'GET') {
+        events.push('offer');
+        assert.equal(url, origin + '/v0/mobile/pairings/' + id);
+        return Response.json(offer);
+      }
+      const body = JSON.parse(options.body);
+      assert.equal(body.v, 2);
+      if (url.endsWith('/claim')) {
+        events.push('claim');
+        claim = { ...offer, ...body, state: 'claimed' };
+        if (scenario === 'changed claim') claim.expiresAt--;
+        return Response.json(claim);
+      }
+      events.push('consume');
+      assert.deepEqual(body, { v: 2, confirmed: true });
+      return Response.json({ ...claim, state: 'consumed', kemCiphertext: 'AA==' });
+    };
+    const sharedKey = new Uint8Array(bytes(vector.kemSecret));
+    await assert.rejects(receivePairing({
+      signal: controller.signal,
+      encapsulate: async key => {
+        events.push('kem');
+        assert.deepEqual(Buffer.from(key), bytes(vector.kemPublicKey));
+        if (scenario === 'abort') controller.abort();
+        return { sharedKey, ciphertext: bytes(vector.kemCiphertext) };
+      },
+      onConfirm: () => { events.push('confirm'); return scenario !== 'cancel'; },
+    }), /invalid|changed|cancelled|aborted/i);
+    assert.deepEqual(events, expected, scenario);
+    if (events.includes('kem')) assert.ok(sharedKey.every(byte => byte === 0));
+  }
+});

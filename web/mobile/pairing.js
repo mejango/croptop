@@ -8,6 +8,10 @@ export function hasPairingLink() {
 }
 
 export function pairingTranscript(info) {
+  if (info.v === 2) {
+    return encoder.encode(['croptop-pairing-v2', info.origin, info.id, info.ipns, String(info.expiresAt),
+      info.senderPublicKey, info.kemPublicKey, info.receiverPublicKey, info.kemCiphertext].join('\n'));
+  }
   return encoder.encode(['croptop-pairing-v1', info.origin, info.id, info.ipns,
     String(info.expiresAt), info.senderPublicKey, info.receiverPublicKey].join('\n'));
 }
@@ -32,18 +36,16 @@ async function expandPairingKeys(secret, transcript, version) {
 
 // onConfirm({code,ipns,origin,expiresAt}) must resolve true only after the person
 // confirms the destination and matching code. No key import happens before it.
-export async function receivePairing({ onStatus = () => {}, onConfirm, signal } = {}) {
+export async function receivePairing({ onStatus = () => {}, onConfirm, signal, encapsulate } = {}) {
   if (!hasPairingLink()) throw new Error('Open a new Connect phone link from your computer.');
   const [id, capability] = location.hash.slice(6).split('.');
   history.replaceState(null, '', location.pathname + location.search);
   if (typeof onConfirm !== 'function') throw new Error('Connection confirmation is required.');
   const origin = location.origin;
   if (!isTrustedPairingOrigin(origin)) throw new Error('Open Croptop using HTTPS.');
-  const keys = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']);
-  const receiverPublicKey = encode64(await crypto.subtle.exportKey('raw', keys.publicKey));
   const request = async (action, body) => {
-    const response = await fetch(`${origin}/v0/mobile/pairings/${id}/${action}`, {
-      method: 'POST', credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer', redirect: 'error', signal,
+    const response = await fetch(`${origin}/v0/mobile/pairings/${id}${action ? '/' + action : ''}`, {
+      method: action ? 'POST' : 'GET', credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer', redirect: 'error', signal,
       headers: { 'Content-Type': 'application/json', 'X-Croptop-Pairing': capability },
       body: JSON.stringify(body),
     });
@@ -56,9 +58,11 @@ export async function receivePairing({ onStatus = () => {}, onConfirm, signal } 
     return data;
   };
   onStatus('Connecting securely…');
-  const info = await request('claim', { receiverPublicKey });
-  validatePairingInfo(info, { origin, id, receiverPublicKey });
-  const { key, code } = await derivePairingKeys(keys.privateKey, info);
+  // Only a locally supplied provider selects v2. Never retry with v1.
+  const { info, key, code } = encapsulate === undefined
+    ? await claimClassic(request, origin, id)
+    : await claimHybrid(request, origin, id, encapsulate, signal);
+  signal?.throwIfAborted();
   const confirmed = await onConfirm({ code, ipns: info.ipns, origin, expiresAt: info.expiresAt });
   if (!confirmed) throw new Error('Connection cancelled. Start a new link to try again.');
   onStatus('Confirm the matching code on your computer.');
@@ -66,7 +70,7 @@ export async function receivePairing({ onStatus = () => {}, onConfirm, signal } 
     signal?.throwIfAborted();
     let envelope;
     try {
-      envelope = await request('consume', { confirmed: true });
+      envelope = await request('consume', { v: info.v, confirmed: true });
     } catch (error) {
       if (error.code !== 'pairing_pending') throw error;
       await new Promise((resolve, reject) => {
@@ -77,14 +81,17 @@ export async function receivePairing({ onStatus = () => {}, onConfirm, signal } 
       });
       continue;
     }
-    validatePairingInfo(envelope, { origin, id, receiverPublicKey });
+    validatePairingInfo(envelope, info);
+    if (envelope.senderPublicKey !== info.senderPublicKey) throw new Error('Connection details changed.');
+    if (info.v === 2 && (envelope.state !== 'consumed' || envelope.kemPublicKey !== info.kemPublicKey ||
+        envelope.kemCiphertext !== info.kemCiphertext)) throw new Error('Invalid hybrid envelope.');
     if (encode64(pairingTranscript(envelope)) !== encode64(pairingTranscript(info))) {
       throw new Error('Connection details changed. Start a new link.');
     }
-    const nonce = decode64(envelope.nonce);
-    if (nonce.length !== 12) throw new Error('Invalid encrypted connection.');
+    const nonce = canonicalBytes(envelope.nonce, 12);
+    const ciphertext = canonicalBytes(envelope.ciphertext, 17, 2048);
     const plaintext = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: nonce,
-      additionalData: pairingTranscript(info), tagLength: 128 }, key, decode64(envelope.ciphertext));
+      additionalData: pairingTranscript(info), tagLength: 128 }, key, ciphertext);
     const value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(plaintext));
     if (value.version !== 1 || value.origin !== origin || value.ipns !== info.ipns ||
         typeof value.pem !== 'string' || value.pem.length > 1024 || typeof value.name !== 'string') {
@@ -97,6 +104,59 @@ export async function receivePairing({ onStatus = () => {}, onConfirm, signal } 
   throw new Error('The connection expired. Start a new Connect phone link.');
 }
 
+async function claimClassic(request, origin, id) {
+  const keys = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']);
+  const receiverPublicKey = encode64(await crypto.subtle.exportKey('raw', keys.publicKey));
+  const info = await request('claim', { receiverPublicKey });
+  validatePairingInfo(info, { origin, id, receiverPublicKey });
+  canonicalBytes(info.senderPublicKey, 65);
+  return { info, ...await derivePairingKeys(keys.privateKey, info) };
+}
+
+function canonicalBytes(text, min, max = min) {
+  if (typeof text === 'string' && text.length <= Math.ceil(max / 3) * 4) {
+    const bytes = decode64(text);
+    if (bytes.length >= min && bytes.length <= max && encode64(bytes) === text) return bytes;
+  }
+  throw new Error('Invalid pairing data.');
+}
+
+async function claimHybrid(request, origin, id, encapsulate, signal) {
+  const offer = await request();
+  validatePairingInfo(offer, { origin, id, v: 2 });
+  if (offer.state !== 'waiting' || offer.kemCiphertext !== undefined ||
+      offer.nonce !== undefined || offer.ciphertext !== undefined) throw new Error('Invalid hybrid offer.');
+  const sender = canonicalBytes(offer.senderPublicKey, 32);
+  const kem = canonicalBytes(offer.kemPublicKey, 1184);
+  const keys = await crypto.subtle.generateKey('X25519', false, ['deriveBits']);
+  const peer = await crypto.subtle.importKey('raw', sender, 'X25519', false, []);
+  const receiverPublicKey = encode64(await crypto.subtle.exportKey('raw', keys.publicKey));
+  signal?.throwIfAborted();
+  const { ciphertext, sharedKey } = await encapsulate(kem, signal);
+  const secret = new Uint8Array(64);
+  try {
+    signal?.throwIfAborted();
+    if (!(ciphertext instanceof Uint8Array) || ciphertext.length !== 1088 ||
+        !(sharedKey instanceof Uint8Array) || sharedKey.length !== 32) throw new Error('Invalid ML-KEM output.');
+    const classic = new Uint8Array(await crypto.subtle.deriveBits({ name: 'X25519', public: peer }, keys.privateKey, 256));
+    secret.set(classic);
+    classic.fill(0);
+    secret.set(sharedKey, 32);
+    const claim = { v: 2, receiverPublicKey, kemCiphertext: encode64(ciphertext) };
+    const info = await request('claim', claim);
+    validatePairingInfo(info, { origin, id, ...claim });
+    if (info.state !== 'claimed' || info.ipns !== offer.ipns || info.expiresAt !== offer.expiresAt ||
+        info.senderPublicKey !== offer.senderPublicKey || info.kemPublicKey !== offer.kemPublicKey ||
+        info.kemCiphertext !== claim.kemCiphertext || info.nonce !== undefined || info.ciphertext !== undefined) {
+      throw new Error('Hybrid connection details changed.');
+    }
+    return { info, ...await expandPairingKeys(secret, pairingTranscript(info), 'v2') };
+  } finally {
+    secret.fill(0);
+    if (sharedKey instanceof Uint8Array) sharedKey.fill(0);
+  }
+}
+
 function isTrustedPairingOrigin(origin) {
   const url = new URL(origin);
   return url.protocol === 'https:' || (url.protocol === 'http:' &&
@@ -105,10 +165,10 @@ function isTrustedPairingOrigin(origin) {
 
 function validatePairingInfo(info, expected) {
   const now = Math.floor(Date.now() / 1000);
-  if (info.origin !== expected.origin || info.id !== expected.id ||
+  if (typeof info.ipns !== 'string' || info.ipns.length > 128 ||
+      info.v !== expected.v || info.origin !== expected.origin || info.id !== expected.id ||
       info.receiverPublicKey !== expected.receiverPublicKey || !/^k51[a-z0-9]+$/.test(info.ipns) ||
-      !Number.isSafeInteger(info.expiresAt) || info.expiresAt <= now || info.expiresAt > now + 660 ||
-      decode64(info.senderPublicKey).length !== 65) {
+      !Number.isSafeInteger(info.expiresAt) || info.expiresAt <= now || info.expiresAt > now + 660) {
     throw new Error('This connection link is invalid or expired.');
   }
 }
