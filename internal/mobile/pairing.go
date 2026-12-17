@@ -274,12 +274,16 @@ func PairingSecrets(private *ecdh.PrivateKey, peer string, info PairingInfo) ([]
 	if err != nil {
 		return nil, "", err
 	}
-	salt := sha256.Sum256(PairingTranscript(info))
-	key, err := hkdf.Key(sha256.New, secret, salt[:], "croptop-pairing-key-v1", 32)
+	return derivePairing(secret, PairingTranscript(info), "v1")
+}
+
+func derivePairing(secret, transcript []byte, version string) ([]byte, string, error) {
+	salt := sha256.Sum256(transcript)
+	key, err := hkdf.Key(sha256.New, secret, salt[:], "croptop-pairing-key-"+version, 32)
 	if err != nil {
 		return nil, "", err
 	}
-	code, err := hkdf.Key(sha256.New, secret, salt[:], "croptop-pairing-code-v1", 4)
+	code, err := hkdf.Key(sha256.New, secret, salt[:], "croptop-pairing-code-"+version, 4)
 	if err != nil {
 		return nil, "", err
 	}
@@ -291,6 +295,10 @@ func EncryptPairing(private *ecdh.PrivateKey, info PairingInfo, plaintext []byte
 	if err != nil {
 		return "", "", err
 	}
+	return sealPairing(key, PairingTranscript(info), plaintext)
+}
+
+func sealPairing(key, transcript, plaintext []byte) (nonce, ciphertext string, err error) {
 	block, err := aes.NewCipher(key)
 	if err != nil {
 		return "", "", err
@@ -303,6 +311,6 @@ func EncryptPairing(private *ecdh.PrivateKey, info PairingInfo, plaintext []byte
 	if _, err = rand.Read(n); err != nil {
 		return "", "", err
 	}
-	encrypted := aead.Seal(nil, n, plaintext, PairingTranscript(info))
+	encrypted := aead.Seal(nil, n, plaintext, transcript)
 	return base64.StdEncoding.EncodeToString(n), base64.StdEncoding.EncodeToString(encrypted), nil
 }
