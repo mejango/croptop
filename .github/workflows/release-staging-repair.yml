@@ -38,7 +38,9 @@ jobs:
       - uses: goreleaser/goreleaser-action@v6
         with:
           version: "v2.18.3"
-          args: release --clean --skip=publish
+          args: release --clean --skip=publish --skip=changelog
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Verify and retain all packages
         run: |
           cd dist
