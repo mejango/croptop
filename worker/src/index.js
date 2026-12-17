@@ -5,8 +5,7 @@ import { publicKeyOf, verify, base36Decode, verifyRequest, verifyMove, compatibl
 // that sites push to on publish, and a registry of free names. No IPFS node:
 // pushed sites live in R2, everything else is fetched from a public gateway.
 
-import installSh from "../../scripts/install.sh";
-import installPs1 from "../../scripts/install.ps1";
+import { installer } from "./installer.js";
 import agentsMd from "../../docs/agents.md";
 import { mobileOriginConfig, serveMobile } from "./mobile.js";
 
@@ -70,8 +69,7 @@ async function serveBare(request, url, env, ctx) {
     if (rest.length === 0) return Response.redirect(url.origin + p + "/", 301);
     return serveFromR2(request, env, cid, "/" + rest.join("/"), "/ipfs/" + cid, false);
   }
-  if (p === "/install.sh") return new Response(installSh, { headers: { "content-type": "text/x-shellscript; charset=utf-8", "cache-control": "public, max-age=300" } });
-  if (p === "/install.ps1") return new Response(installPs1, { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=300" } });
+  if (p === "/install.sh" || p === "/install.ps1") return installer(p);
   if (p === "/agents.md" || p === "/agents" || p === "/agents/") return new Response(agentsMd, { headers: { "content-type": "text/markdown; charset=utf-8", "cache-control": "public, max-age=300" } });
   if (p === "/install" || p === "/download") return Response.redirect("https://github.com/" + "mejango/croptop/releases/latest", 302);
   if (p === "/directory" || (p === "/" && !env.ROOT)) return directory(env);

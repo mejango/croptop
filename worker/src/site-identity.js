@@ -53,7 +53,7 @@ async function verify(ipns, message, sigB64) {
     return true;
   } catch { return false; }
 }
-export { publicKeyOf, verify, base36Decode, concat, same, utf8, checkEd };
+export { publicKeyOf, verify, base36Decode, concat, same, utf8, checkEd, unpack, prefixed, checkPQ };
 
 // Both envelopes and bodies have short, fixed maps with consecutive integer
 // keys. Read fields in canonical order. No tags, floats or indefinite lengths.

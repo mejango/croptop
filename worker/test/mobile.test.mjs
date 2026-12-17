@@ -343,9 +343,9 @@ test("network failures and bounded timeouts do not log or expose private credent
 });
 
 test("the app subdomain hook does not change bare-domain utility routes", async (t) => {
-  t.mock.method(globalThis, "fetch", () => assert.fail("installer is local"));
+  const fetch = t.mock.method(globalThis, "fetch", () => new Response(null, { status: 503 }));
   const result = await worker.fetch(new Request("https://crop.test/install.sh"), environment(), {});
-  assert.equal(result.status, 200);
-  assert.equal(result.headers.get("content-type"), "text/x-shellscript; charset=utf-8");
-  assert.match(await result.text(), /croptop/);
+  assert.equal(result.status, 503);
+  assert.equal(fetch.mock.calls[0].arguments[0], "https://api.github.com/repos/mejango/croptop/releases/latest");
+  assert.equal(await result.text(), "Release verification failed");
 });
