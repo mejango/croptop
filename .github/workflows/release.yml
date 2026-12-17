@@ -55,11 +55,37 @@ jobs:
           path: dist/homebrew/Formula/croptop.rb
           if-no-files-found: error
 
-  windows-installer:
+  staging-approval:
     needs: goreleaser
+    runs-on: ubuntu-latest
+    timeout-minutes: 32
+    steps:
+      - uses: actions/checkout@v4
+      - name: Wait for the operator to sign the CLI checksum inventory
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          for attempt in {1..60}; do
+            draft=$(python3 installer/release_guard.py "$GITHUB_REF_NAME" --commit "$GITHUB_SHA" --json)
+            if jq -e '[.assets[] | select(.state=="uploaded") | .name] | contains(["windows-inputs.json","windows-inputs.json.sig"])' <<<"$draft" >/dev/null; then
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "Sign the CLI checksums locally and rerun the failed jobs." >&2
+          exit 1
+
+  windows-installer:
+    needs: staging-approval
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27"
+      - name: Check Windows install pins before packaging
+        shell: pwsh
+        run: ./installer/test-install.ps1
       - name: Build croptop-setup into the draft
         shell: pwsh
         env:
@@ -73,5 +99,5 @@ jobs:
       - name: Require local signed Mac artifacts before manual promotion
         run: |
           echo 'CLI/Linux/Windows assets are staged in a private draft.' >> "$GITHUB_STEP_SUMMARY"
-          echo 'The release operator must build/sign/notarize Mac from this exact tag, verify the signed appcast, and upload all Mac artifacts and checksums into the draft.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'The release operator must build/sign/notarize Mac from this exact tag, verify the signed appcast, and upload all Mac artifacts, checksums and the final dual-signed manifest into the draft.' >> "$GITHUB_STEP_SUMMARY"
           echo 'No unsigned Mac fallback, appcast publication, latest promotion, or Homebrew update runs here. Follow docs/signing.md before publishing the complete release.' >> "$GITHUB_STEP_SUMMARY"

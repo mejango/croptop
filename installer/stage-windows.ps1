@@ -40,6 +40,18 @@ try {
   gh release download $Tag --repo $Repo --pattern checksums.txt --dir in
   if ($LASTEXITCODE -ne 0) { throw "Cannot download the staged checksum manifest" }
   Assert-FileDigest "in/checksums.txt" $manifestAsset.digest
+  # The operator signs the CLI checksum inventory outside CI. Verify it
+  # with the pinned source before extracting either Windows archive.
+  $approval = @()
+  foreach ($name in @("windows-inputs.json", "windows-inputs.json.sig")) {
+    $asset = Get-UniqueAsset $release $name
+    gh release download $Tag --repo $Repo --pattern $name --dir in
+    if ($LASTEXITCODE -ne 0) { throw "Cannot retrieve $name" }
+    Assert-FileDigest "in/$name" $asset.digest
+    $approval += $asset
+  }
+  go run ./cmd/release-verify stage $Tag $Commit in
+  if ($LASTEXITCODE -ne 0) { throw "Release operator approval failed" }
   $checksums = @{}
   foreach ($line in Get-Content "in/checksums.txt") {
     $parsed = $line -match '^([0-9a-f]{64})\s+([^\s]+)$'
@@ -48,7 +60,7 @@ try {
     }
     $checksums[$Matches[2]] = "sha256:$($Matches[1])"
   }
-  $originalAssets = @($manifestAsset)
+  $originalAssets = @($manifestAsset) + $approval
   foreach ($name in $checksums.Keys) {
     $asset = Get-UniqueAsset $release $name
     if ($asset.digest -ne $checksums[$name]) { throw "Manifest and GitHub asset digest differ: $name" }
