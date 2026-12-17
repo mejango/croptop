@@ -34,12 +34,24 @@ struct TagChip: View {
     }
 }
 
+enum EditorTags {
+    static func list(_ tags: String) -> [String] {
+        tags.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+    }
+
+    static func adding(_ input: String, to tags: String) -> String {
+        var values = list(tags)
+        for tag in list(input) where !values.contains(tag) { values.append(tag) }
+        return values.joined(separator: ", ")
+    }
+}
+
 struct TagSelector: View {
     @Binding var tags: String
     var choices: [String: String]
     @State private var newTag = ""
 
-    private var selected: [String] { tags.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty } }
+    private var selected: [String] { EditorTags.list(tags) }
     private var allTags: [String] { Array(Set(choices.keys).union(selected)).sorted { label($0).localizedStandardCompare(label($1)) == .orderedAscending } }
     private func label(_ tag: String) -> String { choices[tag].flatMap { $0.isEmpty ? nil : $0 } ?? tag }
 
@@ -65,12 +77,7 @@ struct TagSelector: View {
         tags = values.joined(separator: ", ")
     }
     private func addTag() {
-        var values = selected
-        for value in newTag.split(separator: ",") {
-            let tag = value.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !tag.isEmpty && !values.contains(tag) { values.append(tag) }
-        }
-        tags = values.joined(separator: ", ")
+        tags = EditorTags.adding(newTag, to: tags)
         newTag = ""
     }
 }
