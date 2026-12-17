@@ -42,6 +42,10 @@ func TestEncryptedKeyBackup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	adoption, err := adoptionKey(path, func(string) ([]byte, error) { return []byte(pass), nil })
+	if err != nil || !bytes.Equal(adoption, original) {
+		t.Fatalf("encrypted adoption lost site keys: %v", err)
+	}
 	binding, err := ks.StoredBinding(site.ID)
 	if err != nil {
 		t.Fatal(err)

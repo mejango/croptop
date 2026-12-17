@@ -1,6 +1,7 @@
 package publish
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,11 +23,36 @@ func TestImportPlanet(t *testing.T) {
 	os.WriteFile(filepath.Join(pubPost, "Screenshot 2025-11-01 at 01.28.05.png"), []byte("png"), 0o644)
 	os.WriteFile(filepath.Join(pubPost, "nft.json.cid.txt"), []byte("QmKEEP"), 0o644)
 	srcKS := &ipfs.Keystore{Dir: filepath.Join(container, "Library", "Application Support", "ipfs", "keystore")}
-	wantName, _ := srcKS.Generate(fixtureID)
+	wantName, err := srcKS.Generate(fixtureID)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	root := t.TempDir()
 	st := &store.Store{Root: root}
 	ks := &ipfs.Keystore{Dir: filepath.Join(root, "ipfs", "keystore")}
+	if _, err := ImportPlanet(st, ks, container, false, nil); err == nil || ks.Has(fixtureID) {
+		t.Fatal("imported a mismatched Planet key")
+	}
+	if _, err := os.Stat(st.SiteDir(fixtureID)); !os.IsNotExist(err) {
+		t.Fatal("mismatch left a partial site")
+	}
+	fixture, err := os.ReadFile(filepath.Join(my, "planet.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var source store.Site
+	if err := json.Unmarshal(fixture, &source); err != nil {
+		t.Fatal(err)
+	}
+	source.IPNS = wantName
+	fixture, err = json.Marshal(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(my, "planet.json"), fixture, 0600); err != nil {
+		t.Fatal(err)
+	}
 	var logs []string
 	ids, err := ImportPlanet(st, ks, container, false, func(s string) { logs = append(logs, s) })
 	if err != nil || len(ids) != 1 {
@@ -43,6 +69,9 @@ func TestImportPlanet(t *testing.T) {
 	}
 	if name, _ := ks.Name(fixtureID); name != wantName {
 		t.Fatalf("key not imported: %s vs %s", name, wantName)
+	}
+	if binding, err := ks.StoredBinding(fixtureID); err != nil || len(binding) == 0 {
+		t.Fatalf("missing upgraded Planet identity: %v", err)
 	}
 	// A second import without --force merges posts the app wrote since, and leaves the rest alone.
 	newPost := filepath.Join(container, "Documents", "Planet", "My", fixtureID, "Articles", "NEW-POST.json")

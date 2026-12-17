@@ -61,7 +61,12 @@ func ImportPlanet(st *store.Store, ks *ipfs.Keystore, container string, force bo
 		if err != nil && !errors.Is(err, store.ErrNotFound) {
 			return imported, err
 		}
-		site, err := importLibrarySite(st, id, filepath.Join(myDir, id), local)
+		sourceKeys := &ipfs.Keystore{Dir: keyDir}
+		keyName, err := sourceKeys.Name(id)
+		if err != nil && !os.IsNotExist(err) {
+			return imported, err
+		}
+		site, err := importLibrarySite(st, id, filepath.Join(myDir, id), local, keyName)
 		if err != nil {
 			return imported, err
 		}
@@ -107,7 +112,7 @@ func ImportPlanet(st *store.Store, ks *ipfs.Keystore, container string, force bo
 
 // importLibrarySite applies local consent before the imported metadata is
 // visible to a publisher, even if another part of the library fails to copy.
-func importLibrarySite(st *store.Store, id, source string, local *store.Site) (*store.Site, error) {
+func importLibrarySite(st *store.Store, id, source string, local *store.Site, keyName string) (*store.Site, error) {
 	if err := os.MkdirAll(st.Root, 0o755); err != nil {
 		return nil, err
 	}
@@ -123,6 +128,13 @@ func importLibrarySite(st *store.Store, id, source string, local *store.Site) (*
 	site, err := staged.Site(id)
 	if err != nil {
 		return nil, err
+	}
+	if site.ID != id || (keyName != "" && keyName != site.IPNS) || (local != nil && local.IPNS != site.IPNS) {
+		return nil, fmt.Errorf("Planet identity does not match the key or local site for %s", id)
+	}
+	delete(site.Raw, store.PublishedBindingKey)
+	if local != nil && len(local.Raw[store.PublishedBindingKey]) > 0 {
+		site.Raw[store.PublishedBindingKey] = local.Raw[store.PublishedBindingKey]
 	}
 	if err := restoreStorageChoice(site, local); err != nil {
 		return nil, err

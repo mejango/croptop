@@ -39,7 +39,7 @@ const usage = `croptop — publish Croptop sites to IPFS
 
   croptop serve            run the console at http://127.0.0.1:8086 (default)
   croptop import-planet    copy sites and keys from the Croptop Mac app (again: merge newer posts)
-  croptop adopt <name> --key site.pem
+  croptop adopt <name> --key site.age   use an encrypted backup or a PEM
                            take over a published site on this machine
   croptop move <old IPNS> <new IPNS> --backed-up
                            permanently redirect a site after backing up both key pairs
@@ -112,7 +112,7 @@ func run(args []string) error {
 	noOpen := fs.Bool("no-open", false, "do not open the browser")
 	backedUp := fs.Bool("backed-up", false, "confirm both sites have current encrypted key backups and permanently redirect the old site (move)")
 	force := fs.Bool("force", false, "override safety checks")
-	keyFile := fs.String("key", "", "PEM key file (adopt, post)")
+	keyFile := fs.String("key", "", "PEM key file (adopt, post) or encrypted site backup (adopt)")
 	title := fs.String("title", "", "post title (post --key)")
 	content := fs.String("content", "", "post text, markdown (post --key)")
 	tags := fs.String("tags", "", "post tags, comma separated (post --key)")
@@ -355,9 +355,10 @@ func run(args []string) error {
 		return nil
 	case "adopt":
 		if len(rest) < 1 || *keyFile == "" {
-			return fmt.Errorf("usage: croptop adopt <ipns-name-or-ens> --key site.pem")
+			return fmt.Errorf("usage: croptop adopt <ipns-name-or-ens> --key site.age")
 		}
-		pem, err := os.ReadFile(*keyFile)
+		pem, err := adoptionKey(*keyFile, backupPassphrase)
+		defer clear(pem)
 		if err != nil {
 			return err
 		}

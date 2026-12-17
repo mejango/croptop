@@ -80,7 +80,6 @@ func decryptBackup(data []byte, pass string) ([]byte, error) {
 		return nil, err
 	}
 	// Authenticate the entire payload before changing local keys.
-
 	return io.ReadAll(reader)
 }
 
@@ -142,4 +141,18 @@ func (a *app) keyBackupWithPassphrase(site *store.Site, path string, restore boo
 	}
 	complete = true
 	return nil
+}
+
+// Keep the decrypted backup in memory when adopting on a new machine.
+func adoptionKey(path string, prompt func(string) ([]byte, error)) ([]byte, error) {
+	data, err := readKeyFile(path)
+	if err != nil || !bytes.HasPrefix(data, []byte("age-encryption.org/v1\n")) {
+		return data, err
+	}
+	pass, err := prompt("Backup passphrase: ")
+	if err != nil {
+		return nil, err
+	}
+	defer clear(pass)
+	return decryptBackup(data, string(pass))
 }

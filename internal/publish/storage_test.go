@@ -747,6 +747,7 @@ func TestImportPlanetStorageConsentBelongsToTheLocalOwner(t *testing.T) {
 					t.Fatal(err)
 				}
 				local := saveStorage(t, st, fixtureID, tc.mode)
+				local.IPNS = wantName // forced import preserves the same site identity
 				SetHost(local, "https://owner.example")
 				setRaw(local, NameKey, "owner-name")
 				gateway.Set(local, "limo")
