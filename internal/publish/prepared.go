@@ -231,6 +231,10 @@ func validateHeadRecord(ipnsName, c string, sequence uint64, b []byte) error {
 	return nil
 }
 
+func routingPath(name, cid string, sequence uint64) string {
+	return "/routing/v1/ipns/" + url.PathEscape(name) + "?sequence=" + strconv.FormatUint(sequence, 10) + "&cid=" + url.QueryEscape(cid)
+}
+
 // InspectSite verifies the host's current IPNS record and metadata. It does not
 // require hosting to remain enabled, so committed operations can be recovered
 // after an author suspends mobile posting or changes their storage policy.
@@ -253,7 +257,7 @@ func (p *Publisher) inspectSite(ctx context.Context, hostURL, ipnsName string) (
 	}
 	// The query avoids a cached record from the previous head when a host's
 	// routing endpoint caches records but its registry has already advanced.
-	recordURL := hostURL + "/routing/v1/ipns/" + url.PathEscape(ipnsName) + "?sequence=" + strconv.FormatUint(entry.Sequence, 10) + "&cid=" + url.QueryEscape(entry.CID)
+	recordURL := hostURL + routingPath(ipnsName, entry.CID, entry.Sequence)
 	record, status, err := httpGet(ctx, recordURL)
 	if err != nil || status != 200 {
 		return SiteSnapshot{}, nil, fmt.Errorf("cannot verify the host's signed IPNS record (status %d): %v", status, err)
