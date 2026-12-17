@@ -75,11 +75,30 @@ func (s *Server) feed(w http.ResponseWriter, r *http.Request) {
 		limit = n
 	}
 	items := []feedItem{}
+	status, err := s.walkFeed(source, ipns, func(item feedItem, _ map[string]string) {
+		items = append(items, item)
+	})
+	if err != nil {
+		writeErr(w, status, err)
+		return
+	}
+	sort.SliceStable(items, func(i, j int) bool { return items[i].Created > items[j].Created })
+	if offset >= len(items) {
+		items = items[:0]
+	} else {
+		items = items[offset:]
+	}
+	if len(items) > limit {
+		items = items[:limit]
+	}
+	writeJSON(w, 200, items)
+}
+
+func (s *Server) walkFeed(source, ipns string, visit func(feedItem, map[string]string)) (int, error) {
 	if source == "owned" {
 		sites, err := s.Store.Sites()
 		if err != nil {
-			writeErr(w, 500, err)
-			return
+			return 500, err
 		}
 		for _, site := range sites {
 			if site.IsArchived() {
@@ -87,8 +106,7 @@ func (s *Server) feed(w http.ResponseWriter, r *http.Request) {
 			}
 			posts, err := s.Store.Posts(site.ID)
 			if err != nil {
-				writeErr(w, 500, fmt.Errorf("could not read posts from %s: %w", site.Name, err))
-				return
+				return 500, fmt.Errorf("could not read posts from %s: %w", site.Name, err)
 			}
 			for _, post := range posts {
 				if post.ArticleType != 0 {
@@ -98,14 +116,13 @@ func (s *Server) feed(w http.ResponseWriter, r *http.Request) {
 				item.SiteID, item.IPNS, item.Site = site.ID, site.IPNS, site.Name
 				item.Link = "/" + site.ID + "/" + post.ID + "/"
 				item.URL = render.BrowserURL(site, post)
-				items = append(items, item)
+				visit(item, post.Tags)
 			}
 		}
 	} else {
 		entries, err := s.Follow.List()
 		if err != nil {
-			writeErr(w, 500, err)
-			return
+			return 500, err
 		}
 		matched := ipns == ""
 		for _, entry := range entries {
@@ -120,8 +137,7 @@ func (s *Server) feed(w http.ResponseWriter, r *http.Request) {
 			data, err := os.ReadFile(filepath.Join(s.Follow.SiteDir(entry.IPNS), "planet.json"))
 			if err != nil || json.Unmarshal(data, &pub) != nil || pub == nil {
 				if ipns != "" {
-					writeErr(w, 503, errors.New("this site's saved content is unavailable; refresh the site and try again"))
-					return
+					return 503, errors.New("this site's saved content is unavailable; refresh the site and try again")
 				}
 				continue
 			}
@@ -151,22 +167,12 @@ func (s *Server) feed(w http.ResponseWriter, r *http.Request) {
 				item := feedPost(post)
 				item.IPNS, item.Site = entry.IPNS, name
 				item.Link, item.URL = "/f/"+entry.IPNS+"/"+post.ID+"/", base+post.ID+"/"
-				items = append(items, item)
+				visit(item, post.Tags)
 			}
 		}
 		if !matched {
-			writeErr(w, 404, errors.New("this site is not in Following"))
-			return
+			return 404, errors.New("this site is not in Following")
 		}
 	}
-	sort.SliceStable(items, func(i, j int) bool { return items[i].Created > items[j].Created })
-	if offset >= len(items) {
-		items = items[:0]
-	} else {
-		items = items[offset:]
-	}
-	if len(items) > limit {
-		items = items[:limit]
-	}
-	writeJSON(w, 200, items)
+	return 200, nil
 }
