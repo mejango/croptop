@@ -1,3 +1,4 @@
+import { verifyRecord } from "./ipns-pq.js";
 import { resolveENSTarget } from "./ens.js";
 import { publicKeyOf, verify, base36Decode, verifyRequest, verifyMove, compatibleBinding, matchesRecord, sameBindingBody } from "./site-identity.js";
 // crop.top on Cloudflare: a gateway for ENS, IPNS and claimed names, a store
@@ -398,6 +399,31 @@ async function block(env, cid, localOnly) {
   return text("not found", 404);
 }
 
+const maxRecordBytes = 10240;
+
+// The signed five-field profile remains compatible with older publishers.
+// A co-signature must verify against the approved binding, never a key
+// carried by the IPNS record. Do not retry failed extensions as classical.
+async function hostedRecord(encoded, name, head) {
+  if (!encoded || encoded.length > 4 * Math.ceil(maxRecordBytes / 3)) return null;
+  const raw = fromBase64(encoded);
+  if (!raw || !raw.length || raw.length > maxRecordBytes) return null;
+  const record = parseRecord(raw);
+  if (!head?.binding) {
+    // Pre-head KV entries and V1-only records may have no V2 data.
+    if (!record.data) return (!head || record.value !== undefined) ? raw : null;
+    if (record.data[0] !== 0xa5) return null;
+    if (!head?.cid) return raw;
+  }
+  if (record.data?.[0] === 0xa5) {
+    return await matchesRecord(name, head.cid, head.sequence, record) ? raw : null;
+  }
+  try {
+    const update = await verifyRecord(raw, name, fromBase64(head.binding));
+    return update.cid === head.cid && update.sequence === BigInt(head.sequence) ? raw : null;
+  } catch { return null; }
+}
+
 // routing is the IPNS part of the Delegated Routing V1 HTTP API, which
 // delegated-ipfs.dev served until 2026-09-30. Pushed sites answer from the
 // registry; everything else, and every PUT, goes to the node, which keeps
@@ -410,19 +436,19 @@ async function routing(request, env, name) {
   if (get) {
     const e = await entryByKey(env, name);
     if (e && e.record) {
-      const decoded = fromBase64(e.record);
+      const decoded = await hostedRecord(e.record, name, await headOf(env, name));
       if (decoded) return new Response(request.method === "HEAD" ? null : decoded, { headers: raw });
     }
   }
   if (!env.NODE) return text("not found", 404);
   if (!get) {
     const contentLength = Number(request.headers.get("content-length") || 0);
-    if (contentLength > 10240) return text("record too large", 413);
+    if (contentLength > maxRecordBytes) return text("record too large", 413);
   }
   let body;
   if (!get) {
     body = await request.arrayBuffer();
-    if (body.byteLength > 10240) return text("record too large", 413);
+    if (body.byteLength > maxRecordBytes) return text("record too large", 413);
   }
   const r = await fetch(`${env.NODE}/routing/v1/ipns/${name}`, { method: request.method, headers: { ...UA, "content-type": raw["content-type"] }, body, signal: AbortSignal.timeout(35000) }).catch(() => null);
   if (!r) return text("routing unavailable", 502);
@@ -657,9 +683,8 @@ async function push(request, url, env, ctx) {
   const binding = h("Binding"), succession = h("Succession");
   const msg = pushMessage(signingHost(request, url, env), ipns, cid, seq, t);
   if (!await verifyRequest(ipns, "croptop-site-push-v1", msg, h("Sig"), binding, h("Sig-MLDSA"), cur?.binding)) return text("bad signature", 403);
-  if (binding && h("Record")) {
-    const raw = fromBase64(h("Record"));
-    if (!raw || raw.length > 10240 || !await matchesRecord(ipns, cid, seq, parseRecord(raw))) return text("record does not match signed version", 403);
+  if (h("Record") && !await hostedRecord(h("Record"), ipns, { cid, sequence: seq, binding })) {
+    return text("record does not match signed version", 403);
   }
   let move;
   if (succession) {
@@ -820,7 +845,7 @@ async function notifyNode(env, request, cid, signedHost) {
 // ---------- IPNS records: keep them alive from here
 
 async function republish(env, ipns, recordB64, checkMirror = false) {
-  const body = fromBase64(recordB64);
+  const body = await hostedRecord(recordB64, ipns, env.SITES && await headOf(env, ipns));
   if (!body) return;
   const headers = { "content-type": "application/vnd.ipfs.ipns-record" };
   if (checkMirror && env.DOMAIN) headers["X-Croptop-Mirror-Origin"] = env.DOMAIN;

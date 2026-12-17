@@ -845,6 +845,7 @@ test("exact-file and folder carry work correctly", async () => {
 
 import { readFileSync } from "node:fs";
 import { ml_dsa65 } from "@noble/post-quantum/ml-dsa.js";
+import { signRecord } from "../src/ipns-pq.js";
 import { authorization, verifyBinding, verifyMove, verifyRequest } from "../src/site-identity.js";
 
 const vector = JSON.parse(readFileSync(new URL("../../testdata/site-identity-v1.json", import.meta.url)));
@@ -943,20 +944,42 @@ test("bound claims and pushes pin both keys, preserve proofs, forward and redire
   assert.equal((await push(2, "bafyfirst", { record })).status, 403);
   assert.equal((await push(1, "bafyfirst", { record })).status, 200);
   assert.equal((await push(1, "bafyother")).status, 409);
-  assert.equal((await push(2, "bafysecond", { move: succession, omitMove: true })).status, 400);
-  assert.equal((await push(2, "bafysecond", { move: succession })).status, 200);
-  assert.equal((await push(3, "bafythird")).status, 409);
+  const ed = decode(pem.match(/-----BEGIN PRIVATE KEY-----([^-]+)-----END PRIVATE KEY-----/)[1]);
+  const signingKey = await crypto.subtle.importKey("pkcs8", ed, "Ed25519", false, ["sign"]);
+  const cid = blockCID("co-signed version");
+  const bytes = await signRecord({ name, cid, sequence: 2n, validity: "2099-01-01T00:00:00Z" }, signingKey, secretKey, decode(binding));
+  const signed = encode(bytes);
+  assert.equal((await push(2, "bafywrong", { record: signed })).status, 403);
+  assert.equal((await push(3, cid, { record: signed })).status, 403);
+  // A valid outer Ed25519 signature cannot rescue a damaged inner proof.
+  const damaged = Buffer.from(bytes);
+  damaged[damaged.length-1] ^= 1;
+  damaged.set(sign(null, Buffer.concat([Buffer.from("ipns-signature:"), damaged.subarray(69)]), pem), 2);
+  assert.equal((await push(2, cid, { record: encode(damaged) })).status, 403);
+  assert.equal((await push(2, cid, { record: signed })).status, 200);
+  const routing = "/routing/v1/ipns/" + name;
+  assert.equal(encode(await (await call(routing)).arrayBuffer()), signed);
+  await Promise.all(pending);
+  const before = forwarded.length;
+  await republish(env, name, encode(damaged), true);
+  await republish(env, name, record, true);
+  assert.equal(forwarded.length, before, "skip broken or stale registry entries");
+  await republish(env, name, signed, true);
+  assert.equal(forwarded.length, before + 2);
+  assert.equal((await push(3, "bafysecond", { move: succession, omitMove: true })).status, 400);
+  assert.equal((await push(3, "bafysecond", { move: succession })).status, 200);
+  assert.equal((await push(4, "bafythird")).status, 409);
   assert.equal((await claim("grove", time + 2)).status, 409);
   await Promise.all(pending);
   assert.equal(forwarded.at(-1).url, "https://node.test/v0/host/pull");
   assert.equal(forwarded.at(-1).headers["X-Croptop-Binding"], binding);
   assert.ok(forwarded.at(-1).headers["X-Croptop-Sig-MLDSA"]);
   assert.equal(forwarded.at(-1).headers["X-Croptop-Succession"], succession);
-  const mirror = await (await call(key + "?mirror=bafysecond&sequence=2")).json();
+  const mirror = await (await call(key + "?mirror=bafysecond&sequence=3")).json();
   assert.equal(mirror.binding, binding);
   assert.equal(mirror.succession, succession);
   assert.equal(mirror.time, time);
-  assert.ok(await verifyRequest(name, pushDomain, `croptop-push\ncrop.test\n${name}\nbafysecond\n2\n${time}`, mirror.sig, mirror.binding, mirror.sig_mldsa, binding));
+  assert.ok(await verifyRequest(name, pushDomain, `croptop-push\ncrop.test\n${name}\nbafysecond\n3\n${time}`, mirror.sig, mirror.binding, mirror.sig_mldsa, binding));
   const meta = await (await call(key)).json();
   assert.ok(meta.acceptsBinding && meta.bound && meta.movedTo === to);
   for (const [path, expected] of [[key + "/binding", binding], [key + "/succession", succession],
