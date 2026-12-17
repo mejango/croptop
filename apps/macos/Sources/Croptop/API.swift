@@ -135,9 +135,11 @@ struct Following: Codable, Identifiable, Hashable {
     var title: String?
     var error: String?
     var id: String { ipns }
-    var label: String { (title?.isEmpty == false ? title! : name) }
+    var movedTo: String?
+    var label: String { (title?.isEmpty == false ? title! : name) + (movedTo == nil ? "" : " (moved)") }
     var secondLine: String {
         if let e = error, !e.isEmpty { return "check failed" }
+        if let movedTo { return String(movedTo.prefix(12)) + "…" }
         return name != ipns ? name : String(ipns.prefix(12)) + "…"
     }
 }

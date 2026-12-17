@@ -105,7 +105,7 @@
       box.append(h("div", { class: "rail-head" }, "Following"));
       const curF = location.hash.startsWith("#/f/") ? location.hash.split("/")[2] : "";
       for (const f of state.following) {
-        box.append(h("a", { href: "#/f/" + f.ipns, class: f.ipns === curF ? "current" : "" }, f.title || f.name, h("small", {}, f.error ? "check failed" : f.name !== f.ipns ? f.name : f.ipns.slice(0, 12) + "…")));
+        box.append(h("a", { href: "#/f/" + f.ipns, class: f.ipns === curF ? "current" : "" }, f.title || f.name, h("small", {}, f.error ? "check failed" : f.movedTo ? "moved" : f.name !== f.ipns ? f.name : f.ipns.slice(0, 12) + "…")));
       }
     }
   };
@@ -272,7 +272,7 @@
       catch (err) { toast(err.message, true); refresh.disabled = false; refresh.textContent = "Check now"; }
     }}, "Check now");
     m.replaceChildren(
-      h("div", { class: "head" }, h("div", {}, h("h1", {}, f.title || f.name), h("p", {}, f.name !== f.ipns ? f.name : "")),
+      h("div", { class: "head" }, h("div", {}, h("h1", {}, f.title || f.name), h("p", {}, f.movedTo ? "Moved to " + f.movedTo : f.name !== f.ipns ? f.name : "")),
         h("div", { class: "actions" }, h("a", { class: "btn quiet", href: `/f/${ipns}/`, target: "_blank" }, "Open"), refresh,
           h("button", { class: "btn quiet danger", onclick: async () => {
             if (!confirm(`Stop following ${f.title || f.name}? Your copy is removed.`)) return;
