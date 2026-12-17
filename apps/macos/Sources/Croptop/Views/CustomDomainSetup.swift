@@ -38,7 +38,7 @@ struct CustomDomainConfiguration {
         "\(hostname) {\n    reverse_proxy 127.0.0.1:8090\n}"
     }
     var publishingInstructions: String {
-        "In Croptop’s Storage settings, enable Use crop.top, then Save and publish. Your custom-domain server resolves this site’s IPNS address and fetches its content over IPFS. Network updates may take time to appear."
+        "In Croptop’s Access settings, enable Use crop.top, then Save and publish. Your custom-domain server resolves this site’s IPNS address and fetches its content over IPFS. Network updates may take time to appear."
     }
     var existingHostInstructions: String {
         "If this server previously received direct publishes, use a separate data directory for this gateway. Its old publishing registry would otherwise keep serving the last directly uploaded version. Keep the existing directory as a backup."

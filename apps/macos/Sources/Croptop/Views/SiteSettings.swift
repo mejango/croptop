@@ -94,7 +94,7 @@ struct SiteSettingsView: View {
         _section = State(initialValue: section)
     }
 
-    static let sections = ["Site", "Domain", "Storage", "Mobile", "Money", "Contributors", "Advanced"]
+    static let sections = ["Site", "Access", "Mobile", "Money", "Contributors", "Advanced"]
     private var knownENS: String? { model.following.first { $0.ipns == original?.ipns && $0.name.hasSuffix(".eth") }?.name }
 
     var body: some View {
@@ -140,8 +140,7 @@ struct SiteSettingsView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 24) {
                         switch section {
-                        case "Domain": domainFields
-                        case "Storage": storageFields
+                        case "Access": accessFields
                         case "Mobile": MobileSettingsView(siteID: siteID, onSavedSite: mergeSavedPhoneSite,
                                                           onDone: { section = "Site" }, onCleanup: refreshSavedPhoneSite)
                             .disabled(!operationState.canEnterMobile)
@@ -236,7 +235,7 @@ struct SiteSettingsView: View {
         original = saved
         if phoneRefreshFailed { error = nil; phoneRefreshFailed = false }
         // Every other field remains a local draft. Calling load() here would
-        // silently discard edits made in Site/Domain/Advanced before Mobile.
+        // silently discard edits made in Site/Access/Advanced before Mobile.
     }
 
     private func refreshSavedPhoneSite() async {
@@ -263,7 +262,9 @@ struct SiteSettingsView: View {
         }
     }
 
-    private var domainFields: some View {
+    // How visitors reach the site: where it is stored, then the names and
+    // links that depend on that choice.
+    private var accessFields: some View {
         VStack(alignment: .leading, spacing: 24) {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Site address").font(Theme.formLabel)
@@ -271,6 +272,7 @@ struct SiteSettingsView: View {
                     .font(Theme.formHelp).textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            storageFields
             if usesCroptop && original.map({ $0.storage.usesCroptop(original: $0) }) == true {
                 Labeled(title: "Free site name") {
                     HStack(spacing: 8) {
@@ -295,12 +297,19 @@ struct SiteSettingsView: View {
                         Text("Save your storage choice to claim a name.")
                             .font(Theme.formHelp).foregroundColor(Theme.muted)
                     } else {
-                        Text("Enable crop.top in Storage to claim a free site name.")
+                        Text("Turn on Use crop.top above to claim a free site name.")
                             .font(Theme.formHelp).foregroundColor(Theme.muted)
-                        Button("Open Storage settings") { section = "Storage" }
-                            .buttonStyle(BorderedButton())
                     }
                 }
+            }
+            Labeled(title: "Website gateway", help: "Where links to your site point. crop.top is offered when Use crop.top is on.") {
+                Picker("Website gateway", selection: Binding(get: {
+                    storage.effectiveGateway(gateway)
+                }, set: { gateway = $0 })) {
+                    ForEach(gateways.filter { storage == .hosted || $0.Key != "crop.top" }) { item in
+                        Text(item.Name).tag(item.Key)
+                    }
+                }.labelsHidden().fixedSize()
             }
             VStack(alignment: .leading, spacing: 8) {
                 Labeled(title: "ENS name", help: "Use an ENS name you own, such as yoursite.eth. Saving the name here does not change its ENS records.") {
@@ -347,15 +356,6 @@ struct SiteSettingsView: View {
                 }.font(Theme.formText)
             }
             CustomDomainSetup(domain: $customDomain, ipns: original?.ipns ?? "")
-            Labeled(title: "Website gateway", help: "The service used for links to your published site.") {
-                Picker("Website gateway", selection: Binding(get: {
-                    storage.effectiveGateway(gateway)
-                }, set: { gateway = $0 })) {
-                    ForEach(gateways.filter { storage == .hosted || $0.Key != "crop.top" }) { item in
-                        Text(item.Name).tag(item.Key)
-                    }
-                }.labelsHidden().fixedSize()
-            }
         }
     }
 

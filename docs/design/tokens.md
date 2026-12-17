@@ -144,7 +144,7 @@ The selected row’s background extends behind that margin to the window edge.
 
 Money uses compact inline label/value rows: 14 pt bold labels, 14 pt regular
 values, and a 1 pt pale rule. ENS name and host inputs, and the free-address input/Claim row, are also capped
-at 440 pt. Site address appears first in Domain settings, followed by the free site name and ENS setup.
+at 440 pt. Site address appears first in Access settings, followed by storage, the free site name that depends on it, the gateway, ENS and custom domain setup.
 Social profile fields are omitted from the native settings UI.
 
 The site header’s external link is labeled “Website”; its tooltip retains the full URL.

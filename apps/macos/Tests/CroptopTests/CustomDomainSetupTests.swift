@@ -36,7 +36,7 @@ final class CustomDomainSetupTests: XCTestCase {
 
     func testDomainSetupUsesCropTopPublishingWithoutOverridingTheHost() throws {
         let config = try XCTUnwrap(CustomDomainConfiguration(domain: "example.com", ipns: ipns))
-        XCTAssertTrue(config.publishingInstructions.contains("Storage settings, enable Use crop.top"))
+        XCTAssertTrue(config.publishingInstructions.contains("Access settings, enable Use crop.top"))
         XCTAssertTrue(config.publishingInstructions.contains("Save and publish"))
         XCTAssertTrue(config.publishingInstructions.contains("IPNS address"))
         XCTAssertTrue(config.publishingInstructions.contains("over IPFS"))

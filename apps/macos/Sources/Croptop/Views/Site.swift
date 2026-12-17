@@ -237,7 +237,7 @@ struct SiteView: View {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("Review your storage choice").font(Theme.heading(17))
                             Text(StoragePublishReview.explanation).font(Theme.body(13)).foregroundColor(Theme.muted)
-                            Button("Open Storage settings") { model.screen = .storageSettings(siteID) }
+                            Button("Open Access settings") { model.screen = .storageSettings(siteID) }
                                 .buttonStyle(BorderedButton(kind: .quiet))
                         }.padding(.bottom, 22)
                     }

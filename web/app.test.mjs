@@ -57,8 +57,8 @@ test('Storage requires saved opt-in and preserves settings across tabs and P2P s
       const base = `http://127.0.0.1:${server.address().port}`;
       const tab = name => page.getByRole('tab', {name, exact: true});
       await page.goto(`${base}/#/site/${id}/settings`);
-      await tab('Storage').waitFor();
-      assert.deepEqual(await page.getByRole('tab').allTextContents(), ['Site', 'Domain', 'Storage', 'Money', 'Advanced']);
+      await tab('Access').waitFor();
+      assert.deepEqual(await page.getByRole('tab').allTextContents(), ['Site', 'Access', 'Money', 'Advanced']);
       assert.deepEqual(await page.locator('#settings-site [name^="ts:"]').evaluateAll(inputs => inputs.map(input => ({name: input.name, label: input.closest('label').firstChild.textContent}))), [
         {name: 'ts:backgroundColor', label: 'Background color'},
         {name: 'ts:foregroundColor', label: 'Foreground color'},
@@ -68,15 +68,14 @@ test('Storage requires saved opt-in and preserves settings across tabs and P2P s
       assert.equal(await page.locator('input[type=color][aria-label="Link color"]').count(), 1);
       assert.equal(await page.getByRole('button', {name: 'Use automatic colors'}).count(), 0);
       if (storage === undefined) await page.screenshot({path: '/tmp/croptop-colors-desktop.png', fullPage: true});
-      await tab('Domain').click();
+      await tab('Access').click();
       assert.equal(await page.getByRole('button', {name: 'Claim', exact: true}).isDisabled(), true);
-      await page.getByRole('button', {name: 'Open Storage'}).click();
       assert.equal(await page.locator('[name=storage]').isChecked(), false);
       assert.equal(await page.getByText(host ? 'Use a reliable host' : 'Use crop.top', {exact: true}).count(), 1);
       if (host) assert.equal(await page.getByText(`Publishing sends a copy to ${host} instead of crop.top.`, {exact: false}).isVisible(), true);
       if (storage === undefined) await page.screenshot({path: '/tmp/croptop-storage-desktop.png', fullPage: true});
       await page.locator('[name=storage]').check();
-      await tab('Domain').click();
+      await tab('Access').click();
       assert.equal(await page.getByRole('button', {name: 'Claim', exact: true}).isDisabled(), true);
       assert.equal(mutations.length, 0, 'Checking an unsaved option must not enable hosting');
       await tab('Site').click();
@@ -96,22 +95,22 @@ test('Storage requires saved opt-in and preserves settings across tabs and P2P s
       assert.deepEqual(mutations[1].body, {highlightColor: '#abc', collectionCategory: '2'});
       assert.equal(await page.locator('.state a').getAttribute('href'), site.croptopURL, 'Use the canonical URL returned by the server');
       await page.getByRole('link', {name: 'Settings', exact: true}).click();
-      await tab('Domain').click();
+      await tab('Access').click();
       assert.equal(await page.getByRole('button', {name: 'Claim', exact: true}).isEnabled(), true);
-      await tab('Storage').click();
+      await tab('Access').click();
       await page.getByText('Use a custom host', {exact: true}).click();
       await page.locator('[name=host]').fill('https://unsaved.example');
-      await tab('Domain').click();
+      await tab('Access').click();
       assert.equal(await page.getByRole('button', {name: 'Claim', exact: true}).isDisabled(), true);
-      await tab('Storage').click();
+      await tab('Access').click();
       await page.locator('[name=host]').fill(host);
-      await tab('Domain').click();
+      await tab('Access').click();
       const beforeClaim = mutations.length;
       await page.getByRole('button', {name: 'Claim', exact: true}).click();
       await page.getByText('Claimed legacy. Publish to push the site there.', {exact: true}).waitFor();
       assert.equal(mutations.length, beforeClaim + 1);
       assert.equal(mutations.at(-1).path, `/v0/croptop/sites/${id}/name`, 'Claim must not perform an implicit storage or host save');
-      await tab('Storage').click();
+      await tab('Access').click();
       await page.locator('[name=storage]').uncheck();
       await page.getByRole('button', {name: 'Save settings', exact: true}).click();
       await page.getByRole('heading', {name: 'Legacy site', exact: true}).waitFor();
@@ -121,7 +120,7 @@ test('Storage requires saved opt-in and preserves settings across tabs and P2P s
       assert.equal(saved.gateway, gateway);
       assert.equal(await page.locator('.state a').getAttribute('href'), 'https://k51-test.eth.sucks/');
       await page.getByRole('link', {name: 'Settings', exact: true}).click();
-      await tab('Storage').click();
+      await tab('Access').click();
       assert.equal(await page.locator('[name=storage]').isChecked(), false);
       await tab('Site').click();
       await page.locator('[name="ts:backgroundColor"]').fill('invalid');
@@ -131,7 +130,7 @@ test('Storage requires saved opt-in and preserves settings across tabs and P2P s
       assert.equal(await tab('Site').getAttribute('aria-selected'), 'true', 'Invalid color in a hidden tab is made visible');
       assert.equal(mutations.length, beforeInvalid);
       await page.locator('[name="ts:backgroundColor"]').fill('');
-      await tab('Storage').click();
+      await tab('Access').click();
       await page.setViewportSize({width: 390, height: 844});
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
       if (storage === undefined) {

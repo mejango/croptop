@@ -115,13 +115,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if model.screen == .feed, let first = model.following.first.map({ Screen.followingSite($0.ipns) }) ?? model.sites.first.map({ Screen.site($0.id) }) { model.screen = first }
             model.ready = true
             model.restoreCaptureShortcut()
-            // CROPTOP_SCREEN=site:<id> | editor:<site>[:<post>] opens the app on a screen (for review).
+            // CROPTOP_SCREEN=site:<id> | settings:<id> | access:<id> | editor:<site>[:<post>] opens the app on a screen (for review).
             if let want = ProcessInfo.processInfo.environment["CROPTOP_SCREEN"] {
                 let p = want.split(separator: ":").map(String.init)
                 switch p.first {
                 case "newsite": model.sheet = .newSite
                 case "follow": model.sheet = .follow
                 case "settings" where p.count > 1: model.screen = .settings(p[1])
+                case "access" where p.count > 1: model.screen = .storageSettings(p[1])
                 case "site" where p.count > 1: model.screen = .site(p[1])
                 case "editor" where p.count > 1: model.screen = .editor(site: p[1], post: p.count > 2 ? p[2] : nil)
                 default: break

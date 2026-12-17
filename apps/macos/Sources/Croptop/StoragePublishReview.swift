@@ -7,7 +7,7 @@ enum StorageReviewResult: Equatable { case publish, settings, cancelled }
 /// legacy-site predicate; the client never infers consent from a saved host.
 @MainActor
 enum StoragePublishReview {
-    static let explanation = "Hosting now requires a choice for each site. This site's next publish uses peer-to-peer storage unless you enable hosting in Storage settings. P2P does not update the reliable host or its crop.top address, and this Mac must stay online unless other peers keep a copy."
+    static let explanation = "Hosting now requires a choice for each site. This site's next publish uses peer-to-peer storage unless you enable hosting in Access settings. P2P does not update the reliable host or its crop.top address, and this Mac must stay online unless other peers keep a copy."
 
     static func prepare(
         siteID: String,
@@ -35,7 +35,7 @@ enum StoragePublishReview {
             guard saved.id == siteID, isCurrent() else { return .cancelled }
             guard saved.croptopStorage == SiteStorage.p2p.rawValue,
                   saved.croptopStorageNeedsReview == false else {
-                throw APIError(message: "Your P2P choice was not saved. Review Storage settings before publishing.")
+                throw APIError(message: "Your P2P choice was not saved. Review Access settings before publishing.")
             }
             return .publish
         }

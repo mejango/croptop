@@ -602,7 +602,7 @@
       if (focus) tabButtons[name].focus();
     };
     const tabs = h("div", { class: "settings-tabs", role: "tablist", "aria-label": "Site settings" });
-    for (const name of ["Site", "Domain", "Storage", "Money", "Advanced"]) {
+    for (const name of ["Site", "Access", "Money", "Advanced"]) {
       panels[name] = h("div", { class: "settings-panel", role: "tabpanel", id: `settings-${name.toLowerCase()}`, "aria-labelledby": `tab-${name.toLowerCase()}`, hidden: name === "Site" ? null : "" });
       tabButtons[name] = h("button", { type: "button", role: "tab", id: `tab-${name.toLowerCase()}`, "aria-controls": panels[name].id, "aria-selected": name === "Site" ? "true" : "false", tabindex: name === "Site" ? "0" : "-1", onclick: () => selectTab(name), onkeydown: e => {
         const names = Object.keys(panels), index = names.indexOf(name);
@@ -619,7 +619,7 @@
     const claim = h("button", { class: "btn", type: "button", onclick: async (e) => {
       const btn = e.target; btn.disabled = true;
       try {
-        if (site.croptopStorage !== "hosted" || !useHost.checked || hostInput.value !== (site.croptopHost || "")) throw new Error("Save your Storage settings before claiming a name.");
+        if (site.croptopStorage !== "hosted" || !useHost.checked || hostInput.value !== (site.croptopHost || "")) throw new Error("Save your hosting choice before claiming a name.");
         const r = await api("POST", `/v0/croptop/sites/${id}/name`, { name: $("[name=cropname]", form).value });
         await loadSites(); toast(`Claimed ${r.croptopName}. Publish to push the site there.`);
       } catch (err) { toast(err.message, true); } finally { updateStorage(); }
@@ -632,7 +632,7 @@
       storageHelp.textContent = customHost ? `Publishing sends a copy to ${host} instead of crop.top. Your chosen host can keep your site online while this computer is off and serve your content on the web.` : "Opt in to crop.top as a reliable, fast peer. Publishing sends it a copy so your site can stay online while this computer is off, and crop.top can serve your content on the web.";
       const ready = site.croptopStorage === "hosted" && useHost.checked && hostInput.value === (site.croptopHost || "");
       claim.disabled = !ready;
-      nameHelp.replaceChildren(ready ? "First come, one name per site. Save and publish to update the site's links." : "To claim a name, enable hosting in Storage and save settings. ", ready ? null : h("button", { type: "button", class: "settings-link", onclick: () => selectTab("Storage", true) }, "Open Storage"));
+      nameHelp.replaceChildren(ready ? "First come, one name per site. Save and publish to update the site's links." : "To claim a name, enable hosting above and save settings.");
     };
     useHost.addEventListener("change", updateStorage);
     hostInput.addEventListener("input", updateStorage);
@@ -665,17 +665,17 @@
         h("label", {}, "About", h("input", { type: "text", name: "about", value: site.about })),
         h("label", {}, "Tags", h("input", { type: "text", name: "tags", value: Object.keys(site.tags || {}).join(", ") }), h("span", { class: "help" }, "Tags offered in the site's filter bar.")),
         h("label", {}, "Avatar", h("input", { type: "file", name: "avatar", accept: "image/*" }))), appearance);
-    panels.Domain.append(h("fieldset", {}, h("legend", {}, "Domain"),
-        h("label", {}, "ENS domain", h("input", { type: "text", name: "domain", value: site.domain || "", placeholder: "yoursite.eth" }), h("span", { class: "help" }, "Point the domain's content hash at ", h("code", {}, "ipns://" + site.ipns), " once, then every publish updates it.")),
-        h("label", {}, "Gateway", h("select", { name: "gateway" }, ...gateways.map((g) => h("option", { value: g.Key, selected: (site.croptopGateway || "crop.top") === g.Key ? "" : null }, g.Name))), h("span", { class: "help" }, "Written into the site's absolute links. Your crop.top gateway preference is used only while hosting is enabled in Storage; P2P sites use a public IPFS gateway instead.")),
+    panels.Access.append(h("fieldset", {}, h("legend", {}, "Access"),
+        h("p", { class: "help" }, "Site address ", h("code", {}, "ipns://" + site.ipns)),
+        h("p", { class: "help" }, "All sites start with peer-to-peer (P2P) storage. This computer stores and shares your content on IPFS. How fast your site loads online, and whether it loads at all, depends on how reliable its peers are. With no other reliable peer, visitors can reach it only while Croptop is running and this computer is online, and it may load slowly."),
+        h("label", { class: "row" }, useHost, storageLabel), storageHelp,
+        h("details", {}, h("summary", {}, "Use a custom host"),
+          h("label", {}, "Host", hostInput, h("span", { class: "help" }, "Optional. With hosting enabled, a custom host receives your content instead of crop.top. Leave empty to use crop.top. This address is remembered when you switch back to P2P."))),
         h("label", {}, "Free name on the host", h("div", { class: "row" }, h("input", { type: "text", name: "cropname", value: site.croptopName || "", placeholder: "yoursite", style: "flex:1" }),
-          claim), nameHelp)));
+          claim), nameHelp),
+        h("label", {}, "Gateway", h("select", { name: "gateway" }, ...gateways.map((g) => h("option", { value: g.Key, selected: (site.croptopGateway || "crop.top") === g.Key ? "" : null }, g.Name))), h("span", { class: "help" }, "Where links to your site point, written into its absolute links. crop.top is used only while hosting is enabled above; P2P sites use a public IPFS gateway instead.")),
+        h("label", {}, "ENS domain", h("input", { type: "text", name: "domain", value: site.domain || "", placeholder: "yoursite.eth" }), h("span", { class: "help" }, "Point the domain's content hash at ", h("code", {}, "ipns://" + site.ipns), " once, then every publish updates it."))));
     panels.Money.append(basic);
-    panels.Storage.append(h("fieldset", {}, h("legend", {}, "Storage"),
-      h("p", { class: "help" }, "All sites start with peer-to-peer (P2P) storage. This computer stores and shares your content on IPFS. How fast your site loads online, and whether it loads at all, depends on how reliable its peers are. With no other reliable peer, visitors can reach it only while Croptop is running and this computer is online, and it may load slowly."),
-      h("label", { class: "row" }, useHost, storageLabel), storageHelp,
-      h("details", {}, h("summary", {}, "Use a custom host"),
-        h("label", {}, "Host", hostInput, h("span", { class: "help" }, "Optional. With hosting enabled, a custom host receives your content instead of crop.top. Leave empty to use crop.top. This address is remembered when you switch back to P2P.")))));
     panels.Advanced.append(advanced,
       h("label", { class: "row" }, h("input", { type: "checkbox", name: "doNotIndex", checked: site.doNotIndex ? "" : null, style: "width:auto" }), " Ask search engines not to index"),
       h("fieldset", {}, h("legend", {}, "Custom code"),
