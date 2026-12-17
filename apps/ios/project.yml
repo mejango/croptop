@@ -40,7 +40,6 @@ targets:
         CFBundleDisplayName: Croptop
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        ITSAppUsesNonExemptEncryption: false
         UILaunchScreen: {}
         CroptopKeychainGroup: $(AppIdentifierPrefix)top.crop.mobile.keys
         NSAppTransportSecurity:
@@ -78,7 +77,6 @@ targets:
         CFBundleDisplayName: Croptop
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        ITSAppUsesNonExemptEncryption: false
         CroptopKeychainGroup: $(AppIdentifierPrefix)top.crop.mobile.keys
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true

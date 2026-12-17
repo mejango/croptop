@@ -122,7 +122,19 @@ private struct PairingV2Fixture: Decodable {
 }
 
 extension PairingCryptoTests {
-    func testProposedV2EnvelopeWithFixtureKEMSecret() throws {
+    func testBundledEncapsulationUsesFreshCoinsAndRejectsMalformedKeys() throws {
+        let key = try XCTUnwrap(Data(base64Encoded: PairingV2Fixture.load().kemPublicKey))
+        let first = try PairingReceiver.encapsulate(key)
+        let second = try PairingReceiver.encapsulate(key)
+        XCTAssertEqual(first.ciphertext.count, 1088)
+        XCTAssertEqual(first.secret.count, 32)
+        XCTAssertNotEqual(first.ciphertext, second.ciphertext)
+        XCTAssertNotEqual(first.secret, second.secret)
+        XCTAssertThrowsError(try PairingReceiver.encapsulate(key.dropLast()))
+        XCTAssertThrowsError(try PairingReceiver.encapsulate(Data(repeating: 255, count: 1184)))
+    }
+
+    func testV2EnvelopeWithFixtureKEMSecret() throws {
         let f = try PairingV2Fixture.load()
         XCTAssertEqual(f.v, 2)
         let i = f.info

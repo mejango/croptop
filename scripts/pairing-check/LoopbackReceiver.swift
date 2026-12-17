@@ -1,6 +1,5 @@
 // Standalone executable for disposable Go fixtures. Never included in the app.
 import Foundation
-import Security
 
 @main
 enum LoopbackReceiver {
@@ -13,17 +12,7 @@ enum LoopbackReceiver {
 
     static func main() async {
         do {
-            let receiver = PairingReceiver(link: try PairingLink(link)) { publicKey in
-                guard publicKey.count == 1184 else { throw PairingCryptoError.invalidPublicKey }
-                var coins = [UInt8](repeating: 0, count: 32)
-                var ciphertext = [UInt8](repeating: 0, count: 1088)
-                var secret = [UInt8](repeating: 0, count: 32)
-                guard SecRandomCopyBytes(kSecRandomDefault, coins.count, &coins) == errSecSuccess,
-                      mlkem_enc_derand(&ciphertext, &secret, [UInt8](publicKey), coins) == 0 else {
-                    throw PairingCryptoError.invalidPublicKey
-                }
-                return (Data(ciphertext), Data(secret))
-            }
+            let receiver = PairingReceiver(link: try PairingLink(link))
             let claim = try await receiver.claim()
             print(claim.code.replacingOccurrences(of: " ", with: ""))
             fflush(stdout)

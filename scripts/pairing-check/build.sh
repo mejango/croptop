@@ -14,13 +14,11 @@ src=$(mktemp -d "$PWD/src.XXXXXX")
 tar -xzf kem.tar.gz --strip-components 1 -C "$src" "mlkem-native-$rev/mlkem" "mlkem-native-$rev/LICENSE"
 cp "$src/LICENSE" LICENSE.mlkem-native
 # Force the same configuration into both the library and Swift's Clang importer.
-cat > config.h <<'HEADER'
-#define MLK_CONFIG_PARAMETER_SET 768
-#define MLK_CONFIG_NAMESPACE_PREFIX mlkem
-#define MLK_CONFIG_NO_KEYPAIR_API
-#define MLK_CONFIG_NO_DECAPS_API
-#define MLK_CONFIG_NO_RANDOMIZED_API
-HEADER
+vendor="$here/../../apps/ios/MLKEM"
+cp "$vendor/include/config.h" config.h
+(cd "$vendor" && find mlkem -type f -print) | while read -r file; do
+  cmp "$vendor/$file" "$src/$file" || exit 1
+done
 set -- -Oz -std=c99 -include config.h -I"$src/mlkem" "$src/mlkem/mlkem_native.c"
 "$WASI_SDK_PATH/bin/clang" "$@" -nostartfiles \
   -Wl,--no-entry,--export=mlkem_enc_derand,--export=__heap_base,--initial-heap=65536,--strip-all -o kem.wasm
@@ -37,8 +35,8 @@ if [ "$(uname)" = Darwin ]; then
     xcrun --sdk "$sdk" clang -target "$target" -isysroot "$sysroot" "$@" -c -o "$sdk.o"
     xcrun --sdk "$sdk" swiftc -sdk "$sysroot" -target "$target" -import-objc-header bridge.h \
       -I "$src/mlkem" "$here/Fixture.swift" "$sdk.o" -o "$sdk-check"
-    xcrun --sdk "$sdk" swiftc -sdk "$sysroot" -target "$target" -import-objc-header bridge.h \
-      -I "$src/mlkem" -D CROPTOP_PAIRING_CHECK -parse-as-library "$here/../../apps/ios/Core/"*.swift \
+    xcrun --sdk "$sdk" swiftc -sdk "$sysroot" -target "$target" -I "$vendor/include" \
+      -D CROPTOP_PAIRING_CHECK -parse-as-library "$here/../../apps/ios/Core/"*.swift \
       "$here/LoopbackReceiver.swift" "$sdk.o" -o "$sdk-receiver"
   done
   xcrun vtool -show-build iphoneos-check

@@ -1,5 +1,6 @@
 import Foundation
-import CryptoKit
+import CroptopMLKEM
+import Security
 
 public struct PairingEnvelope: Decodable, Sendable {
     let v: Int?
@@ -34,8 +35,6 @@ public actor PairingReceiver {
     public let origin: URL
     private let id: String
     private let capability: String
-    private let encapsulate: PairingCrypto.Encapsulate?
-    private lazy var key = P256.KeyAgreement.PrivateKey()
     private var envelope: PairingEnvelope?
     private var material: PairingMaterial?
 
@@ -44,35 +43,35 @@ public actor PairingReceiver {
     }
 
     public init(link: PairingLink) {
-        self.init(link: link, encapsulate: nil)
+        origin = link.origin; id = link.id; capability = link.capability
     }
 
-    init(link: PairingLink, encapsulate: PairingCrypto.Encapsulate?) {
-        origin = link.origin; id = link.id; capability = link.capability
-        self.encapsulate = encapsulate
+    static let encapsulate: PairingCrypto.Encapsulate = { publicKey in
+        guard publicKey.count == 1184 else { throw PairingCryptoError.invalidPublicKey }
+        var coins = [UInt8](repeating: 0, count: 32)
+        var ciphertext = [UInt8](repeating: 0, count: 1088)
+        var secret = [UInt8](repeating: 0, count: 32)
+        defer {
+            coins.withUnsafeMutableBytes { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
+            secret.withUnsafeMutableBytes { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
+        }
+        guard SecRandomCopyBytes(kSecRandomDefault, coins.count, &coins) == errSecSuccess,
+              mlkem_enc_derand(&ciphertext, &secret, [UInt8](publicKey), coins) == 0 else {
+            throw PairingCryptoError.invalidPublicKey
+        }
+        return (Data(ciphertext), Data(secret))
     }
 
     public func claim() async throws -> (ipns: String, code: String) {
-        let response: PairingEnvelope
-        let material: PairingMaterial
-        if let encapsulate {
-            let offer = try await request()
-            try validate(offer, receiver: nil)
-            let claim = try PairingCrypto.hybridClaim(offer: offer, privateKey: .init(), encapsulate: encapsulate)
-            response = try await request("claim", body: ["receiverPublicKey": claim.receiver, "kemCiphertext": claim.ciphertext])
-            try validate(response, receiver: claim.receiver)
-            guard response.state == "claimed", response.matches(offer), response.kemCiphertext == claim.ciphertext else {
-                throw PairingCryptoError.invalidEnvelope
-            }
-            material = claim.material
-        } else {
-            let receiver = key.publicKey.x963Representation.base64EncodedString()
-            response = try await request("claim", body: ["receiverPublicKey": receiver])
-            try validate(response, receiver: receiver)
-            material = try PairingCrypto.derive(privateKey: key, origin: origin.absoluteString,
-                id: id, ipns: response.ipns, expiresAt: response.expiresAt,
-                senderPublicKey: response.senderPublicKey, receiverPublicKey: receiver)
+        let offer = try await request()
+        try validate(offer, receiver: nil)
+        let claim = try PairingCrypto.hybridClaim(offer: offer, privateKey: .init(), encapsulate: Self.encapsulate)
+        let response = try await request("claim", body: ["receiverPublicKey": claim.receiver, "kemCiphertext": claim.ciphertext])
+        try validate(response, receiver: claim.receiver)
+        guard response.state == "claimed", response.matches(offer), response.kemCiphertext == claim.ciphertext else {
+            throw PairingCryptoError.invalidEnvelope
         }
+        let material = claim.material
         self.material = material; envelope = response
         let code = material.code
         return (response.ipns, String(code.prefix(4)) + " " + String(code.suffix(4)))
@@ -99,8 +98,11 @@ public actor PairingReceiver {
 
     private func validate(_ response: PairingEnvelope, receiver: String?) throws {
         let now = Int64(Date().timeIntervalSince1970)
+        guard response.v == 2 else {
+            throw MobileError.invalid("Update Croptop on both devices and start a new connection.")
+        }
         guard response.id == id, response.origin == origin.absoluteString,
-              response.receiverPublicKey == receiver, response.v == (encapsulate == nil ? nil : 2),
+              response.receiverPublicKey == receiver,
               response.expiresAt > now, response.expiresAt <= now + 660,
               response.ipns.hasPrefix("k51"), response.ipns.count < 100 else {
             throw MobileError.invalid("The connection is expired or belongs to another destination.")
@@ -113,7 +115,7 @@ public actor PairingReceiver {
         request.timeoutInterval = 30
         if action != nil {
             var fields = body
-            if encapsulate != nil { fields["v"] = 2 }
+            fields["v"] = 2
             request.httpMethod = "POST"
             request.httpBody = try JSONSerialization.data(withJSONObject: fields)
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
