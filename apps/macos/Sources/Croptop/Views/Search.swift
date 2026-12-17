@@ -102,7 +102,11 @@ struct SearchView: View {
     }
 
     private var query: PostQuery {
-        PostQuery(scope: scope, text: text.trimmingCharacters(in: .whitespacesAndNewlines), offset: offset, retry: retry, imageRevision: images.revision, asking: asking)
+        PostQuery(scope: scope, text: text.trimmingCharacters(in: .whitespacesAndNewlines), offset: offset, retry: retry, asking: asking)
+    }
+
+    private var imageQuery: PostQuery {
+        PostQuery(scope: scope, text: query.text, retry: retry, imageRevision: images.revision, asking: asking)
     }
 
     var body: some View {
@@ -135,8 +139,10 @@ struct SearchView: View {
                 if asking, images.local, !loading, !page.items.isEmpty {
                     SummarizePassages(question: query.text, sources: Array(page.items.prefix(4)))
                         .id(query)
-                } else if !asking && images.local {
-                    ImageSearchControls(images: images)
+                } else if !asking && scope.includesOwned && !images.status.isEmpty {
+                    Text(images.busy ? "Indexing \(images.status)" : images.status)
+                        .font(Theme.body(13)).foregroundColor(Theme.muted)
+                    if !images.busy { Button("Retry") { images.refresh() } }
                 }
             }
             Divider()
@@ -146,7 +152,7 @@ struct SearchView: View {
                     Button("Retry") { reset(); retry += 1 }
                 }
             } else if query.text.isEmpty {
-                Text(asking ? "Ask about the text of saved posts to see quoted sources." : "Search titles, tags and text. Put a phrase in quotes to match it exactly.")
+                Text(asking ? "Ask about the text of saved posts to see quoted sources." : "Search titles, tags, text and images. Put a phrase in quotes to match it exactly.")
             } else if loading || opening != nil {
                 LoadingTicker()
             } else {
@@ -195,7 +201,13 @@ struct SearchView: View {
         }
         .font(Theme.body(14)).padding(Theme.content).frame(width: 680, height: 520).background(Theme.paper)
         .onAppear { focused = true }
-        .onChange(of: images.revision) { _ in reset() }
+        .task(id: imageQuery) { [imageQuery] in
+            guard images.local, !asking, !imageQuery.text.isEmpty else { imageHits = []; return }
+            try? await Task.sleep(for: .milliseconds(180))
+            guard !Task.isCancelled else { return }
+            let extra = await images.results(imageQuery)
+            if !Task.isCancelled { imageHits = extra }
+        }
         .task(id: query) { [query] in await load(query) }
         .task(id: opening) {
             guard let opening else { return }
@@ -233,9 +245,7 @@ struct SearchView: View {
         do {
             if request.offset == 0 { try await Task.sleep(nanoseconds: 180_000_000) }
             var next = try await API.shared.search(request)
-            let extra = request.asking ? [] : await images.results(request)
             guard !Task.isCancelled, query == request else { return }
-            imageHits = extra
             if request.offset > 0 {
                 let previous = Array(page.items.prefix(request.offset))
                 let ids = Set(previous.map(\.id))

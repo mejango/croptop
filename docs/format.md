@@ -83,6 +83,21 @@ The hero image is `heroImage` when the author chose one, else
 `_videoThumbnail.png` for video posts, else the first attachment whose name
 ends in avif, jpeg, jpg, png, gif, or webp.
 
+### Image search fields in planet.json
+
+An article in the feed can also include `imageTopics` (up to 16 distinct
+visual labels) and `imageText` (up to 4096 UTF-8 bytes of recognized text).
+Both fields are optional. Readers can search these fields offline and
+should distinguish them from authored tags and writing. The Mac looks up
+completed analysis by the published attachment’s SHA-256 digest. Only
+visual classification supplies public topics. Text-derived editor suggestions
+stay local unless the author adds a tag.
+
+The Mac includes both fields automatically when results are available for
+published post attachments. A phone append carries forward existing fields
+for unchanged posts. The next full render rebuilds them from available
+analysis. An empty or missing cache produces no image search fields.
+
 ### nft.json
 
 ```

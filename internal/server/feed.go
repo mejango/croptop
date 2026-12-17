@@ -75,7 +75,7 @@ func (s *Server) feed(w http.ResponseWriter, r *http.Request) {
 		limit = n
 	}
 	items := []feedItem{}
-	status, err := s.walkFeed(source, ipns, nil, func(item feedItem, _ map[string]string) {
+	status, err := s.walkFeed(source, ipns, nil, func(item feedItem, _ *render.PublicPost) {
 		items = append(items, item)
 	})
 	if err != nil {
@@ -94,7 +94,7 @@ func (s *Server) feed(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, items)
 }
 
-func (s *Server) walkFeed(source, ipns string, index *searchScan, visit func(feedItem, map[string]string)) (int, error) {
+func (s *Server) walkFeed(source, ipns string, index *searchScan, visit func(feedItem, *render.PublicPost)) (int, error) {
 	if source == "owned" {
 		sites, err := s.Store.Sites()
 		if err != nil {
@@ -119,11 +119,12 @@ func (s *Server) walkFeed(source, ipns string, index *searchScan, visit func(fee
 				if post.ArticleType != 0 {
 					continue
 				}
-				item := feedPost(render.NewPublicPost(site, post))
+				pub := render.NewPublicPost(site, post)
+				item := feedPost(pub)
 				item.SiteID, item.IPNS, item.Site = site.ID, site.IPNS, site.Name
 				item.Link = "/" + site.ID + "/" + post.ID + "/"
 				item.URL = render.BrowserURL(site, post)
-				visit(item, post.Tags)
+				visit(item, &pub)
 			}
 		}
 	} else {
@@ -182,7 +183,7 @@ func (s *Server) walkFeed(source, ipns string, index *searchScan, visit func(fee
 				item := feedPost(post)
 				item.IPNS, item.Site = entry.IPNS, name
 				item.Link, item.URL = "/f/"+entry.IPNS+"/"+post.ID+"/", base+post.ID+"/"
-				visit(item, post.Tags)
+				visit(item, &post)
 			}
 		}
 		if !matched {

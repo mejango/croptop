@@ -26,6 +26,13 @@ try {
   await page.locator("#search select").selectOption("following");
   await page.getByText(/No supporting passages/).waitFor();
   assert.equal(await hit.count(),0);
+  await page.locator("#ask").click();
+  await field.fill("lighthouse");
+  await hit.getByText(/Image topic/).waitFor();
+  assert.equal(await hit.getAttribute("href"), "/f/k51photo/"+post+"/");
+  await field.fill("harbor");
+  await hit.getByText(/Text in image/).waitFor();
+  assert.match(await hit.locator("p").innerText(),/illuminates the harbor/);
 } finally {
   await browser.close();
 }

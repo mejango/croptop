@@ -19,6 +19,12 @@ final class ImageArchiveTests: XCTestCase {
         try fm.removeItem(at: root)
     }
 
+    func testIndexingDelay() {
+        XCTAssertEqual(ImageArchive.delay(lowPower: false, thermal: .nominal), .zero)
+        XCTAssertGreaterThan(ImageArchive.delay(lowPower: true, thermal: .nominal), .zero)
+        XCTAssertGreaterThan(ImageArchive.delay(lowPower: false, thermal: .serious), .zero)
+    }
+
     private func item(_ names: [String]) -> FeedItem {
         FeedItem(ipns: "peer", site: "test", postID: post, title: "No caption", summary: "", link: "", url: "",
                  created: 1, preview: false, pinned: false, siteID: site, attachments: names)
@@ -49,7 +55,14 @@ final class ImageArchiveTests: XCTestCase {
         try screenshot.write(to: images.appendingPathComponent("copy.png"))
         try Data([1,2,3]).write(to: images.appendingPathComponent("broken.png"))
         let source = item(["photo.png", "copy.png", "broken.png", "absent.jpg"])
-        let records = try await archive.scan([source]) { _,_ in }
+        let partial = expectation(description: "First image is searchable before the scan finishes")
+        let records = try await archive.scan([source], batch: { batch in
+            if batch.first?.filename == "photo.png" {
+                XCTAssertTrue(batch[0].text.uppercased().contains("ORCHARD"))
+                partial.fulfill()
+            }
+        }) { _,_ in }
+        await fulfillment(of: [partial], timeout: 1)
         XCTAssertEqual(records.map(\.filename), ["photo.png", "copy.png"])
         XCTAssertEqual(Set(records.map(\.digest)).count, 1)
         XCTAssertTrue(records.first?.text.uppercased().contains("ORCHARD") == true)
@@ -67,7 +80,7 @@ final class ImageArchiveTests: XCTestCase {
         XCTAssertEqual(cached.count, 1)
         let mode = try fm.attributesOfItem(atPath: cache.path)[.posixPermissions] as? Int
         XCTAssertEqual(mode, 0o700)
-        let target = try XCTUnwrap(cached.first)
+        let target = try XCTUnwrap(cached.first { $0.lastPathComponent.hasPrefix("vision2-") })
         let modified = try target.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
         let restarted = ImageArchive(root: root, cache: cache)
         let results = try await restarted.scan([source]) { _,_ in }

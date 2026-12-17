@@ -513,7 +513,7 @@ func (a *app) open(engine string) error {
 	}
 	ffmpeg, _ := exec.LookPath("ffmpeg")
 	a.tpl = &tpl.Resolver{DataDir: a.dataDir, Store: a.store, Default: a.tmpl, Engine: a.engine, Log: println}
-	r := &render.Renderer{Store: a.store, Templates: a.tmpl, TemplateFor: a.tpl.TemplateFor, CIDs: a.engine, FFmpeg: ffmpeg, Log: println}
+	r := &render.Renderer{ImageCache: os.Getenv("CROPTOP_IMAGE_CACHE"), Store: a.store, Templates: a.tmpl, TemplateFor: a.tpl.TemplateFor, CIDs: a.engine, FFmpeg: ffmpeg, Log: println}
 	a.pub = &publish.Publisher{Store: a.store, Node: a.engine, Render: r, Log: println, Wait: a.pubWait}
 	a.follow = &follow.Store{Root: a.dataDir, Engine: a.engine, Log: println}
 	return nil

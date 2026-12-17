@@ -61,9 +61,10 @@ actor ImageArchive {
     private var recent: [ImageStamp: ImageRecord] = [:]
     private var generation = UUID()
 
-    init(root: URL = Node.dataDir,
-         cache: URL = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("top.crop.croptop/ImageArchive")) {
+    static let cacheDirectory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("top.crop.croptop/ImageArchive")
+
+    init(root: URL = Node.dataDir, cache: URL = ImageArchive.cacheDirectory) {
         self.root = root
         self.cache = cache
     }
@@ -93,21 +94,45 @@ actor ImageArchive {
         }
     }
 
+    static func delay(lowPower: Bool, thermal: ProcessInfo.ThermalState) -> Duration {
+        if thermal == .critical { return .seconds(10) }
+        return lowPower || thermal == .serious ? .seconds(1) : .zero
+    }
+
     // Supply the complete owned feed. Canceled scans retain reusable work and never prune.
-    func scan(_ items: [FeedItem], progress: @Sendable (Int, Int) async -> Void) async throws -> [ImageRecord] {
+    func scan(_ items: [FeedItem],
+              batch: @Sendable ([ImageRecord]) async throws -> Void = { _ in },
+              progress: @Sendable (Int, Int) async -> Void) async throws -> [ImageRecord] {
         let job = UUID()
         generation = job
         let fm = FileManager.default
         try fm.createDirectory(at: cache, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try Task.checkCancellation()
         let images = items.filter { $0.siteID != nil }.flatMap { item in
             heroImageNames(item.attachments ?? []).map { (item, $0) }
         }
         var results: [ImageRecord] = []
+        var sent = 0
+        var last = ContinuousClock.now
+        var analyzed = false
         for (index, image) in images.enumerated() {
-            await progress(index, images.count)
+            if index == 0 || last.duration(to: .now) >= .seconds(1) || (sent == 0 && !results.isEmpty) {
+                await progress(index, images.count)
+                if sent < results.count {
+                    try await batch(Array(results[sent...]))
+                    sent = results.count
+                }
+                last = .now
+            }
+            if analyzed {
+                analyzed = false
+                let process = ProcessInfo.processInfo
+                let delay = Self.delay(lowPower: process.isLowPowerModeEnabled, thermal: process.thermalState)
+                if delay > .zero { try await Task.sleep(for: delay) }
+            }
             try Task.checkCancellation()
             guard job == generation else { throw CancellationError() }
-            if let record = try autoreleasepool(invoking: { try read(image.0, image.1) }) {
+            if let record = try autoreleasepool(invoking: { try read(image.0, image.1, analyzed: &analyzed) }) {
                 results.append(record)
             }
         }
@@ -126,7 +151,7 @@ actor ImageArchive {
 
     private func cacheName(_ digest: String) -> String { "vision2-" + digest }
 
-    private func read(_ item: FeedItem, _ name: String) throws -> ImageRecord? {
+    private func read(_ item: FeedItem, _ name: String, analyzed: inout Bool) throws -> ImageRecord? {
         guard let file = openImage(item, name) else { return nil }
         defer { try? file.close() }
         guard let stamp = ImageStamp(file) else { return nil }
@@ -144,6 +169,7 @@ actor ImageArchive {
         } else {
             let free = try cache.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity
             if let free, free < 128 * 1024 * 1024 { throw CocoaError(.fileWriteOutOfSpace) }
+            analyzed = true
             guard let recognized = recognize(data) else { return nil }
             try Task.checkCancellation()
             analysis = recognized

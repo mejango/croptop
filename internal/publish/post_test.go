@@ -2,6 +2,8 @@ package publish
 
 import (
 	"context"
+	"crypto/sha256"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -118,6 +120,11 @@ func TestPostWithOnlyTheKey(t *testing.T) {
 	s.SavePost(fixtureID, &store.Post{ID: "PAGE", ArticleType: 1, Title: "About & us", Slug: &slug, Link: "/about/", IsIncludedInNavigation: &yes, NavigationWeight: &one})
 	s.SavePost(fixtureID, &store.Post{ID: "LINK", ArticleType: 1, Title: "Elsewhere", ExternalLink: &ext, Link: "/LINK/", IsIncludedInNavigation: &yes, NavigationWeight: &two})
 	lp := &Publisher{Store: s, Node: laptop, Render: &render.Renderer{Store: s, Templates: templates.FS, CIDs: laptop}}
+	lp.Render.ImageCache = t.TempDir()
+	name := fmt.Sprintf("vision2-%x", sha256.Sum256([]byte("old photo bytes")))
+	if err := os.WriteFile(filepath.Join(lp.Render.ImageCache, name), []byte(`{"labels":["sunflower"],"text":"garden sign"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
 	if err := lp.Render.Render(ctx, fixtureID); err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +163,7 @@ func TestPostWithOnlyTheKey(t *testing.T) {
 	}
 	v := "/ipfs/" + second.CID + "/"
 	_, planet := get(v + "planet.json")
-	for _, want := range []string{"Did another", "Did a thing", "Old post"} {
+	for _, want := range []string{"Did another", "Did a thing", "Old post", "sunflower", "garden sign"} {
 		if !strings.Contains(planet, want) {
 			t.Errorf("planet.json lacks %q", want)
 		}

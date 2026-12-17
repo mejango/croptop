@@ -94,6 +94,21 @@ func TestLibrarySearch(t *testing.T) {
 		t.Fatal(err)
 	}
 	query("scope=owned&q=moon", 0)
+	saveFeedFollowing(t, s, f, "Other",
+		render.PublicPost{ID: "one", Content: "The moon shines"},
+		render.PublicPost{ID: "two", Title: "Pier", ImageTopics: []string{"moon", "water"}, Created: 1},
+		render.PublicPost{ID: "three", ImageText: "Moon\nFestival", Created: 2})
+	hits := query("scope=following&site=k51test&q=moon", 3).Items
+	if hits[0].Match != "Post" || hits[1].Match != "Image topic" || hits[2].Match != "Text in image" || hits[2].Summary != "Moon Festival" {
+		t.Fatal(hits)
+	}
+	if x := query("scope=all&q=pier+water", 1); x.Items[0].Match != "Image topic" {
+		t.Fatal(x)
+	}
+	query("scope=following&q=%22moon+festival%22", 1)
+	query("scope=following&q=festival&ask=1", 0)
+	query("scope=following&q=water&ask=1", 0)
+	query("scope=owned&q=festival", 0)
 	saveFeedFollowing(t, s, f, "Other", render.PublicPost{ID: "one", Content: "Another post"})
 	query("scope=following&q=moon", 0)
 	if err := os.RemoveAll(s.Follow.SiteDir(f.IPNS)); err != nil {

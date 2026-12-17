@@ -12,6 +12,11 @@ feed.articles = Array.from({length:32},(_,i)=>({
 }))
 feed.articles[0].content = askCases[0].content
 feed.articles[1].content = "Keep your own copy online."
+feed.articles[3].content = "Sunset at the pier."
+feed.articles[4].imageTopics = ["Sunset", "blackbird"]
+feed.articles[5].imageText = "ticket ".repeat(50) + "Sunset   Express <b>blackbird</b>"
+feed.articles[6].imageText = ["Sunset"]
+feed.articles[6].imageTopics = "Sunset"
 const browser = await chromium.launch({args:["--use-mock-keychain","--password-store=basic"]})
 try {
   for (const width of [375,1200]) {
@@ -43,8 +48,17 @@ try {
     const initial=requests
     await input.fill("missing")
     await page.getByText("No matching posts.").waitFor()
-    await input.fill('"blue moon"')
     const link=page.locator("#matches a")
+    await input.fill("sunset")
+    await page.getByText("3 matches", {exact:true}).waitFor()
+    assert.deepEqual(await link.locator("strong").allTextContents(),["Test 3","Test 4","Test 5"])
+    assert.match(await link.nth(1).innerText(),/Image topic/)
+    assert.match(await link.nth(2).innerText(),/Text in image[\s\S]*Sunset Express <b>blackbird<\/b>/)
+    await input.fill('"sunset express"')
+    await page.getByText("1 match", {exact:true}).waitFor()
+    assert.equal(await link.locator("strong").textContent(),"Test 5")
+    await input.fill('"blue moon"')
+    await link.filter({hasText:"Test 31"}).waitFor()
     assert.match(await link.innerText(),/Test 31/)
     await page.locator("#custom-tag-logo").click()
     await page.getByText(/No matches. Select all tags/).waitFor()
@@ -77,7 +91,7 @@ try {
     await page.goBack()
     assert.equal(await input.inputValue(),askCases[0].query)
     const beforeAsk=requests
-    await input.fill("What color is a blackbird?")
+    await input.fill("What is a blackbird?")
     await page.getByText(/No close passage/).waitFor()
     assert.equal(await link.count(),0)
     assert.equal(requests,beforeAsk)

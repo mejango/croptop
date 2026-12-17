@@ -110,7 +110,7 @@ func (p *Publisher) Adopt(ctx context.Context, nameOrENS string, pemBytes []byte
 	if err := os.Rename(pubDir, p.Store.PublicDir(head.ID)); err != nil {
 		return "", err
 	}
-	if err := rebuildSource(p.Store, head.ID, p.Store.PublicDir(head.ID), func(site *store.Site) error {
+	if err := rebuildSource(p.Store, head.ID, p.Store.PublicDir(head.ID), func(site *store.Site, _ []render.PublicPost) error {
 		if err := restoreStorageChoice(site, local); err != nil {
 			return err
 		}
@@ -138,7 +138,7 @@ func (p *Publisher) Adopt(ctx context.Context, nameOrENS string, pemBytes []byte
 // rebuildSource reconstructs sites/<id>/ from a published tree. Everything
 // the template needs is in the public files, so a site is recoverable from
 // the network plus its key.
-func rebuildSource(st *store.Store, siteID, pubDir string, configure ...func(*store.Site) error) error {
+func rebuildSource(st *store.Store, siteID, pubDir string, configure ...func(*store.Site, []render.PublicPost) error) error {
 	b, err := os.ReadFile(filepath.Join(pubDir, "planet.json"))
 	if err != nil {
 		return err
@@ -166,7 +166,7 @@ func rebuildSource(st *store.Store, siteID, pubDir string, configure ...func(*st
 		return fmt.Errorf("planet.json id %s does not match %s", site.ID, siteID)
 	}
 	for _, apply := range configure {
-		if err := apply(&site); err != nil {
+		if err := apply(&site, articles); err != nil {
 			return err
 		}
 	}

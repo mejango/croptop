@@ -768,8 +768,10 @@
     node.content.querySelectorAll("br,p,li,div,section,h1,h2,h3,h4,pre").forEach(el => el.after(" "));
     const body = node.content.textContent.replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\*\*|__|~~/g, "").replace(/\s+/g, " ").trim();
     const tags = Object.entries(post.tags || {}).flat().join(" ");
-    const fields = [post.title || "", tags, body].map(normalizeSearch);
-    const record = {body, fields};
+    const topics = Array.isArray(post.imageTopics) ? post.imageTopics.filter(t => typeof t === "string").join(", ") : "";
+    const imageText = typeof post.imageText === "string" ? post.imageText.replace(/\s+/g, " ").trim() : "";
+    const fields = [post.title || "", tags, body, topics, imageText].map(normalizeSearch);
+    const record = {body, topics, imageText, fields};
     searchText.set(post, record);
     return record;
   };
@@ -779,14 +781,15 @@
     const hits = [];
     if (!terms.length) return hits;
     for (const post of articles) {
-      const {body, fields} = postText(post);
+      const {body, topics, imageText, fields} = postText(post);
       const ranks = terms.map(term => fields.findIndex(text => text.includes(term)));
       if (ranks.includes(-1)) continue;
       const rank = fields[0] === terms.join(" ") ? -1 : Math.max(...ranks);
-      const at = rank === 2 ? fields[2].indexOf(terms[ranks.indexOf(2)]) : 0;
+      const source = rank === 4 ? imageText : rank === 3 ? topics : body;
+      const at = rank >= 2 ? fields[rank].indexOf(terms[ranks.indexOf(rank)]) : 0;
       const start = Math.max(0, at - 70);
       const snippet = rank === 1 ? Object.values(post.tags).join(", ") :
-        (start ? "…" : "") + body.slice(start, start + 200) + (body.length > start + 200 ? "…" : "");
+        (start ? "…" : "") + source.slice(start, start + 200) + (source.length > start + 200 ? "…" : "");
       hits.push({post, rank, snippet});
     }
     return hits.sort((a,b) => a.rank - b.rank || b.post.created - a.post.created || a.post.id.localeCompare(b.post.id));
@@ -851,7 +854,7 @@
     more.textContent = "Show more matches";
     more.onclick = () => {
       more.remove();
-      for (const {post, snippet} of hits.slice(offset, offset + IndexCONFIG.defaultPageSize)) {
+      for (const {post, rank, snippet} of hits.slice(offset, offset + IndexCONFIG.defaultPageSize)) {
         const link = document.createElement("a");
         link.href = "./" + encodeURIComponent(post.id) + "/";
         link.onclick = event => {
@@ -863,6 +866,8 @@
         title.textContent = post.title || "Untitled post";
         const date = document.createElement("small");
         date.textContent = formatTimestamp(post.created);
+        if (rank === 3) date.textContent += ", Image topic";
+        if (rank === 4) date.textContent += ", Text in image";
         link.append(title, date, asking ? "“" + snippet + "”" : snippet);
         matches.append(link);
       }

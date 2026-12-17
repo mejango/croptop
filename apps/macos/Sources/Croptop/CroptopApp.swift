@@ -220,6 +220,8 @@ enum Node {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: bin)
         p.arguments = args
+        p.environment = ProcessInfo.processInfo.environment.merging(
+            ["CROPTOP_IMAGE_CACHE": ImageArchive.cacheDirectory.path]) { _, path in path }
         try? FileManager.default.createDirectory(at: dataDir, withIntermediateDirectories: true)
         let log = dataDir.appendingPathComponent("app.log")
         if !FileManager.default.fileExists(atPath: log.path) { FileManager.default.createFile(atPath: log.path, contents: nil) }

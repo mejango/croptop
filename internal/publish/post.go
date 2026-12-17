@@ -176,7 +176,16 @@ func (p *Publisher) preparePost(ctx context.Context, eng postEngine, hostURL, ip
 		return preparedPost{}, ErrPostExists
 	}
 	st := &store.Store{Root: filepath.Join(tmp, "store")}
-	if err := rebuildSource(st, head.ID, published); err != nil {
+	// A phone append carries forward only fields already published for unchanged posts.
+	images := make(map[string]render.PublicPost)
+	if err := rebuildSource(st, head.ID, published, func(_ *store.Site, articles []render.PublicPost) error {
+		for _, a := range articles {
+			if len(a.ImageTopics) > 0 || a.ImageText != "" {
+				images[a.ID] = render.PublicPost{ImageTopics: a.ImageTopics, ImageText: a.ImageText}
+			}
+		}
+		return nil
+	}); err != nil {
 		return preparedPost{}, err
 	}
 	site, err := st.Site(head.ID)
@@ -199,7 +208,7 @@ func (p *Publisher) preparePost(ctx context.Context, eng postEngine, hostURL, ip
 	if err != nil {
 		return preparedPost{}, err
 	}
-	r := &render.Renderer{Store: st, Templates: p.Render.Templates, TemplateFor: p.Render.TemplateFor, CIDs: p.Render.CIDs, FFmpeg: p.Render.FFmpeg, Log: p.Render.Log, Only: post.ID}
+	r := &render.Renderer{ParentImages: images, Store: st, Templates: p.Render.Templates, TemplateFor: p.Render.TemplateFor, CIDs: p.Render.CIDs, FFmpeg: p.Render.FFmpeg, Log: p.Render.Log, Only: post.ID}
 	if err := r.Render(ctx, site.ID); err != nil {
 		return preparedPost{}, fmt.Errorf("render: %w", err)
 	}

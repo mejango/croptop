@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/mejango/croptop/internal/config"
+	"github.com/mejango/croptop/internal/follow"
+	"github.com/mejango/croptop/internal/render"
 	"github.com/mejango/croptop/internal/store"
 	"github.com/mejango/croptop/web"
 )
@@ -28,6 +30,8 @@ func TestConsoleLibraryBrowser(t *testing.T) {
 	if err := s.Store.SavePost(id, &store.Post{ID: post, Title: "Harbor", Content: "The lighthouse illuminates the harbor."}); err != nil {
 		t.Fatal(err)
 	}
+	saveFeedFollowing(t, s, follow.Entry{IPNS: "k51photo"}, "Photos",
+		render.PublicPost{ID: post, ImageTopics: []string{"lighthouse"}, ImageText: "The lighthouse illuminates the harbor."})
 	server := httptest.NewServer(s.Handler())
 	defer server.Close()
 	cmd := exec.Command("node", "testdata/search.mjs", server.URL, id, post)

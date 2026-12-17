@@ -45,7 +45,9 @@ type Renderer struct {
 	// Only renders the pages of this one post; the others go into planet.json
 	// and the feed as they are. A post added without the rest of the site's
 	// files uses it.
-	Only string
+	Only         string
+	ImageCache   string                // local Vision cache supplied by the Mac app
+	ParentImages map[string]PublicPost // already public fields for unchanged posts during a phone append
 	// mu serializes renders: the console's and a background take-in of posts
 	// published elsewhere write the same files.
 	mu sync.Mutex
@@ -130,6 +132,7 @@ func (r *Renderer) Render(ctx context.Context, siteID string) error {
 	base := r.baseContext(site, posts, meta, settings, pub, tfs)
 
 	SortForIndex(posts)
+	images := imageCache(r.ImageCache)
 	articles := make([]map[string]any, 0, len(posts))
 	pubPosts := make([]PublicPost, 0, len(posts))
 	for _, p := range posts {
@@ -148,6 +151,13 @@ func (r *Renderer) Render(ctx context.Context, siteID string) error {
 			continue // pages are rendered and linked from the navigation, but Planet keeps them out of the feed
 		}
 		articles = append(articles, contextArticle(pp))
+		// Keep machine-generated matches in the feed, separate from authored content.
+		if r.Only == "" {
+			images.add(&pp, r.Store.PostDir(siteID, p.ID), filepath.Join(pub, p.ID))
+		} else if p.ID != r.Only {
+			parent := r.ParentImages[p.ID]
+			pp.ImageTopics, pp.ImageText = parent.ImageTopics, parent.ImageText
+		}
 		pubPosts = append(pubPosts, pp)
 	}
 

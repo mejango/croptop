@@ -11,6 +11,8 @@ import (
 	"sync"
 	"unicode/utf8"
 
+	"github.com/mejango/croptop/internal/render"
+
 	"golang.org/x/net/html"
 )
 
@@ -22,8 +24,9 @@ type searchHit struct {
 }
 
 type searchDocument struct {
-	item       feedItem
-	body, tags string
+	item                   feedItem
+	body, tags             string
+	imageText, imageTopics string
 }
 type searchSite struct {
 	stamp os.FileInfo
@@ -58,9 +61,9 @@ func (idx *searchScan) skip(id, name, path string) bool {
 	return false
 }
 func (idx *searchScan) miss() { idx.incomplete = true; idx.current.stamp = nil }
-func (idx *searchScan) add(item feedItem, tags map[string]string) {
+func (idx *searchScan) add(item feedItem, post *render.PublicPost) {
 	names := []string{}
-	for k, v := range tags {
+	for k, v := range post.Tags {
 		names = append(names, k)
 		if !strings.EqualFold(k, v) {
 			names = append(names, v)
@@ -68,6 +71,9 @@ func (idx *searchScan) add(item feedItem, tags map[string]string) {
 	}
 	sort.Strings(names)
 	doc := searchDocument{item: item, body: readerText(item.Content), tags: strings.Join(names, " ")}
+	// Keep publisher-supplied recognition separate from quotable passages.
+	doc.imageText = strings.Join(strings.Fields(post.ImageText), " ")
+	doc.imageTopics = strings.Join(post.ImageTopics, ", ")
 	doc.item.Content = ""
 	doc.item.Summary = ""
 	idx.current.docs = append(idx.current.docs, doc)
@@ -160,13 +166,20 @@ func (d searchDocument) find(terms []string) (searchHit, bool) {
 	fields := []struct {
 		name, text string
 		weight     int
-	}{{"Title", d.item.Title, 8}, {"Tag", d.tags, 4}, {"Post", d.body, 2}}
+	}{{"Title", d.item.Title, 8}, {"Tag", d.tags, 4}, {"Post", d.body, 2},
+		{"Image topic", d.imageTopics, 0}, {"Text in image", d.imageText, -1}}
 	found := make([]bool, len(terms))
 	best := 0
 	for _, f := range fields {
+		if f.text == "" {
+			continue
+		}
 		lower := strings.ToLower(f.text)
 		n, first := 0, ""
 		for i, t := range terms {
+			if f.weight <= 0 && found[i] {
+				continue
+			}
 			if strings.Contains(lower, t) {
 				found[i] = true
 				n++
@@ -175,7 +188,14 @@ func (d searchDocument) find(terms []string) (searchHit, bool) {
 				}
 			}
 		}
-		hit.score += n * f.weight
+		// If recognition supplies a missing term, show its evidence and
+		// rank below every hit fully supported by authored fields.
+		if f.weight > 0 {
+			hit.score += n * f.weight
+		} else if n > 0 {
+			hit.score = f.weight
+			best = 0
+		}
 		if n > best || (n == best && n > 0 && f.name == "Post") {
 			best = n
 			hit.Match = f.name
@@ -213,7 +233,7 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 		if scope == "following" {
 			ipns = site
 		}
-		status, err := s.walkFeed(scope, ipns, nil, func(item feedItem, _ map[string]string) {
+		status, err := s.walkFeed(scope, ipns, nil, func(item feedItem, _ *render.PublicPost) {
 			if item.ID == post && (scope == "following" || site == item.SiteID) {
 				result = &item
 			}

@@ -290,11 +290,22 @@ canonical address in Settings (eth.sucks, eth.limo, or crop.top when crop.top
 storage is on); that one is written into the site's absolute links and RSS
 feed. The default is crop.top with crop.top storage, eth.sucks without.
 
+## Image search
+
+Croptop for Mac indexes images in your posts in the background. You can
+search for recognized words and visual topics as results become available.
+
+Publishing from the Mac makes completed results searchable on the website
+and in followers’ saved copies, including for older posts. Check screenshots
+for personal details before publishing. Peers can retain earlier copies.
+If indexing is still running, publish again when it finishes to include
+the remaining results.
+
 ## Not in this version
 
 Aggregating other sites, Filebase/Pinnable/Cloudflare pinning, drafts,
 the podcast feed (`rss.xml` is generated, `podcast.xml` is not), HEIC
-images, video compression, full-text search, following other sites. Video
+images, video compression. Video
 thumbnails are generated only when `ffmpeg` is on your `PATH`.
 
 The published file layout is documented in `docs/format.md`.

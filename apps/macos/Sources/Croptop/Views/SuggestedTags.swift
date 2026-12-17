@@ -37,9 +37,9 @@ struct SuggestedTags: View {
         let selected = EditorTags.list(tags)
         let visible = suggestions.filter { !dismissed.contains(key($0)) && !selected.contains($0.name) }
         VStack(alignment: .leading, spacing: 12) {
-            if images.enabled && !visible.isEmpty {
+            if !visible.isEmpty {
                 Text("Suggested tags").font(Theme.formLabel)
-                Text("Only you can see these suggestions. Tags you add become public when you publish. Earlier copies may remain available.")
+                Text("Publishing makes image topics and recognized text searchable. Only tags you add appear in the tag list.")
                     .font(Theme.formHelp).foregroundColor(Theme.muted)
                 ForEach(visible) { topic in
                     VStack(alignment: .leading, spacing: 4) {
@@ -63,7 +63,7 @@ struct SuggestedTags: View {
         }
         .task(id: images.revision) {
             dismissed = Set(UserDefaults.standard.stringArray(forKey: Self.dismissalKey) ?? [])
-            guard images.enabled else { suggestions = []; names = [:]; return }
+            guard images.local else { suggestions = []; names = [:]; return }
             let next = await images.suggestions(site: site, post: post)
             guard !Task.isCancelled else { return }
             suggestions = next
