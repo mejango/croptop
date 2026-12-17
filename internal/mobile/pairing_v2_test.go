@@ -5,18 +5,13 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/ecdh"
-	"crypto/hkdf"
 	"crypto/mlkem"
 	"crypto/mlkem/mlkemtest"
-	"crypto/sha256"
 	"encoding/base64"
-	"encoding/binary"
 	"encoding/json"
-	"fmt"
 	"os"
-	"strconv"
-	"strings"
 	"testing"
+	"time"
 )
 
 // Test-only v2 proposal. The desktop offers both keys, the phone encapsulates.
@@ -48,15 +43,26 @@ func TestPairingV2Proposal(t *testing.T) {
 	info.SenderPublicKey = encode(sender.PublicKey().Bytes())
 	info.ReceiverPublicKey = encode(receiver.PublicKey().Bytes())
 	public := encode(kem.EncapsulationKey().Bytes())
-	transcript := []byte(strings.Join([]string{"croptop-pairing-v2", info.Origin, info.ID, info.IPNS, strconv.FormatInt(info.ExpiresAt, 10), info.SenderPublicKey, public, info.ReceiverPublicKey, encode(ct)}, "\n"))
-	salt := sha256.Sum256(transcript)
-	derive := func(label string, n int) []byte {
-		b, err := hkdf.Key(sha256.New, bytes.Join([][]byte{secret, pq}, nil), salt[:], "croptop-pairing-"+label+"-v2", n)
-		must(err)
-		return b
+	desktop := &PairingSender{sender, kem}
+	claimed := info
+	claimed.Version, claimed.KEMPublicKey, claimed.KEMCiphertext = 2, public, encode(ct)
+	key, code, err := desktop.Secrets(claimed)
+	must(err)
+	for name, mutate := range map[string]func(*PairingInfo){
+		"version":                 func(i *PairingInfo) { i.Version = 0 },
+		"sender":                  func(i *PairingInfo) { i.SenderPublicKey = i.ReceiverPublicKey },
+		"encapsulation key":       func(i *PairingInfo) { i.KEMPublicKey = "" },
+		"noncanonical ciphertext": func(i *PairingInfo) { i.KEMCiphertext += "\n" },
+		"low order point":         func(i *PairingInfo) { i.ReceiverPublicKey = encode(make([]byte, 32)) },
+		"delimiter":               func(i *PairingInfo) { i.ID += "\n" },
+	} {
+		bad := claimed
+		mutate(&bad)
+		if _, _, err := desktop.Secrets(bad); err == nil {
+			t.Errorf("accepted changed %s", name)
+		}
 	}
-	key := derive("key", 32)
-	code := fmt.Sprintf("%08d", binary.BigEndian.Uint32(derive("code", 4))%100000000)
+	transcript := PairingTranscript(claimed)
 	block, err := aes.NewCipher(key)
 	must(err)
 	gcm, err := cipher.NewGCM(block)
@@ -77,5 +83,51 @@ func TestPairingV2Proposal(t *testing.T) {
 	must(err)
 	if !bytes.Equal(bytes.TrimSpace(want), got) {
 		t.Fatal("v2 pairing fixture changed")
+	}
+}
+
+func TestHybridPairingRelayVersionAndExpiry(t *testing.T) {
+	sender, err := NewPairingSender(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	offer := pairingInput{PairingOffer: sender.Offer()}
+	start := []string{"pairings"}
+	relay := NewHybridPairingRelay("https://app.crop.top")
+	now := time.Unix(2000000000, 0)
+	relay.now = func() time.Time { return now }
+	if status, _ := NewPairingRelay(relay.origin).apply("POST", start, "site", "", offer); status != 400 {
+		t.Fatal("v1 accepted v2 offer")
+	}
+	for _, field := range []string{"version", "kem", "sender"} {
+		invalid := offer
+		switch field {
+		case "version":
+			invalid.Version = 0
+		case "kem":
+			invalid.KEMPublicKey = ""
+		case "sender":
+			invalid.SenderPublicKey = "invalid"
+		}
+		if status, _ := relay.apply("POST", start, "site", "", invalid); status != 400 {
+			t.Errorf("accepted invalid %s", field)
+		}
+	}
+	status, created := relay.apply("POST", start, "site", "", offer)
+	if status != 201 {
+		t.Fatal(status)
+	}
+	var link struct{ ID, Capability string }
+	body, err := json.Marshal(created)
+	if err != nil || json.Unmarshal(body, &link) != nil || link.ID == "" || link.Capability == "" {
+		t.Fatal("invalid link")
+	}
+	path := []string{"pairings", link.ID}
+	if status, _ := relay.apply("GET", path, "", "", pairingInput{}); status != 403 {
+		t.Fatal("unauthorized read")
+	}
+	now = now.Add(10 * time.Minute)
+	if status, _ := relay.apply("GET", path, "", link.Capability, pairingInput{}); status != 404 || len(relay.entries) != 0 {
+		t.Fatal("retained expired offer")
 	}
 }

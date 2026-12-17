@@ -5,6 +5,7 @@ import (
 	"crypto/cipher"
 	"crypto/ecdh"
 	"crypto/hkdf"
+	"crypto/mlkem"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -24,6 +25,9 @@ import (
 // PairingInfo contains only public transcript material. The relay has no key
 // material with which to decrypt the optional single-use envelope.
 type PairingInfo struct {
+	Version           int    `json:"v,omitempty"`
+	KEMPublicKey      string `json:"kemPublicKey,omitempty"`
+	KEMCiphertext     string `json:"kemCiphertext,omitempty"`
 	ID                string `json:"id"`
 	Origin            string `json:"origin"`
 	IPNS              string `json:"ipns"`
@@ -43,6 +47,7 @@ type pairingEntry struct {
 // PairingRelay is deliberately ephemeral: only the encrypted transfer lives
 // here, for at most ten minutes. Restarting safely cancels pending transfers.
 type PairingRelay struct {
+	version int
 	mu      sync.Mutex
 	origin  string
 	entries map[string]*pairingEntry
@@ -51,6 +56,13 @@ type PairingRelay struct {
 
 func NewPairingRelay(origin string) *PairingRelay {
 	return &PairingRelay{origin: strings.TrimRight(origin, "/"), entries: make(map[string]*pairingEntry), now: time.Now}
+}
+
+// NewHybridPairingRelay is opt-in. Never negotiate down within a connection.
+func NewHybridPairingRelay(origin string) *PairingRelay {
+	p := NewPairingRelay(origin)
+	p.version = hybridVersion
+	return p
 }
 
 func pairingRandom() string {
@@ -98,7 +110,8 @@ func pairingDecode(w http.ResponseWriter, r *http.Request, out any) bool {
 }
 
 type pairingInput struct {
-	SenderPublicKey   string `json:"senderPublicKey"`
+	PairingOffer
+	KEMCiphertext     string `json:"kemCiphertext"`
 	ReceiverPublicKey string `json:"receiverPublicKey"`
 	Nonce             string `json:"nonce"`
 	Ciphertext        string `json:"ciphertext"`
@@ -138,6 +151,14 @@ func (p *PairingRelay) apply(method string, parts []string, ipns, capability str
 			delete(p.entries, id)
 		}
 	}
+	if method == http.MethodPost && in.Version != p.version {
+		fail(400, "pairing_version", "Update Croptop on both devices and start a new connection.")
+		return
+	}
+	if p.version == 0 && (in.KEMPublicKey != "" || in.KEMCiphertext != "") {
+		fail(400, "pairing_version", "Unexpected hybrid key material.")
+		return
+	}
 	if len(parts) == 1 {
 		if method != http.MethodPost {
 			fail(405, "method", "Use POST to start a connection.")
@@ -147,7 +168,18 @@ func (p *PairingRelay) apply(method string, parts []string, ipns, capability str
 			fail(401, "unauthorized", "Connect your site first.")
 			return
 		}
-		if _, err := pairingPublicKey(in.SenderPublicKey); err != nil {
+		if p.version == hybridVersion {
+			_, err := canonicalBytes(in.SenderPublicKey, 32)
+			pub, ke := canonicalBytes(in.KEMPublicKey, mlkem.EncapsulationKeySize768)
+			if err != nil || ke != nil {
+				fail(400, "pairing_key", "Invalid hybrid offer.")
+				return
+			}
+			if _, err := mlkem.NewEncapsulationKey768(pub); err != nil {
+				fail(400, "pairing_key", "Invalid encapsulation key.")
+				return
+			}
+		} else if _, err := pairingPublicKey(in.SenderPublicKey); err != nil {
 			fail(400, "pairing_key", err.Error())
 			return
 		}
@@ -162,7 +194,7 @@ func (p *PairingRelay) apply(method string, parts []string, ipns, capability str
 			return
 		}
 		id, cap := pairingRandom(), pairingRandom()
-		e := &pairingEntry{PairingInfo: PairingInfo{ID: id, Origin: p.origin, IPNS: ipns, SenderPublicKey: in.SenderPublicKey, ExpiresAt: now + 600, State: "waiting"}, capabilityHash: sha256.Sum256([]byte(cap))}
+		e := &pairingEntry{PairingInfo: PairingInfo{Version: p.version, KEMPublicKey: in.KEMPublicKey, ID: id, Origin: p.origin, IPNS: ipns, SenderPublicKey: in.SenderPublicKey, ExpiresAt: now + 600, State: "waiting"}, capabilityHash: sha256.Sum256([]byte(cap))}
 		p.entries[id] = e
 		time.AfterFunc(10*time.Minute, func() { p.mu.Lock(); delete(p.entries, id); p.mu.Unlock() })
 		reply(201, struct {
@@ -180,7 +212,8 @@ func (p *PairingRelay) apply(method string, parts []string, ipns, capability str
 	if len(parts) == 3 {
 		action = parts[2]
 	}
-	receiver := action == "claim" || action == "consume"
+	offerRead := p.version == hybridVersion && method == http.MethodGet && action == "" && capability != ""
+	receiver := offerRead || action == "claim" || action == "consume"
 	if receiver {
 		h := sha256.Sum256([]byte(capability))
 		// Keep the tombstone to deny replay, but discard the actual capability.
@@ -208,15 +241,23 @@ func (p *PairingRelay) apply(method string, parts []string, ipns, capability str
 	}
 	switch action {
 	case "claim":
-		if _, err := pairingPublicKey(in.ReceiverPublicKey); err != nil {
+		if p.version == hybridVersion {
+			_, err := canonicalBytes(in.ReceiverPublicKey, 32)
+			_, ke := canonicalBytes(in.KEMCiphertext, mlkem.CiphertextSize768)
+			if err != nil || ke != nil {
+				fail(400, "pairing_key", "Invalid hybrid claim.")
+				return
+			}
+		} else if _, err := pairingPublicKey(in.ReceiverPublicKey); err != nil {
 			fail(400, "pairing_key", err.Error())
 			return
 		}
-		if e.ReceiverPublicKey != "" && e.ReceiverPublicKey != in.ReceiverPublicKey {
+		if e.ReceiverPublicKey != "" && (e.ReceiverPublicKey != in.ReceiverPublicKey || e.KEMCiphertext != in.KEMCiphertext) {
 			fail(409, "pairing_claimed", "Another device opened this connection. Start a new connection.")
 			return
 		}
 		if e.State == "waiting" {
+			e.KEMCiphertext = in.KEMCiphertext
 			e.ReceiverPublicKey, e.State = in.ReceiverPublicKey, "claimed"
 		}
 		info := e.PairingInfo
@@ -259,12 +300,18 @@ func (p *PairingRelay) apply(method string, parts []string, ipns, capability str
 }
 
 func PairingTranscript(info PairingInfo) []byte {
+	if info.Version == hybridVersion {
+		return hybridTranscript(info)
+	}
 	return []byte(strings.Join([]string{"croptop-pairing-v1", info.Origin, info.ID, info.IPNS, strconv.FormatInt(info.ExpiresAt, 10), info.SenderPublicKey, info.ReceiverPublicKey}, "\n"))
 }
 
 // PairingSecrets is shared by the existing publisher and conformance tests.
 // The relay never calls it and never possesses an ephemeral private key.
 func PairingSecrets(private *ecdh.PrivateKey, peer string, info PairingInfo) ([]byte, string, error) {
+	if info.Version != 0 {
+		return nil, "", errors.New("expected v1 pairing")
+	}
 	b, err := pairingPublicKey(peer)
 	if err != nil {
 		return nil, "", err

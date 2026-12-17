@@ -89,7 +89,11 @@ func phoneHostedFixture(t *testing.T, s *Server, site *store.Site, override func
 			relay.ServeHTTP(w, r, site.IPNS)
 		}
 	}))
-	relay = mobile.NewPairingRelay(service.URL)
+	if s.hybridPairing {
+		relay = mobile.NewHybridPairingRelay(service.URL)
+	} else {
+		relay = mobile.NewPairingRelay(service.URL)
+	}
 	s.MobileOrigin = service.URL
 	t.Cleanup(service.Close)
 	return &calls

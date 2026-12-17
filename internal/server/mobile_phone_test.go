@@ -131,13 +131,16 @@ func TestPhonePairingConfirmationEncryptsAndQRIsPrivate(t *testing.T) {
 	defer service.Close()
 	s.MobileOrigin = service.URL
 	relay = mobile.NewPairingRelay(service.URL)
-	sender, _ := ecdh.P256().GenerateKey(rand.Reader)
+	sender, err := mobile.NewPairingSender(false)
+	if err != nil {
+		t.Fatal(err)
+	}
 	receiver, _ := ecdh.P256().GenerateKey(rand.Reader)
 	var created struct {
 		mobile.PairingInfo
 		Capability string `json:"capability"`
 	}
-	if err := s.phoneAPI(context.Background(), "POST", "/pairings", "session", map[string]string{"senderPublicKey": base64.StdEncoding.EncodeToString(sender.PublicKey().Bytes())}, &created); err != nil {
+	if err := s.phoneAPI(context.Background(), "POST", "/pairings", "session", sender.Offer(), &created); err != nil {
 		t.Fatal(err)
 	}
 	capability := created.Capability

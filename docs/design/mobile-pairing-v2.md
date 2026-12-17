@@ -31,3 +31,19 @@ The example offer and claim are 1,670 and 1,545 bytes of compact JSON. Each fits
 - Go recomputes the fixture. Node WebCrypto independently decapsulates and decrypts. Android's JVM test reproduces deterministic phone encapsulation with Bouncy Castle 1.80. Swift checks X25519, derivation and decryption with the fixture KEM secret and separately tests native decapsulation on OS 26.
 - Node coverage does not establish browser support. Check target browsers and decide how to support iOS 17 through 25 before enabling this protocol. Real phone encapsulation and end-to-end confirmation are still required.
 - Review the proposed combiner and transcript before use. Decide whether older clients must update. Reject a version mismatch within a v2 exchange. A relay rollout, client activation and changes to v1 support each need explicit approval.
+
+## Prototype transport
+
+The phone needs the public offer before it can encapsulate. For v2 only, it reads the pairing resource with GET and the existing X-Croptop-Pairing capability header before submitting a claim. The relay returns public metadata without the encrypted envelope. The Worker already forwards this method and header. The phone checks the origin, ID, expiry, site and version, then verifies that the claim response preserves the offer and echoes its exact key and ciphertext. Send v=2 on every POST in this flow. A v2 relay accepts only v2 and the desktop checks the echoed version and keys. The encrypted site export retains its independent version 1 payload schema.
+
+The prototype runs only when explicitly selected by the local test harness. Run `go test ./internal/server -run TestHybridPairingExchange -count=1 -v` with a Node 24 build that supports ML-KEM WebCrypto. The test sends a disposable QR link through stdin, confirms the derived code and compares a digest of the decrypted identity. It does not install a phone key. The production relay, desktop, Worker and phone clients have no activation change.
+
+## Compatibility evaluation (2026-12-17)
+
+Keep iOS 17, Android API 26 and the current browser targets pending implementation review. Local Chromium 153.0.8010.12 and WebKit 26.6 generated X25519 keys but exposed no WebCrypto encapsulateBits. Node 24.24.0 completed the exchange. The iOS 26 CryptoKit test still needs an OS 26 runtime. The existing Android Bouncy Castle 1.80 JVM fixture is evidence for encapsulation only.
+
+- [Swift Crypto](https://github.com/apple/swift-crypto#implementation) re-exports CryptoKit on Apple platforms, so adding it alone does not backport the missing algorithm.
+- [mlkem-native](https://github.com/pq-code-package/mlkem-native) is a candidate for a shared encapsulation implementation compiled for iOS and WebAssembly. Its verification work does not automatically cover a WebAssembly build, randomness bridge, Swift wrapper or shipped artifacts. Measure build size and test exact artifacts on supported devices before adoption.
+- [Noble post-quantum](https://github.com/paulmillr/noble-post-quantum#security) reports a self-audit and no independent audit. Do not describe it as independently audited.
+
+For any fallback, record an immutable source revision, artifact hashes, license, review scope and update procedure. Verify both the shared vector and fresh desktop exchange with packaged clients before enabling v2. Never silently retry v1 after a failed v2 offer.

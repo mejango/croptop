@@ -3,8 +3,6 @@ package server
 import (
 	"bytes"
 	"context"
-	"crypto/ecdh"
-	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
@@ -36,7 +34,7 @@ var defaultMobileOrigin = "https://croptop-phone-923c1bafd14ea328.croptop.worker
 type phoneConnection struct {
 	SiteID, Name, Token, URL string
 	Info                     mobile.PairingInfo
-	Private                  *ecdh.PrivateKey
+	Private                  *mobile.PairingSender
 	Context                  context.Context
 	Cancel                   context.CancelFunc
 }
@@ -388,11 +386,11 @@ func (s *Server) preparePhone(ctx context.Context, siteID string, options phoneP
 	if err := s.phoneAPI(ctx, "PUT", "/connection", token, map[string]bool{"enabled": true}, nil); err != nil {
 		return nil, phoneFailure(502, err)
 	}
-	private, err := ecdh.P256().GenerateKey(rand.Reader)
+	private, err := mobile.NewPairingSender(s.hybridPairing)
 	if err != nil {
 		return nil, phoneFailure(500, err)
 	}
-	pub := base64.StdEncoding.EncodeToString(private.PublicKey().Bytes())
+	offer := private.Offer()
 	var pairing struct {
 		mobile.PairingInfo
 		Capability string `json:"capability"`
@@ -400,10 +398,10 @@ func (s *Server) preparePhone(ctx context.Context, siteID string, options phoneP
 	if _, err := s.currentPhoneSite(ctx, site, true); err != nil {
 		return nil, err
 	}
-	if err := s.phoneAPI(ctx, "POST", "/pairings", token, map[string]string{"senderPublicKey": pub}, &pairing); err != nil {
+	if err := s.phoneAPI(ctx, "POST", "/pairings", token, offer, &pairing); err != nil {
 		return nil, phoneFailure(502, err)
 	}
-	if !phonePairingInfoValid(pairing.PairingInfo, origin, site.IPNS, pub) || !phoneOpaqueToken(pairing.Capability) {
+	if !phonePairingInfoValid(pairing.PairingInfo, origin, site.IPNS, offer) || !phoneOpaqueToken(pairing.Capability) {
 		return nil, phoneFailure(502, errors.New("invalid phone connection response"))
 	}
 	link := origin + "/#pair=" + pairing.ID + "." + pairing.Capability
@@ -594,9 +592,9 @@ func (s *Server) waitPhoneReady(ctx context.Context, ipns, token string, publish
 	}
 }
 
-func phonePairingInfoValid(info mobile.PairingInfo, origin, ipns, sender string) bool {
+func phonePairingInfoValid(info mobile.PairingInfo, origin, ipns string, offer mobile.PairingOffer) bool {
 	now := time.Now().Unix()
-	return phoneOpaqueToken(info.ID) && info.Origin == origin && info.IPNS == ipns && info.SenderPublicKey == sender && info.ExpiresAt > now && info.ExpiresAt <= now+660
+	return phoneOpaqueToken(info.ID) && info.Origin == origin && info.IPNS == ipns && offer.Matches(info) && info.ExpiresAt > now && info.ExpiresAt <= now+660
 }
 
 func phoneOpaqueToken(value string) bool {
@@ -660,7 +658,7 @@ func (s *Server) phonePairingStatus(ctx context.Context, p *phoneConnection) (mo
 	if err := s.phoneAPI(ctx, "GET", "/pairings/"+p.Info.ID, p.Token, nil, &info); err != nil {
 		return info, err
 	}
-	if !phonePairingInfoValid(info, p.Info.Origin, p.Info.IPNS, p.Info.SenderPublicKey) || info.ID != p.Info.ID || info.ExpiresAt != p.Info.ExpiresAt {
+	if !phonePairingInfoValid(info, p.Info.Origin, p.Info.IPNS, p.Info.Offer()) || info.ID != p.Info.ID || info.ExpiresAt != p.Info.ExpiresAt {
 		return info, errors.New("connection details changed; start Connect phone again")
 	}
 	return info, nil
@@ -678,7 +676,7 @@ func (s *Server) phoneConnectionStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	code := ""
 	if info.ReceiverPublicKey != "" && p.Private != nil {
-		_, code, err = mobile.PairingSecrets(p.Private, info.ReceiverPublicKey, info)
+		_, code, err = p.Private.Secrets(info)
 		if err != nil {
 			writeErr(w, 502, errors.New("invalid phone connection key"))
 			return
@@ -733,7 +731,7 @@ func (s *Server) confirmPhoneConnection(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, 409, errors.New("open the connection link on your phone first"))
 		return
 	}
-	_, code, err := mobile.PairingSecrets(p.Private, info.ReceiverPublicKey, info)
+	_, code, err := p.Private.Secrets(info)
 	if err != nil {
 		writeErr(w, 502, errors.New("invalid phone connection key"))
 		return
@@ -767,7 +765,7 @@ func (s *Server) confirmPhoneConnection(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, 500, err)
 		return
 	}
-	nonce, ciphertext, err := mobile.EncryptPairing(p.Private, info, plaintext)
+	nonce, ciphertext, err := p.Private.Encrypt(info, plaintext)
 	for i := range plaintext {
 		plaintext[i] = 0
 	}
@@ -783,7 +781,11 @@ func (s *Server) confirmPhoneConnection(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, 409, errors.New("connection cancelled; start again"))
 		return
 	}
-	if err := s.phoneAPI(ctx, "POST", "/pairings/"+info.ID+"/complete", p.Token, map[string]string{"nonce": nonce, "ciphertext": ciphertext}, nil); err != nil {
+	completion := map[string]any{"nonce": nonce, "ciphertext": ciphertext}
+	if info.Version != 0 {
+		completion["v"] = info.Version
+	}
+	if err := s.phoneAPI(ctx, "POST", "/pairings/"+info.ID+"/complete", p.Token, completion, nil); err != nil {
 		writeErr(w, 502, err)
 		return
 	}

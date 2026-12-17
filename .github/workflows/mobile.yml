@@ -22,6 +22,11 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: "1.27"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Require WebCrypto support for the hybrid pairing receiver
+        run: node -e "if (!crypto.subtle.encapsulateBits) process.exit(1)"
       - name: Publication, cancellation, recovery and desktop connection race checks
         run: go test -race -p 1 ./internal/ctxlock ./internal/render ./internal/publish ./internal/mobile ./internal/server ./scripts/mobile-smoke/bootstrap
       - name: Isolated pilot packaging and signing cleanup guards
