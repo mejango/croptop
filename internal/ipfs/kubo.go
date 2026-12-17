@@ -8,7 +8,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"crypto/sha512"
-	"encoding/hex"
+
 	"fmt"
 	"io"
 	"net/http"
@@ -20,6 +20,20 @@ import (
 
 const KuboVersion = "v0.43.0"
 const distBase = "https://dist.ipfs.tech/kubo/"
+
+// From https://github.com/ipfs/kubo/releases/tag/v0.43.0 (*.sha512).
+// Keep the version in each key so an unreviewed version bump fails closed.
+var kuboSHA512 = map[string]string{
+	"kubo_v0.43.0_darwin-amd64.tar.gz":  "7edd038e9208b8024ef14329102a8bc40827c21337bb2d38ea52400c57a04e3c092086a11c9d342b85083a71df4bf77130fd676bdb68628b2d9e8e6f511ee305",
+	"kubo_v0.43.0_darwin-arm64.tar.gz":  "2377bc886b340087b20d5a9bdd025e5a6ed4b7e910ac04fa0d0e26f5b7e189b31a33f6cc682c0aaec2695a65b8a38d1f5bfce505c2948c0ea08ee64009034ef6",
+	"kubo_v0.43.0_freebsd-amd64.tar.gz": "a98e1a8afaa5e4c07d8755be6605cce9e731621c35d70ac1e83e1bcf7ef2c6959e87df3881ee09f06f5c7ccc2e6111a230b91088d2e04c90c41eb0681fba0947",
+	"kubo_v0.43.0_linux-amd64.tar.gz":   "6af21cd24a307d94326807b3d3827064c74fb7122f83b6940af250e6ae40da250e0ec0e1f3551256b78cd204623ed56c32ce735bbe28bdcc787b36943c52458a",
+	"kubo_v0.43.0_linux-arm64.tar.gz":   "aae6c766ec2436f27bbd2d6ab5f8de7d2ced4dc83abc5b54b17bd58a80c28f1ea2e38840305e22f08bd01c55cf8263745675da1bbda2ac0bcde268e9e61e3818",
+	"kubo_v0.43.0_linux-riscv64.tar.gz": "5c784e79f6a23ff6467fcd1de164fac0ef74e968579fce47595078feed9236dd0956568346e924c567ff9534d8f9836162bf133f4a9fa4b9e27087e1a70e1d7b",
+	"kubo_v0.43.0_openbsd-amd64.tar.gz": "ebc1461d20fed98d3b4e016904450767110a671322692884414222616b9bcaef863dba299c7bd96805edd1d24463736b290bc55b184305f81d2db0f6b8666b34",
+	"kubo_v0.43.0_windows-amd64.zip":    "0486721fc406d36c9d70d16dc3984e70c50d5f1d1c890de3864a6904564080adb3f73546162ad30a8e1ee43024a18bf900fbda2b6c131197351ff2e8b9782178",
+	"kubo_v0.43.0_windows-arm64.zip":    "6d4bb67ca78219e45bb6375d3d46852e145fd293fe566be03380023d067c9edcccf7887d23bb1ce46152e45177b9a0af282fdd7b8b19a34d5df8fddc58412a75",
+}
 
 func assetName(goos, goarch string) string {
 	ext := ".tar.gz"
@@ -53,23 +67,26 @@ func EnsureKubo(dir string, progress func(string)) (string, error) {
 	}
 	asset := assetName(runtime.GOOS, runtime.GOARCH)
 	url := distBase + KuboVersion + "/" + asset
+	want, ok := kuboSHA512[asset]
+	if !ok {
+		return "", fmt.Errorf("no pinned SHA-512 for %s", asset)
+	}
+	return installKubo(bin, url, want, progress)
+}
+
+func installKubo(bin, url, want string, progress func(string)) (string, error) {
 	progress("downloading " + url)
 	archive, err := fetch(url)
 	if err != nil {
 		return "", err
 	}
-	sums, err := fetch(url + ".sha512")
-	if err != nil {
-		return "", err
-	}
-	want := strings.Fields(string(sums))[0]
-	got := hex.EncodeToString(func() []byte { h := sha512.Sum512(archive); return h[:] }())
+	got := fmt.Sprintf("%x", sha512.Sum512(archive))
 	if got != want {
 		return "", fmt.Errorf("sha512 mismatch for %s: got %s want %s", url, got, want)
 	}
 	progress("verified sha512, extracting")
 	var body []byte
-	if strings.HasSuffix(asset, ".zip") {
+	if strings.HasSuffix(url, ".zip") {
 		body, err = extractZip(archive, "kubo/"+binaryName())
 	} else {
 		body, err = extractTarGz(archive, "kubo/"+binaryName())
@@ -80,7 +97,7 @@ func EnsureKubo(dir string, progress func(string)) (string, error) {
 	if err := os.WriteFile(bin, body, 0o755); err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(filepath.Join(dir, "VERSION"), []byte(KuboVersion+"\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(filepath.Dir(bin), "VERSION"), []byte(KuboVersion+"\n"), 0o644); err != nil {
 		return "", err
 	}
 	progress("kubo " + KuboVersion + " ready")
