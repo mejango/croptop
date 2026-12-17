@@ -21,9 +21,11 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/mejango/croptop/internal/releasemanifest"
 )
 
-const Repo = "mejango/croptop"
+const Repo = releasemanifest.Repo
 
 type Release struct {
 	Tag    string  `json:"tag_name"`
@@ -94,8 +96,8 @@ func InsideAppBundle(exe string) bool {
 	return strings.Contains(exe, ".app/Contents/")
 }
 
-// Apply downloads the platform archive, checks its SHA-256 against
-// checksums.txt, and swaps it in for the running executable. It returns the
+// Apply requires both release signatures and checks the platform archive
+// against the signed inventory and checksums.txt before replacement. It returns the
 // executable path; the caller restarts.
 func Apply(ctx context.Context, r *Release, log func(string)) (string, error) {
 	exe, err := os.Executable()
@@ -112,7 +114,11 @@ func Apply(ctx context.Context, r *Release, log func(string)) (string, error) {
 	if runtime.GOOS == "windows" {
 		ext = ".zip"
 	}
-	archive, err := download(ctx, r, ext, log)
+	keys, err := releasemanifest.Pinned()
+	if err != nil {
+		return "", err
+	}
+	archive, err := download(ctx, r, ext, log, keys, fetch)
 	if err != nil {
 		return "", err
 	}
@@ -140,34 +146,59 @@ func Apply(ctx context.Context, r *Release, log func(string)) (string, error) {
 	return exe, nil
 }
 
-func download(ctx context.Context, r *Release, ext string, log func(string)) ([]byte, error) {
+func download(ctx context.Context, r *Release, ext string, log func(string), keys releasemanifest.PublicKeys, get func(context.Context, string, int64) ([]byte, error)) ([]byte, error) {
 	want := fmt.Sprintf("croptop_%s_%s_%s%s", r.Version(), runtime.GOOS, runtime.GOARCH, ext)
-	var asset, sums *Asset
-	for i := range r.Assets {
-		switch r.Assets[i].Name {
-		case want:
-			asset = &r.Assets[i]
-		case "checksums.txt":
-			sums = &r.Assets[i]
+	assets := make(map[string]string)
+	for _, a := range r.Assets {
+		if _, found := assets[a.Name]; found {
+			return nil, fmt.Errorf("duplicate release asset %q", a.Name)
+		}
+		assets[a.Name] = a.URL
+	}
+	for _, name := range []string{want, "checksums.txt", "manifest.json", "manifest.json.sig"} {
+		if _, ok := assets[name]; !ok {
+			return nil, fmt.Errorf("release %s has no %s", r.Tag, name)
 		}
 	}
-	if asset == nil {
-		return nil, fmt.Errorf("release %s has no build for %s/%s", r.Tag, runtime.GOOS, runtime.GOARCH)
+	if !releasemanifest.ValidName(r.Tag) {
+		return nil, errors.New("invalid release tag")
 	}
-	if sums == nil {
-		return nil, fmt.Errorf("release %s has no checksums.txt", r.Tag)
+	read := func(name string, limit int64) ([]byte, error) {
+		url := "https://github.com/" + Repo + "/releases/download/" + r.Tag + "/" + name
+		if assets[name] != url {
+			return nil, fmt.Errorf("unexpected release URL for %s", name)
+		}
+		return get(ctx, url, limit)
 	}
-	log("downloading " + asset.Name)
-	archive, err := fetch(ctx, asset.URL)
+	raw, err := read("manifest.json", releasemanifest.MaxManifest)
 	if err != nil {
 		return nil, err
 	}
-	list, err := fetch(ctx, sums.URL)
+	sig, err := read("manifest.json.sig", releasemanifest.MaxSignature)
 	if err != nil {
 		return nil, err
 	}
-	if !checksumMatches(list, archive, asset.Name) {
-		return nil, fmt.Errorf("checksum of %s does not match the release", asset.Name)
+	m, err := keys.Verify(r.Tag, raw, sig)
+	if err != nil {
+		return nil, err
+	}
+	if m.SHA256[want] == "" {
+		return nil, fmt.Errorf("missing signed digest for %s", want)
+	}
+	log("downloading " + want)
+	archive, err := read(want, 200<<20)
+	if err != nil {
+		return nil, err
+	}
+	if err := m.Check(want, archive); err != nil {
+		return nil, err
+	}
+	list, err := read("checksums.txt", 1<<20)
+	if err != nil {
+		return nil, err
+	}
+	if !checksumMatches(list, archive, want) {
+		return nil, fmt.Errorf("checksum of %s does not match the release", want)
 	}
 	return archive, nil
 }
@@ -201,7 +232,7 @@ func Restart(exe string) error {
 	return execSelf(exe, os.Args, os.Environ())
 }
 
-func fetch(ctx context.Context, url string) ([]byte, error) {
+func fetch(ctx context.Context, url string, limit int64) ([]byte, error) {
 	req, _ := http.NewRequestWithContext(ctx, "GET", url, nil)
 	req.Header.Set("User-Agent", "croptop")
 	resp, err := (&http.Client{Timeout: 5 * time.Minute}).Do(req)
@@ -212,7 +243,11 @@ func fetch(ctx context.Context, url string) ([]byte, error) {
 	if resp.StatusCode != 200 {
 		return nil, fmt.Errorf("%s: %s", url, resp.Status)
 	}
-	return io.ReadAll(io.LimitReader(resp.Body, 200<<20))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if int64(len(data)) > limit {
+		return nil, errors.New("release file exceeds size limit")
+	}
+	return data, err
 }
 
 // extract pulls the croptop binary out of a release archive.
