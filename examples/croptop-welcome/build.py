@@ -22,7 +22,7 @@ film_uri=uri('herons.mp4','video/mp4')
 film_poster_uri=uri('herons.jpg','image/jpeg')
 waveform=json.loads((root/'media'/'waveform.json').read_text())
 radio_waveform=json.loads((root/'media'/'radio-waveform.json').read_text())
-PHOTO_CROP={'start':(1.04,.62),'essays':(1.3,.55),'music':(1.14,.42),'documents':(1.18,.55),'video':(1.12,.5),'writing':(1.4,.45),'audio':(1.1,.6),'film':(1.4,.5),'art':(1.06,.5),'bots':(1.14,.5),'network':(2.1,.52),'faq':(1.05,.6),'studio':(1.05,.4)}
+PHOTO_CROP={'start':(1.04,.62),'music':(1.14,.42),'documents':(1.18,.55),'video':(1.12,.5),'writing':(1.4,.45),'audio':(1.1,.6),'film':(1.4,.5),'art':(1.16,.5),'bots':(1.14,.5),'network':(2.1,.52),'faq':(1.05,.6),'studio':(1.14,.4)}
 def photo(key):
     f=root/'photo'/(key+'.jpg')
     return {'photo':'data:image/jpeg;base64,'+base64.b64encode(f.read_bytes()).decode(),'photoCrop':PHOTO_CROP[key]} if f.exists() else {}
