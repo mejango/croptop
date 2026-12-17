@@ -28,6 +28,7 @@
 		681ACB54D70EF538EB2D1AD7 /* ConnectionLifecycleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9FCF3124FF3B58F03B9A4B9E /* ConnectionLifecycleTests.swift */; };
 		69BA9B3DE47D9AAF0CE9B724 /* DeviceStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3FC97EDCC829995AD3018605 /* DeviceStorage.swift */; };
 		6A1AEBD9FE3710122AD13E60 /* ImageIntakeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2D17CEFC40B613E86D10D04 /* ImageIntakeTests.swift */; };
+		71E6B28932792ED369586968 /* ipns-pq-v1.json in Resources */ = {isa = PBXBuildFile; fileRef = 1D2D81500ABC855EF257C0BB /* ipns-pq-v1.json */; };
 		9FB1EF4D69EAD78019FB54F5 /* mobile-pairing-v2.json in Resources */ = {isa = PBXBuildFile; fileRef = C958A7DC434711F00EFF87F9 /* mobile-pairing-v2.json */; };
 		A50BE35E9265E2474893D119 /* BoundedFileTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 514C600DFA52E99F239C7F23 /* BoundedFileTests.swift */; };
 		AD8BCE39B6113CC7242F1240 /* ImageIntake.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4279D9076E5C9CE8717B9267 /* ImageIntake.swift */; };
@@ -75,6 +76,7 @@
 
 /* Begin PBXFileReference section */
 		0A5810E6ECC583C08EEBE044 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		1D2D81500ABC855EF257C0BB /* ipns-pq-v1.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "ipns-pq-v1.json"; sourceTree = "<group>"; };
 		20B39D6D86F232522FB69BF3 /* CroptopShare.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = CroptopShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		20EF14A0898E836F14A8E40D /* CroptopUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = CroptopUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		22BF6E8D940B3C71ABE45DF8 /* ComposerModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComposerModel.swift; sourceTree = "<group>"; };
@@ -217,6 +219,7 @@
 		AC8013FDBEE6F0A890CC67C3 /* testdata */ = {
 			isa = PBXGroup;
 			children = (
+				1D2D81500ABC855EF257C0BB /* ipns-pq-v1.json */,
 				EC9842665D6F40E8EF696159 /* mobile-pairing-v1.json */,
 				C958A7DC434711F00EFF87F9 /* mobile-pairing-v2.json */,
 				8B5D9C50F85B3F090964F77F /* site-identity-v1.json */,
@@ -445,6 +448,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				71E6B28932792ED369586968 /* ipns-pq-v1.json in Resources */,
 				60BC6F93D0B4246A5A89E859 /* mobile-pairing-v1.json in Resources */,
 				9FB1EF4D69EAD78019FB54F5 /* mobile-pairing-v2.json in Resources */,
 				5EF54AB8BA5AD14B7ED3E7FA /* mobile-protocol-fixture.json in Resources */,

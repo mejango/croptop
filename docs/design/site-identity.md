@@ -2,7 +2,7 @@
 
 A site keeps its Ed25519 IPNS address and gains one ML-DSA-65 key. The first binding relies on Ed25519 and a self-signature from the new key. Once a host or follower has saved that binding, it requires continuity with the saved key. Protect those saved records alongside the site files. A fresh client without a pin still relies on the first binding it sees.
 
-The IPNS record itself remains Ed25519. Dual signatures authenticate Croptop host uploads, name claims, phone sessions and address changes. A binding alone does **not** authenticate every page fetched over public IPFS. A copy of a valid binding can accompany unrelated content. Direct IPNS resolution, ENS and software updates have their own trust assumptions.
+The development branch adds an [ML-DSA-65 signature over each IPNS update](ipns-pq-prototype.md) alongside the standard Ed25519 signature. The embedded follower enforces both after verifying its first co-signed update. Version 0.13.35 and ordinary IPNS readers still use classical IPNS verification. A copied binding alone cannot authenticate a destination. Direct gateway access, ENS and software updates have their own trust assumptions.
 
 ## Upgrade and back up
 
