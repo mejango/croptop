@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -72,6 +73,14 @@ func (s *Server) Locker() sync.Locker { return &s.mu }
 var uuidRe = regexp.MustCompile(`^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$`)
 
 func (s *Server) Handler() http.Handler {
+	addr := s.Cfg.Listen
+	if addr == "" {
+		addr = config.DefaultListen
+	}
+	return s.handler(addr)
+}
+
+func (s *Server) handler(addr string) http.Handler {
 	mux := http.NewServeMux()
 	s.routesAPI(mux)
 	s.routesCroptop(mux)
@@ -130,7 +139,25 @@ func (s *Server) Handler() http.Handler {
 		}
 		http.NotFound(w, r)
 	})
-	return s.auth(mux)
+	next := s.auth(mux)
+	bind, port, _ := net.SplitHostPort(addr)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Use the actual listener for ephemeral ports and wildcard LAN binds.
+		local, expected := "", port
+		if tcp, ok := r.Context().Value(http.LocalAddrContextKey).(*net.TCPAddr); ok {
+			local, expected = tcp.IP.String(), strconv.Itoa(tcp.Port)
+		}
+		host, supplied, err := net.SplitHostPort(r.Host)
+		if err != nil && expected == "80" {
+			host, supplied, _ = net.SplitHostPort(r.Host + ":80")
+		}
+		allowed := strings.EqualFold(host, "localhost") || host == "127.0.0.1" || host == "::1" || strings.EqualFold(host, bind) || host == local
+		if host == "" || !allowed || supplied != expected {
+			http.Error(w, "misdirected request", http.StatusMisdirectedRequest)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // auth requires HTTP Basic (user "Croptop") when a passcode is configured,
@@ -186,7 +213,7 @@ func (s *Server) ListenAndServe(ctx context.Context, addr string) error {
 			}
 		}
 	}
-	srv := &http.Server{Addr: addr, Handler: s.Handler()}
+	srv := &http.Server{Addr: addr, Handler: s.handler(addr)}
 	go s.RunComposites(ctx)
 	go func() {
 		<-ctx.Done()
