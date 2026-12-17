@@ -17,8 +17,7 @@ class PairingFlow(
     private lateinit var origin: String
     private lateinit var id: String
     private lateinit var capability: String
-    private lateinit var protocol: PairingProtocol
-    private lateinit var claim: PairingProtocol.Claim
+    private lateinit var pending: HybridPairing.Pending
     private lateinit var originalConnection: ConnectionSnapshot
     private var dialog: AlertDialog? = null
     @Volatile private var canceled = false
@@ -29,7 +28,7 @@ class PairingFlow(
     @Synchronized fun cancel() {
         canceled = true
         capability = ""
-        if (::protocol.isInitialized) protocol.close()
+        if (::pending.isInitialized) pending.close()
         activity.runOnUiThread { dialog?.dismiss(); dialog = null }
     }
 
@@ -51,10 +50,11 @@ class PairingFlow(
         val confirmation = {
             schedule("Connecting to your publisher…") {
                 requireActive()
-                protocol = PairingProtocol()
-                val response = post("claim", JSONObject().put("receiverPublicKey", protocol.publicKey))
-                requireActive()
-                claim = protocol.claim(origin, id, response)
+                val claimed = HybridPairing().claim(origin, id, ::request)
+                synchronized(this@PairingFlow) {
+                    if (canceled) claimed.close()
+                    else pending = claimed
+                }
                 requireActive()
                 activity.runOnUiThread { if (!canceled && !activity.isFinishing && !activity.isDestroyed) confirm() }
             }
@@ -65,10 +65,11 @@ class PairingFlow(
     }
 
     private fun confirm() {
+        val claim = pending.details
         val formatted = claim.confirmationCode.chunked(4).joinToString(" ")
         dialog = AlertDialog.Builder(activity).setTitle(formatted)
             .setMessage("Enter this code on your original publisher, then confirm the transfer there.\n\nSite: ${claim.ipns}\n\nConfirm only if this is your site and the codes match.")
-            .setPositiveButton("Codes match · Connect") { _, _ -> consume() }
+            .setPositiveButton("Codes match, connect") { _, _ -> consume() }
             .setNegativeButton("Cancel") { _, _ -> cancel() }.setOnCancelListener { cancel() }.show()
     }
 
@@ -76,16 +77,13 @@ class PairingFlow(
         schedule("Receiving your encrypted site key…") {
             try {
                 requireActive()
-                val response = post("consume", JSONObject().put("confirmed", true))
-                requireActive()
-                val pem = protocol.decrypt(response)
+                val pem = pending.consumeConfirmed()
                 synchronized(this@PairingFlow) {
                     requireActive()
                     keys.import(pem, origin, originalConnection)
                     completed = true
                 }
                 capability = ""
-                protocol.close()
                 activity.runOnUiThread { if (!canceled && !activity.isFinishing && !activity.isDestroyed) complete("Site connected. Your key is protected on this phone. Check Site settings before publishing.") }
             } catch (error: ApiError) {
                 if (error.status == 409 && error.code == "pairing_pending") {
@@ -100,25 +98,28 @@ class PairingFlow(
         }
     }
 
-    private fun post(action: String, body: JSONObject): JSONObject {
+    private fun request(action: String, body: JSONObject?): JSONObject {
         requireActive()
-        val http = URL("$origin/v0/mobile/pairings/$id/$action").openConnection() as HttpURLConnection
+        val http = URL("$origin/v0/mobile/pairings/$id$action").openConnection() as HttpURLConnection
         try {
-            http.requestMethod = "POST"
+            http.requestMethod = if (body == null) "GET" else "POST"
             http.instanceFollowRedirects = false
             http.useCaches = false
             http.connectTimeout = 20_000; http.readTimeout = 30_000
-            http.doOutput = true
-            http.setRequestProperty("Content-Type", "application/json")
             http.setRequestProperty("X-Croptop-Pairing", capability)
             http.setRequestProperty("Cache-Control", "no-store")
-            val encoded = body.toString().toByteArray(Charsets.UTF_8)
-            http.setFixedLengthStreamingMode(encoded.size)
-            http.outputStream.use { it.write(encoded) }
+            if (body != null) {
+                http.doOutput = true
+                http.setRequestProperty("Content-Type", "application/json")
+                val encoded = body.toString().toByteArray(Charsets.UTF_8)
+                http.setFixedLengthStreamingMode(encoded.size)
+                http.outputStream.use { it.write(encoded) }
+            }
             val status = http.responseCode
             val bytes = (if (status in 200..299) http.inputStream else http.errorStream)?.use { MobileApi.readBounded(it, 16 * 1024) }
                 ?: error("The pairing service did not respond.")
             val json = JSONObject(String(bytes, Charsets.UTF_8))
+            if (body == null && status == 403 && json.optString("code") == "pairing_site") error("Update Croptop on both devices and start a new connection.")
             if (status !in 200..299) throw ApiError(status, json.optString("error", "Create a fresh connection link on your original publisher."), json.optString("code"))
             return json
         } finally { http.disconnect() }

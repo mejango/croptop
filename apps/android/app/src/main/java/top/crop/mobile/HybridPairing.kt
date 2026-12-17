@@ -8,7 +8,7 @@ import org.json.JSONObject
 import java.security.SecureRandom
 import java.time.Instant
 
-/** Local v2 prototype only. The caller supplies the approved link and capability-bound transport. */
+/** New connections require pairing v2. The caller supplies the approved link and capability-bound transport. */
 internal class HybridPairing(
     private val random: SecureRandom = SecureRandom(),
     private val now: () -> Long = { Instant.now().epochSecond },
@@ -20,7 +20,11 @@ internal class HybridPairing(
     ): Pending {
         require(origin.isNotBlank() && !origin.contains('\n') && !origin.contains('\r') && PairingProtocol.validIdentifier(id))
         val offer = request("", null)
-        require(PairingProtocol.integer(offer, "v") == 2L && offer.get("state") == "waiting")
+        require(offer.has("v") && PairingProtocol.integer(offer, "v") == 2L) {
+            "Update Croptop on both devices and start a new connection."
+        }
+        require(offer.get("state") == "waiting" && !offer.has("receiverPublicKey") && !offer.has("kemCiphertext"))
+        require(!offer.has("nonce") && !offer.has("ciphertext"))
         require(offer.get("origin") == origin && offer.get("id") == id)
         val ipns = offer.get("ipns") as String
         require(PairingProtocol.validSite(ipns))
@@ -49,6 +53,7 @@ internal class HybridPairing(
                 "kemPublicKey" to kem, "receiverPublicKey" to receiver, "kemCiphertext" to ciphertext)
             fun verify(response: JSONObject, state: String) {
                 require(PairingProtocol.integer(response, "v") == 2L && response.get("state") == state)
+                if (state == "claimed") require(!response.has("nonce") && !response.has("ciphertext"))
                 require(PairingProtocol.integer(response, "expiresAt") == expires)
                 require(fields.all { (field, expected) -> response.get(field) == expected })
                 PairingProtocol.validateExpiry(expires, now())

@@ -95,9 +95,9 @@ Before a pilot release, run these physical-device checks with a configured hoste
 
 Publication requires the app to be open. The app reports pending work and resumes through status/retry; it does not promise unattended background completion. `Published` comes only from a confirmed service operation with a post URL.
 
-### Local v2 receiver experiment
+### Local v2 receiver checks
 
-The Android UI remains on v1. The JVM harness exercises the [v2 proposal](../../docs/design/mobile-pairing-v2.md) against the Go test relay on IPv4 loopback. It prints only the confirmation code and a digest of the received fixture PEM. It never installs a key. Android runtime, packaging and device checks remain open.
+New connections require [v2 pairing](../../docs/design/mobile-pairing-v2.md) with X25519 and ML-KEM-768. Existing connections keep their site keys. The JVM harness exercises the same receiver against the Go test relay on IPv4 loopback. It prints only the confirmation code and a digest of the received fixture PEM. It never installs a key. Android runtime, packaging and device checks remain open.
 
 Run from the repository root in Bash with Go, JDK 17 and Kotlin 2.1.21 on PATH. Set PAIRING_JARS to an absolute directory containing bcprov-jdk18on-1.80.jar, json-20250107.jar, junit-4.13.2.jar and hamcrest-core-1.3.jar.
 

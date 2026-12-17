@@ -115,4 +115,38 @@ class HybridPairingTest {
             }
         }
     }
+
+    @Test fun pendingRetryKeepsClaimAndCloseStopsRequests() {
+        var attempts = 0
+        val pending = receiver().claim(origin, id) { action, body ->
+            when (action) {
+                "" -> offer()
+                "/claim" -> offer().put("state", "claimed")
+                    .put("receiverPublicKey", requireNotNull(body).getString("receiverPublicKey"))
+                    .put("kemCiphertext", body.getString("kemCiphertext"))
+                "/consume" -> {
+                    assertTrue(requireNotNull(body).getBoolean("confirmed"))
+                    attempts++
+                    throw java.io.IOException("pending")
+                }
+                else -> error("Unexpected action")
+            }
+        }
+        repeat(2) {
+            assertThrows(java.io.IOException::class.java) { pending.consumeConfirmed() }
+        }
+        pending.close()
+        assertThrows(IllegalStateException::class.java) { pending.consumeConfirmed() }
+        assertEquals(2, attempts)
+    }
+
+    @Test fun legacyOfferRequiresUpdateBeforeClaim() {
+        val error = assertThrows(IllegalArgumentException::class.java) {
+            exchange(change = { action, response ->
+                assertEquals("", action)
+                response.remove("v")
+            })
+        }
+        assertTrue(error.message.orEmpty().contains("Update Croptop"))
+    }
 }
