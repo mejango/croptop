@@ -142,5 +142,14 @@
   "link": "https://clevelandart.org/art/1995.234",
   "license": "CC0",
   "src": "img/music-02.jpg"
+ },
+ "allowances": {
+  "title": "An Old Clothes Shop, Seven Dials",
+  "by": "John Thomson (Scottish, 1837–1921)",
+  "date": "1877",
+  "web": "https://openaccess-cdn.clevelandart.org/2019.51/2019.51_web.jpg",
+  "link": "https://clevelandart.org/art/2019.51",
+  "license": "CC0",
+  "src": "img/allowances-00.jpg"
  }
 }
