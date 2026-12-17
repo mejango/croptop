@@ -8,7 +8,6 @@ import (
 	"bytes"
 	"compress/gzip"
 	"crypto/sha512"
-
 	"fmt"
 	"io"
 	"net/http"
@@ -16,10 +15,11 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 )
 
 const KuboVersion = "v0.43.0"
-const distBase = "https://dist.ipfs.tech/kubo/"
+const distBase = "https://github.com/ipfs/kubo/releases/download/"
 
 // From https://github.com/ipfs/kubo/releases/tag/v0.43.0 (*.sha512).
 // Keep the version in each key so an unreviewed version bump fails closed.
@@ -105,7 +105,7 @@ func installKubo(bin, url, want string, progress func(string)) (string, error) {
 }
 
 func fetch(url string) ([]byte, error) {
-	resp, err := http.Get(url)
+	resp, err := (&http.Client{Timeout: 5 * time.Minute}).Get(url)
 	if err != nil {
 		return nil, err
 	}
