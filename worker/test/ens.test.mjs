@@ -19,5 +19,5 @@ test('wildcard ENS uses only the trusted host and rejects malformed replies', as
   assert.equal(await resolveENSTarget(env, 'bad/path.eth'), null);
   assert.equal(await resolveENSTarget({}, 'sub.site.eth'), null);
   assert.equal(calls.length, 5);
-  for (const call of calls) assert.deepEqual(call, ['https://node.example/v0/host/ens/sub.site.eth', 'error']);
+  for (const call of calls) assert.deepEqual(call, ['https://node.example/v0/host/ens/sub.site.eth', 'manual']);
 });

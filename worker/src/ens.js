@@ -4,7 +4,7 @@ export async function resolveENSTarget(env, name) {
   if (!env.NODE || typeof name !== 'string' || !/\.eth$/i.test(name) || /[/\\\s]/.test(name)) return null;
   try {
     const response = await fetch(`${env.NODE}/v0/host/ens/${encodeURIComponent(name)}`, {
-      redirect: 'error', signal: AbortSignal.timeout(20000)
+      redirect: 'manual', signal: AbortSignal.timeout(20000)
     });
     if (!response.ok) return null;
     const target = await response.text();
