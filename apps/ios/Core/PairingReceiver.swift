@@ -2,6 +2,9 @@ import Foundation
 import CryptoKit
 
 public struct PairingEnvelope: Decodable, Sendable {
+    let v: Int?
+    let kemPublicKey: String?
+    let kemCiphertext: String?
     public let id: String
     public let origin: String
     public let ipns: String
@@ -11,6 +14,12 @@ public struct PairingEnvelope: Decodable, Sendable {
     public let state: String
     public let nonce: String?
     public let ciphertext: String?
+
+    // Origin, ID, version and receiver are checked independently against local state.
+    func matches(_ offer: PairingEnvelope) -> Bool {
+        ipns == offer.ipns && senderPublicKey == offer.senderPublicKey &&
+            expiresAt == offer.expiresAt && kemPublicKey == offer.kemPublicKey
+    }
 }
 
 public struct ReceivedSite: Sendable {
@@ -25,25 +34,45 @@ public actor PairingReceiver {
     public let origin: URL
     private let id: String
     private let capability: String
-    private let key = P256.KeyAgreement.PrivateKey()
+    private let encapsulate: PairingCrypto.Encapsulate?
+    private lazy var key = P256.KeyAgreement.PrivateKey()
     private var envelope: PairingEnvelope?
     private var material: PairingMaterial?
 
     public init(link: String) throws {
-        let parsed = try PairingLink(link)
-        origin = parsed.origin; id = parsed.id; capability = parsed.capability
+        self.init(link: try PairingLink(link))
     }
 
     public init(link: PairingLink) {
+        self.init(link: link, encapsulate: nil)
+    }
+
+    init(link: PairingLink, encapsulate: PairingCrypto.Encapsulate?) {
         origin = link.origin; id = link.id; capability = link.capability
+        self.encapsulate = encapsulate
     }
 
     public func claim() async throws -> (ipns: String, code: String) {
-        let response = try await request("claim", body: ["receiverPublicKey": key.publicKey.x963Representation.base64EncodedString()])
-        try validate(response)
-        let material = try PairingCrypto.derive(privateKey: key, origin: origin.absoluteString,
-            id: id, ipns: response.ipns, expiresAt: response.expiresAt,
-            senderPublicKey: response.senderPublicKey, receiverPublicKey: key.publicKey.x963Representation.base64EncodedString())
+        let response: PairingEnvelope
+        let material: PairingMaterial
+        if let encapsulate {
+            let offer = try await request()
+            try validate(offer, receiver: nil)
+            let claim = try PairingCrypto.hybridClaim(offer: offer, privateKey: .init(), encapsulate: encapsulate)
+            response = try await request("claim", body: ["receiverPublicKey": claim.receiver, "kemCiphertext": claim.ciphertext])
+            try validate(response, receiver: claim.receiver)
+            guard response.state == "claimed", response.matches(offer), response.kemCiphertext == claim.ciphertext else {
+                throw PairingCryptoError.invalidEnvelope
+            }
+            material = claim.material
+        } else {
+            let receiver = key.publicKey.x963Representation.base64EncodedString()
+            response = try await request("claim", body: ["receiverPublicKey": receiver])
+            try validate(response, receiver: receiver)
+            material = try PairingCrypto.derive(privateKey: key, origin: origin.absoluteString,
+                id: id, ipns: response.ipns, expiresAt: response.expiresAt,
+                senderPublicKey: response.senderPublicKey, receiverPublicKey: receiver)
+        }
         self.material = material; envelope = response
         let code = material.code
         return (response.ipns, String(code.prefix(4)) + " " + String(code.suffix(4)))
@@ -52,9 +81,8 @@ public actor PairingReceiver {
     public func consumeConfirmed() async throws -> ReceivedSite {
         guard let expected = envelope, let material else { throw MobileError.invalid("Start the connection again.") }
         let response = try await request("consume", body: ["confirmed": true])
-        try validate(response)
-        guard response.ipns == expected.ipns, response.senderPublicKey == expected.senderPublicKey,
-              response.expiresAt == expected.expiresAt, response.state == "consumed",
+        try validate(response, receiver: expected.receiverPublicKey)
+        guard response.matches(expected), response.kemCiphertext == expected.kemCiphertext, response.state == "consumed",
               let nonce = response.nonce, let ciphertext = response.ciphertext else {
             throw MobileError.invalid("The connection response changed. Create a new connection link.")
         }
@@ -69,21 +97,27 @@ public actor PairingReceiver {
         return ReceivedSite(origin: origin, name: transfer.name, identity: identity)
     }
 
-    private func validate(_ response: PairingEnvelope) throws {
+    private func validate(_ response: PairingEnvelope, receiver: String?) throws {
         let now = Int64(Date().timeIntervalSince1970)
         guard response.id == id, response.origin == origin.absoluteString,
-              response.receiverPublicKey == key.publicKey.x963Representation.base64EncodedString(),
+              response.receiverPublicKey == receiver, response.v == (encapsulate == nil ? nil : 2),
               response.expiresAt > now, response.expiresAt <= now + 660,
               response.ipns.hasPrefix("k51"), response.ipns.count < 100 else {
             throw MobileError.invalid("The connection is expired or belongs to another destination.")
         }
     }
 
-    private func request(_ action: String, body: [String: Any]) async throws -> PairingEnvelope {
-        var request = URLRequest(url: origin.appendingPathComponent("v0/mobile/pairings/\(id)/\(action)"))
-        request.httpMethod = "POST"; request.timeoutInterval = 30
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    private func request(_ action: String? = nil, body: [String: Any] = [:]) async throws -> PairingEnvelope {
+        let url = origin.appendingPathComponent("v0/mobile/pairings/\(id)")
+        var request = URLRequest(url: action.map { url.appendingPathComponent($0) } ?? url)
+        request.timeoutInterval = 30
+        if action != nil {
+            var fields = body
+            if encapsulate != nil { fields["v"] = 2 }
+            request.httpMethod = "POST"
+            request.httpBody = try JSONSerialization.data(withJSONObject: fields)
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
         request.setValue(capability, forHTTPHeaderField: "X-Croptop-Pairing")
         let config = URLSessionConfiguration.ephemeral; config.httpCookieStorage = nil; config.urlCache = nil
         let session = URLSession(configuration: config, delegate: NoRedirects(), delegateQueue: nil)

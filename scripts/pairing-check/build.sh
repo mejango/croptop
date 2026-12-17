@@ -37,6 +37,9 @@ if [ "$(uname)" = Darwin ]; then
     xcrun --sdk "$sdk" clang -target "$target" -isysroot "$sysroot" "$@" -c -o "$sdk.o"
     xcrun --sdk "$sdk" swiftc -sdk "$sysroot" -target "$target" -import-objc-header bridge.h \
       -I "$src/mlkem" "$here/Fixture.swift" "$sdk.o" -o "$sdk-check"
+    xcrun --sdk "$sdk" swiftc -sdk "$sysroot" -target "$target" -import-objc-header bridge.h \
+      -I "$src/mlkem" -D CROPTOP_PAIRING_CHECK -parse-as-library "$here/../../apps/ios/Core/"*.swift \
+      "$here/LoopbackReceiver.swift" "$sdk.o" -o "$sdk-receiver"
   done
   xcrun vtool -show-build iphoneos-check
   ./macosx-check "$here/../../testdata/mobile-pairing-v2.json"

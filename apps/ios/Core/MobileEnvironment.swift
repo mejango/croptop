@@ -3,6 +3,9 @@ import Foundation
 public enum MobileEnvironment {
     /// Packaged with the core; the project generator derives associated domains
     /// from this same resource. There is no historical-origin fallback.
+    #if CROPTOP_PAIRING_CHECK
+    static let productionOrigin = LoopbackReceiver.origin
+    #else
     public static let productionOrigin: URL = {
         struct Configuration: Decodable { let origin: String }
         guard let location = Bundle.module.url(forResource: "Service", withExtension: "json"),
@@ -14,6 +17,7 @@ public enum MobileEnvironment {
         }
         return url
     }()
+    #endif
 
     public static func requireApprovedOrigin(_ origin: URL) throws {
         guard origin.absoluteString == productionOrigin.absoluteString else {

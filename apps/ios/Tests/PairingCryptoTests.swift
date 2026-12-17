@@ -127,22 +127,27 @@ extension PairingCryptoTests {
         XCTAssertEqual(f.v, 2)
         let i = f.info
         let receiver = try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: f.receiverPrivateKey)
-        let sender = try Curve25519.KeyAgreement.PublicKey(rawRepresentation: XCTUnwrap(Data(base64Encoded: i.senderPublicKey)))
-        let secret = try receiver.sharedSecretFromKeyAgreement(with: sender)
-        let ikm = SymmetricKey(data: secret.withUnsafeBytes { Data($0) } + f.kemSecret)
-        let lines = ["croptop-pairing-v2", i.origin, i.id, i.ipns, String(i.expiresAt), i.senderPublicKey,
-                     f.kemPublicKey, i.receiverPublicKey, f.kemCiphertext]
-        let transcript = Data(lines.joined(separator: "\n").utf8)
-        func derive(_ name: String, _ count: Int) -> SymmetricKey {
-            HKDF<SHA256>.deriveKey(inputKeyMaterial: ikm, salt: Data(SHA256.hash(data: transcript)),
-                info: Data("croptop-pairing-\(name)-v2".utf8), outputByteCount: count)
+        func offer(version: Int? = 2, kem: String? = nil, sender: String? = nil) -> PairingEnvelope {
+            PairingEnvelope(v: version, kemPublicKey: kem ?? f.kemPublicKey, kemCiphertext: nil,
+                            id: i.id, origin: i.origin, ipns: i.ipns, senderPublicKey: sender ?? i.senderPublicKey,
+                            receiverPublicKey: nil, expiresAt: i.expiresAt, state: "waiting", nonce: nil, ciphertext: nil)
         }
-        let key = derive("key", 32)
-        XCTAssertEqual(key.withUnsafeBytes { Data($0) }, f.aesKey)
-        let number = derive("code", 4).withUnsafeBytes { $0.reduce(UInt32(0)) { ($0 << 8) | UInt32($1) } }
-        let code = String(format: "%08u", number % 100_000_000)
-        XCTAssertEqual(code, f.confirmationCode)
-        let material = PairingMaterial(transcript: transcript, key: key, code: code)
+        let claim = try PairingCrypto.hybridClaim(offer: offer(), privateKey: receiver) { publicKey in
+            XCTAssertEqual(publicKey.base64EncodedString(), f.kemPublicKey)
+            return (try XCTUnwrap(Data(base64Encoded: f.kemCiphertext)), f.kemSecret)
+        }
+        XCTAssertEqual(claim.receiver, i.receiverPublicKey)
+        XCTAssertEqual(claim.ciphertext, f.kemCiphertext)
+        let material = claim.material
+        XCTAssertEqual(material.key.withUnsafeBytes { Data($0) }, f.aesKey)
+        XCTAssertEqual(material.code, f.confirmationCode)
+        for invalid in [offer(version: nil), offer(version: 1), offer(kem: f.kemPublicKey + "\n"),
+                        offer(kem: ""), offer(sender: Data(repeating: 0, count: 32).base64EncodedString())] {
+            XCTAssertThrowsError(try PairingCrypto.hybridClaim(offer: invalid, privateKey: receiver) { _ in
+                XCTFail("An invalid offer reached encapsulation")
+                throw PairingCryptoError.invalidPublicKey
+            })
+        }
         XCTAssertEqual(try PairingCrypto.decrypt(nonce: f.nonce, ciphertext: f.ciphertext, material: material), Data(f.plaintext.utf8))
     }
 

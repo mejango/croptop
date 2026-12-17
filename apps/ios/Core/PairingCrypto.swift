@@ -49,6 +49,34 @@ public enum PairingCrypto {
         return material(transcript: transcript, key: key, codeBytes: codeBytes)
     }
 
+    typealias Encapsulate = @Sendable (Data) throws -> (ciphertext: Data, secret: Data)
+
+    static func hybridClaim(offer: PairingEnvelope, privateKey: Curve25519.KeyAgreement.PrivateKey,
+                            encapsulate: Encapsulate) throws -> (receiver: String, ciphertext: String, material: PairingMaterial) {
+        try validateContext(origin: offer.origin, id: offer.id, ipns: offer.ipns, expiresAt: offer.expiresAt)
+        guard offer.v == 2, offer.state == "waiting", offer.receiverPublicKey == nil, offer.kemCiphertext == nil,
+              let publicKey = offer.kemPublicKey, let kem = strictBase64(publicKey, maximumBytes: 1184), kem.count == 1184,
+              let sender = strictBase64(offer.senderPublicKey, maximumBytes: 32), sender.count == 32 else {
+            throw PairingCryptoError.invalidPublicKey
+        }
+        let peer = try Curve25519.KeyAgreement.PublicKey(rawRepresentation: sender)
+        let shared = try privateKey.sharedSecretFromKeyAgreement(with: peer)
+        let result = try encapsulate(kem)
+        guard result.ciphertext.count == 1088, result.secret.count == 32 else { throw PairingCryptoError.invalidEnvelope }
+        let receiver = privateKey.publicKey.rawRepresentation.base64EncodedString()
+        let ciphertext = result.ciphertext.base64EncodedString()
+        let lines = ["croptop-pairing-v2", offer.origin, offer.id, offer.ipns, String(offer.expiresAt),
+                     offer.senderPublicKey, publicKey, receiver, ciphertext]
+        let transcript = Data(lines.joined(separator: "\n").utf8)
+        let ikm = SymmetricKey(data: shared.withUnsafeBytes { Data($0) } + result.secret)
+        let salt = Data(SHA256.hash(data: transcript))
+        func derive(_ name: String, _ count: Int) -> SymmetricKey {
+            HKDF<SHA256>.deriveKey(inputKeyMaterial: ikm, salt: salt,
+                info: Data("croptop-pairing-\(name)-v2".utf8), outputByteCount: count)
+        }
+        return (receiver, ciphertext, material(transcript: transcript, key: derive("key", 32), codeBytes: derive("code", 4)))
+    }
+
     private static func validateContext(origin: String, id: String, ipns: String, expiresAt: Int64) throws {
         guard let url = URL(string: origin),
               (try? SessionChallengeValidator.validatedOrigin(url)) == origin,
