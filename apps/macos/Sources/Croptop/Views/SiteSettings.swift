@@ -88,6 +88,8 @@ struct SiteSettingsView: View {
     @State private var notice: String?
     @State private var phoneRefreshFailed = false
     @State private var confirmDelete = false
+    @State private var moveTarget = ""
+    @State private var confirmMove = false
 
     init(siteID: String, section: String = "Site") {
         self.siteID = siteID
@@ -606,6 +608,24 @@ struct SiteSettingsView: View {
                         Button("Save key backup…") { Task { await exportKey() } }.buttonStyle(BorderedButton()).disabled(busy)
                     }
                     Divider()
+                    if let site = original {
+                        Labeled(title: "Move this site", help: "Publish both sites first and save encrypted backups of both key pairs. This permanently redirects the old address. Posts stay on the old site’s local copy.") {
+                            VStack(alignment: .leading, spacing: 10) {
+                                TextField("Destination IPNS key", text: $moveTarget).field(compact: true)
+                                Button("Move this site…") { confirmMove = true }
+                                    .buttonStyle(BorderedButton()).disabled(siteOperationInProgress || moveTarget.isEmpty)
+                                    .alert("Permanently move this site?", isPresented: $confirmMove) {
+                                        Button("Cancel", role: .cancel) {}
+                                        Button("I have both backups. Move site", role: .destructive) {
+                                            Task { await moveSite(site, to: moveTarget) }
+                                        }
+                                    } message: {
+                                        Text("Redirect ipns://\(site.ipns) to ipns://\(moveTarget)? This cannot be undone.")
+                                    }
+                            }
+                        }
+                        Divider()
+                    }
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Remove this site’s local posts and publishing key from this computer.").font(Theme.formHelp).foregroundColor(Theme.muted)
                         Button { confirmDelete = true } label: { Text("Remove site…").foregroundColor(.red) }
@@ -632,6 +652,20 @@ struct SiteSettingsView: View {
     }
     private func codeEditor(_ binding: Binding<String>) -> some View { TextEditor(text: binding).font(Theme.code).frame(height: 120).padding(8).fieldOutline() }
     private func copy(_ text: String) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(text, forType: .string); notice = "Address copied." }
+
+    private func moveSite(_ site: Site, to target: String) async {
+        busy = true
+        error = nil
+        notice = nil
+        defer { busy = false }
+        do {
+            try await API.shared.moveSite(site.id, from: site.ipns, to: target)
+            moveTarget = ""
+            notice = "Site moved. Update any ENS contenthash in your wallet."
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
 
     private func load() async {
         error = nil

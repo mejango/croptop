@@ -738,16 +738,22 @@
     const destination = h("select", {}, h("option", {value: ""}, "Choose an existing published site"),
       state.sites.filter(s => s.ipns && s.ipns !== site.ipns && !s.archived)
         .map(s => h("option", {value: s.ipns}, s.name + " (" + s.ipns + ")")));
+    const prepareENS = h("input", {type: "checkbox"});
+    const moveResult = h("div", {class: "help"});
     const move = h("fieldset", {}, h("legend", {}, "Move this site"),
       h("p", {class: "help"}, "This permanently redirects the old address. Publish both sites first. Posts are not copied. Save encrypted copies of both sites’ key backups before moving."),
       destination,
+      /\.eth$/i.test(site.domain || "") ? h("label", {}, prepareENS, " Prepare an unsigned ENS update for review in your wallet") : "",
+      moveResult,
       h("button", {class: "btn danger", type: "button", onclick: async event => {
         const to = destination.value;
         if (!to || !confirm(`Permanently move ${site.name} to ipns://${to}? Only continue if you have backed up both key pairs. This cannot be undone.`)) return;
         const button = event.currentTarget;
         button.disabled = true;
         try {
-          await api("POST", `/v0/croptop/sites/${id}/move`, { from: site.ipns, to, backedUp: true });
+          const result = await api("POST", `/v0/croptop/sites/${id}/move`, { from: site.ipns, to, backedUp: true, prepareENS: prepareENS.checked });
+          if (result.ens) moveResult.replaceChildren("Review the resolver address and calldata before signing. No transaction has been submitted.", h("textarea", {readonly: true, rows: 8}, JSON.stringify(result.ens, null, 2)));
+          if (result.ensError) moveResult.textContent = "Site moved. ENS preparation failed. " + result.ensError;
           toast("Site moved. Update any ENS contenthash in your wallet.");
           await loadSites();
         } catch (e) { button.disabled = false; toast(e.message, true); }
