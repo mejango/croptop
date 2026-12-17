@@ -60,6 +60,7 @@ final class AppModel: ObservableObject {
         self.preferences = preferences
     }
 
+    let imageSearch = ImageSearch()
     let updater = AppUpdater()
 
     var availableAppUpdate: String? { updater.availableVersion }
@@ -92,6 +93,7 @@ final class AppModel: ObservableObject {
             following = try await f
             status = try await st
             feed = try await fe
+            imageSearch.refresh()
         } catch { show(error) }
         if statusTask == nil {
             statusTask = Task { [weak self] in
@@ -146,6 +148,7 @@ final class AppModel: ObservableObject {
     }
 
     func loadPosts(_ site: String) async {
+        defer { imageSearch.refresh() }
         do { posts[site] = try await api.posts(site: site).sorted { ($0.pinned ?? 0, $0.created) > ($1.pinned ?? 0, $1.created) } }
         catch { show(error) }
     }

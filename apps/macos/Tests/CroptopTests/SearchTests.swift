@@ -34,4 +34,12 @@ final class SearchTests: XCTestCase {
         item.siteID = "mySite"
         XCTAssertEqual(PostQuery.readerPath(item), "/v0/search?scope=owned&site=mySite&post=same")
     }
+
+    func testPrivateRecognitionScopes() {
+        XCTAssertFalse(SearchScope.following.includesOwned)
+        XCTAssertFalse(SearchScope.followed("k51").includesOwned)
+        XCTAssertTrue(SearchScope.owned.includesOwned)
+        XCTAssertTrue(SearchScope.site("my-site").includesOwned)
+        XCTAssertTrue(SearchScope.all.includesOwned)
+    }
 }

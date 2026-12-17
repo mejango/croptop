@@ -228,6 +228,31 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, result)
 		return
 	}
+	// Native image recognition needs the complete current membership, never
+	// the bodies or a partial snapshot that could evict still-live records.
+	if scope == "owned" && site == "" && q.Get("images") == "1" {
+		sites, missing := s.documents("owned")
+		if missing {
+			writeErr(w, 503, errors.New("some owned posts are unavailable"))
+			return
+		}
+		items := []feedItem{}
+		for _, group := range sites {
+			for _, d := range group.docs {
+				if len(d.item.Attachments) > 0 {
+					items = append(items, d.item)
+				}
+			}
+		}
+		sort.Slice(items, func(i, j int) bool {
+			if items[i].Created == items[j].Created {
+				return items[i].Link < items[j].Link
+			}
+			return items[i].Created > items[j].Created
+		})
+		writeJSON(w, 200, items)
+		return
+	}
 	terms := searchTerms(q.Get("q"))
 	res := searchResponse{Items: []searchHit{}}
 	if len(terms) == 0 {

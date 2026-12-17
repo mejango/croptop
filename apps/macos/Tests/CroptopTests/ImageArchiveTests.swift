@@ -1,0 +1,105 @@
+import XCTest
+import AppKit
+@testable import Croptop
+
+final class ImageArchiveTests: XCTestCase {
+    private let fm = FileManager.default
+    private let site = UUID().uuidString
+    private let post = UUID().uuidString
+    private let root = URL(fileURLWithPath: "/private/tmp").appendingPathComponent(UUID().uuidString)
+    private var cache: URL { root.appendingPathComponent("cache") }
+    private var images: URL { root.appendingPathComponent("sites/\(site)/Articles/\(post)") }
+
+    override func setUpWithError() throws {
+        try fm.createDirectory(at: images, withIntermediateDirectories: true)
+    }
+
+    override func tearDownWithError() throws {
+        try fm.removeItem(at: root)
+    }
+
+    private func item(_ names: [String]) -> FeedItem {
+        FeedItem(ipns: "peer", site: "test", postID: post, title: "No caption", summary: "", link: "", url: "",
+                 created: 1, preview: false, pinned: false, siteID: site, attachments: names)
+    }
+
+    @MainActor
+    private func screenshot() throws -> Data {
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 1000, pixelsHigh: 240,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+            bytesPerRow: 0, bitsPerPixel: 0))
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+        NSColor.white.setFill()
+        NSRect(x: 0, y: 0, width: 1000, height: 240).fill()
+        NSString(string: "ORCHARD ARCHIVE").draw(at: NSPoint(x: 60, y: 65), withAttributes: [
+            .foregroundColor: NSColor.black, .font: NSFont.boldSystemFont(ofSize: 78)
+        ])
+        return try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+    }
+
+    @MainActor
+    func testLocalVisionCacheIsReusablePrivateAndPruned() async throws {
+        let archive = ImageArchive(root: root, cache: cache)
+        let screenshot = try screenshot()
+        let file = images.appendingPathComponent("photo.png")
+        try screenshot.write(to: file)
+        try screenshot.write(to: images.appendingPathComponent("copy.png"))
+        try Data([1,2,3]).write(to: images.appendingPathComponent("broken.png"))
+        let source = item(["photo.png", "copy.png", "broken.png", "absent.jpg"])
+        let records = try await archive.scan([source]) { _,_ in }
+        XCTAssertEqual(records.map(\.filename), ["photo.png", "copy.png"])
+        XCTAssertEqual(Set(records.map(\.digest)).count, 1)
+        XCTAssertTrue(records.first?.text.uppercased().contains("ORCHARD") == true)
+        let cached = try fm.contentsOfDirectory(at: cache, includingPropertiesForKeys: nil)
+        XCTAssertEqual(cached.count, 1)
+        let mode = try fm.attributesOfItem(atPath: cache.path)[.posixPermissions] as? Int
+        XCTAssertEqual(mode, 0o700)
+        let target = try XCTUnwrap(cached.first)
+        let modified = try target.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        let restarted = ImageArchive(root: root, cache: cache)
+        let results = try await restarted.scan([source]) { _,_ in }
+        XCTAssertEqual(results.map(\.text), records.map(\.text))
+        XCTAssertEqual(try target.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate, modified)
+        var changed = source
+        changed.title = "Revised title"
+        let warm = try await restarted.scan([changed]) { _,_ in }
+        XCTAssertEqual(warm.first?.item.title, changed.title)
+        XCTAssertEqual(warm.first?.digest, records.first?.digest)
+        try Data([1]).write(to: file, options: .atomic)
+        let current = await restarted.current(records)
+        XCTAssertEqual(current.map(\.filename), ["copy.png"])
+        _ = try await restarted.scan([]) { _,_ in }
+        XCTAssertTrue(try fm.contentsOfDirectory(atPath: cache.path).isEmpty)
+        try await restarted.clear()
+        XCTAssertFalse(fm.fileExists(atPath: cache.path))
+    }
+
+    @MainActor
+    func testRefusesEscapesAndFollowedContent() async throws {
+        let archive = ImageArchive(root: root, cache: cache)
+        let source = images.appendingPathComponent("source.png")
+        try screenshot().write(to: source)
+        try fm.createSymbolicLink(at: images.appendingPathComponent("link.png"), withDestinationURL: source)
+        let alias = UUID().uuidString
+        try fm.createSymbolicLink(at: images.deletingLastPathComponent().appendingPathComponent(alias),
+                                  withDestinationURL: images)
+        var linked = item(["source.png"])
+        linked.postID = alias
+        var followed = linked
+        followed.siteID = nil
+        followed.postID = post
+        let records = try await archive.scan([item(["link.png", "./source.png", "../\(post)/source.png"]), linked, followed]) { _,_ in }
+        XCTAssertTrue(records.isEmpty)
+    }
+
+    func testClearDuringProgressInvalidatesScan() async throws {
+        let archive = ImageArchive(root: root, cache: cache)
+        do {
+            _ = try await archive.scan([item(["missing.png"])]) { _,_ in try? await archive.clear() }
+            XCTFail("Scan must stop after clear")
+        } catch is CancellationError {}
+        XCTAssertFalse(fm.fileExists(atPath: cache.path))
+    }
+}

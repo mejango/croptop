@@ -40,6 +40,7 @@ struct PostQuery: Hashable {
     var text = ""
     var offset = 0
     var retry = 0
+    var imageRevision = 0
 
     private static func path(_ params: [URLQueryItem]) -> String {
         var url = URLComponents()
@@ -83,13 +84,21 @@ struct SearchView: View {
     @State private var selected: FeedItem?
     @State private var retry = 0
 
-    init(screen: Screen) {
+    @ObservedObject var images: ImageSearch
+    @State private var imageHits: [FeedItem] = []
+    private var displayed: [FeedItem] {
+        let shown = Set(page.items.map(\.id))
+        return page.items + imageHits.filter { !shown.contains($0.id) }
+    }
+
+    init(screen: Screen, images: ImageSearch) {
+        self.images = images
         initial = SearchScope(screen: screen)
         _scope = State(initialValue: initial)
     }
 
     private var query: PostQuery {
-        PostQuery(scope: scope, text: text.trimmingCharacters(in: .whitespacesAndNewlines), offset: offset, retry: retry)
+        PostQuery(scope: scope, text: text.trimmingCharacters(in: .whitespacesAndNewlines), offset: offset, retry: retry, imageRevision: images.revision)
     }
 
     var body: some View {
@@ -108,6 +117,7 @@ struct SearchView: View {
                     Text("Everything").tag(SearchScope.all)
                 }
                 .labelsHidden().fixedSize().onChange(of: scope) { _ in reset() }
+                if images.local { ImageSearchControls(images: images) }
                 Button("Done") { dismiss() }.buttonStyle(TextActionButtonStyle()).keyboardShortcut(.cancelAction)
             }
             Divider()
@@ -122,11 +132,15 @@ struct SearchView: View {
                 LoadingTicker()
             } else {
                 if page.incomplete { Text("Some saved posts are unavailable. Results may be incomplete.") }
-                Text(page.total == 0 ? "No matches. Try different words or a wider scope." : page.total == 1 ? "1 match" : "\(page.total) matches")
+                if page.total == 0 && imageHits.isEmpty {
+                    Text("No matches. Try different words or a wider scope.")
+                } else {
+                    Text("\(displayed.count) shown" + (page.items.count < page.total ? " with more posts available" : ""))
+                }
             }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(page.items) { item in
+                    ForEach(displayed) { item in
                         Button { opening = item } label: {
                             VStack(alignment: .leading, spacing: 5) {
                                 HStack {
@@ -152,11 +166,16 @@ struct SearchView: View {
         }
         .font(Theme.body(14)).padding(Theme.content).frame(width: 680, height: 520).background(Theme.paper)
         .onAppear { focused = true }
+        .onChange(of: images.revision) { _ in reset() }
         .task(id: query) { [query] in await load(query) }
         .task(id: opening) {
             guard let opening else { return }
             do {
-                let item = try await API.shared.searchPost(opening)
+                var item = try await API.shared.searchPost(opening)
+                if opening.match == "Text in image", let file = opening.hero, item.attachments?.contains(file) == true {
+                    item.match = opening.match
+                    item.hero = file
+                }
                 guard !Task.isCancelled else { return }
                 selected = item
             } catch {
@@ -170,6 +189,7 @@ struct SearchView: View {
     }
 
     private func reset() {
+        imageHits = []
         loading = false
         opening = nil
         offset = 0
@@ -184,7 +204,9 @@ struct SearchView: View {
         do {
             if request.offset == 0 { try await Task.sleep(nanoseconds: 180_000_000) }
             var next = try await API.shared.search(request)
+            let extra = await images.results(request)
             guard !Task.isCancelled, query == request else { return }
+            imageHits = extra
             if request.offset > 0 {
                 let previous = Array(page.items.prefix(request.offset))
                 let ids = Set(previous.map(\.id))

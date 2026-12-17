@@ -64,11 +64,16 @@ func TestLibrarySearch(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	save(store.Post{ID: "one", Title: "Moon", Content: "Private words"})
+	save(store.Post{ID: "one", Title: "Moon", Content: "Private words", Attachments: []string{"shot.png"}})
 	save(store.Post{ID: "page", ArticleType: 1, Title: "Moon"})
 	save(store.Post{ID: "two", Tags: map[string]string{"Moon": "moon"}, Content: strings.Repeat("星", 420) + " bright"})
 	f := follow.Entry{IPNS: "k51test"}
 	saveFeedFollowing(t, s, f, "Other", render.PublicPost{ID: "one", Content: "The moon shines"})
+	var images []feedItem
+	get("scope=owned&images=1", &images)
+	if len(images) != 1 || images[0].ID != "one" || images[0].Content != "" || images[0].Summary != "" {
+		t.Fatal(images)
+	}
 	got := query("scope=all&q=moon&limit=1", 3)
 	if len(got.Items) != 1 || got.Items[0].SiteID != "a" || got.Items[0].Content != "" || got.Items[0].Match != "Title" {
 		t.Fatal(got)

@@ -167,7 +167,7 @@ private struct RailHeader: View {
             .help("Search posts (⌘F)")
             .disabled(!model.ready || !SearchScope.canOpen(from: model.screen))
             .sheet(isPresented: $searching) {
-                SearchView(screen: model.screen).environmentObject(model)
+                SearchView(screen: model.screen, images: model.imageSearch).environmentObject(model)
             }
         }
     }

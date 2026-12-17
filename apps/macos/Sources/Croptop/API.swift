@@ -243,6 +243,10 @@ final class API {
         try await get(query.path)
     }
 
+    func imagePosts() async throws -> [FeedItem] {
+        try await get("/v0/search?scope=owned&images=1")
+    }
+
     func searchPost(_ item: FeedItem) async throws -> FeedItem {
         try await get(PostQuery.readerPath(item))
     }

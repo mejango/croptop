@@ -38,6 +38,16 @@ struct FeedPostReader: View {
                 Text("Interactive elements are available on the website.")
                     .font(Theme.body(13)).foregroundColor(Theme.muted)
             }
+            if item.match == "Text in image", let name = item.hero,
+               let url = attachments.first(where: { $0.name == name })?.url {
+                HStack {
+                    AsyncImage(url: url) { image in
+                        image.resizable().scaledToFit()
+                    } placeholder: { Color.clear }
+                    .frame(maxWidth: 200, maxHeight: 120)
+                    Text(name).lineLimit(2)
+                }
+            }
             if item.content == nil {
                 Text("The full text is unavailable in this local copy. Refresh or open the website.")
                     .font(Theme.body(14)).foregroundColor(Theme.muted)
