@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { ml_dsa65 } from '@noble/post-quantum/ml-dsa.js';
-import { signRecord, verifyRecord } from '../experimental/ipns-pq.mjs';
+import { signRecord, verifyRecord, selectHead } from '../experimental/ipns-pq.mjs';
 
 const fixture = JSON.parse(readFileSync(new URL('../../testdata/ipns-pq-v1.json', import.meta.url)));
 const { name, cid, validity, pem } = fixture;
@@ -64,4 +64,23 @@ test('a fresh Ed25519 signature cannot authorize changed fields or a changed pro
     copy.set(new Uint8Array(await crypto.subtle.sign('Ed25519', edKey, payload)), 2);
     await assert.rejects(verifyRecord(copy, name, pin));
   }
+});
+
+test('selection ignores unauthenticated ranks and rejects conflicting verified heads in either order', async () => {
+  const fork = await signRecord({ ...update, cid: cid.replace('kre', 'ybe'), sequence: 43n }, edKey, secretKey, pin);
+  const higher = await signRecord({ ...update, sequence: 44n }, edKey, secretKey, pin);
+  const invalid = Buffer.from(higher);
+  invalid[3] ^= 1;
+  const head = { cid, sequence: 43n };
+  for (const records of [[go, js, invalid], [invalid, js, go]]) {
+    assert.deepEqual(await selectHead(records, name, pin, update), head);
+  }
+  for (const records of [[js, fork, go], [fork, go, js]]) {
+    await assert.rejects(selectHead(records, name, pin), /Conflicting/);
+    assert.deepEqual(await selectHead([...records, higher], name, pin), { cid, sequence: 44n });
+  }
+  await assert.rejects(selectHead([go], name, pin, head));
+  await assert.rejects(selectHead([fork], name, pin, head), /Conflicting/);
+  await assert.rejects(selectHead([invalid, Buffer.from(fixture.legacy, 'base64')], name, pin), /No current/);
+  await assert.rejects(selectHead(Array(21).fill(go), name, pin));
 });

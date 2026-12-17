@@ -1189,3 +1189,71 @@ func TestConflictKeepsEveryVersion(t *testing.T) {
 		}
 	}
 }
+
+// Use the ordinary hosting path and two isolated nodes. The reader has a
+// valid Go update, while the relay receives a newer JavaScript update.
+func TestExperimentalIPNSRelay(t *testing.T) {
+	var f struct {
+		Name, CID       string
+		Binding, Record []byte
+	}
+	data, err := os.ReadFile("../../testdata/ipns-pq-v1.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = json.Unmarshal(data, &f); err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := os.ReadFile("../../testdata/ipns-pq-js.b64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	js, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(encoded)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := offline(t)
+	ctx := t.Context()
+	_ = reader.PutRecord(ctx, f.Name, f.Record)
+	if got, err := reader.ResolveExperimentalIPNS(ctx, f.Name, f.Binding); err != nil || got.Sequence != 42 {
+		t.Fatal(got, err)
+	}
+	h := &Host{Domain: "crop.test", DataDir: t.TempDir(), Engine: offline(t)}
+	if err = h.Start(); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, srv.URL+"/routing/v1/ipns/"+f.Name, bytes.NewReader(js))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/vnd.ipfs.ipns-record")
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatal(resp.Status)
+	}
+	// The relay acknowledges before the background DHT write.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		raw, err := h.Engine.GetRecord(ctx, f.Name)
+		if err == nil && bytes.Equal(raw, js) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("relay did not preserve JavaScript record", err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	got, err := reader.ResolveExperimentalIPNS(ctx, f.Name, f.Binding, srv.URL)
+	if err != nil || got != (ipfs.PQHead{CID: f.CID, Sequence: 43}) {
+		t.Fatal(got, err)
+	}
+	if _, err = reader.ResolveExperimentalIPNS(ctx, f.Name, f.Binding); err != ipfs.ErrPQUnavailable {
+		t.Fatal("accepted old DHT update without relay", err)
+	}
+}

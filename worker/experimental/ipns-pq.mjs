@@ -106,6 +106,13 @@ function parse(data) {
   return { cid, sequence, validity: read() };
 }
 
+function checkFloor({ cid, sequence }, previous) {
+  if (previous === null) return;
+  const floor = sequenceOf(previous.sequence);
+  check(validCID(previous.cid) && sequence >= floor);
+  if (sequence === floor && cid !== previous.cid) throw new Error('Conflicting authenticated IPNS destinations');
+}
+
 // Supply an independently trusted binding, never one fetched with the record.
 export async function verifyRecord(raw, name, trustedBinding, previous = null) {
   check(raw instanceof Uint8Array && raw.length <= 10240 && raw.length > sigLen + 69);
@@ -117,10 +124,7 @@ export async function verifyRecord(raw, name, trustedBinding, previous = null) {
   const seq = validate(update);
   const fields = body(update, seq);
   check(envelope(signature, outer(fields, proof)).equals(record));
-  if (previous !== null) {
-    const floor = sequenceOf(previous.sequence);
-    check(validCID(previous.cid) && (seq > floor || (seq === floor && update.cid === previous.cid)));
-  }
+  checkFloor(update, previous);
   check(trustedBinding instanceof Uint8Array && trustedBinding.length <= 24576);
   const binding = Uint8Array.from(trustedBinding);
   const ed = await crypto.subtle.importKey('raw', publicKeyOf(name), 'Ed25519', false, ['verify']);
@@ -128,4 +132,33 @@ export async function verifyRecord(raw, name, trustedBinding, previous = null) {
   const pin = await verifyBinding(name, binding);
   check(ml_dsa65.verify(proof, inner(name, fields), pin.publicKey, { context }));
   return update;
+}
+
+// Select only authenticated destinations. The caller owns durable storage and
+// must compare against its latest checkpoint again when committing the result.
+export async function selectHead(records, name, trustedBinding, previous = null) {
+  check(Array.isArray(records) && records.length <= 20);
+  check(trustedBinding instanceof Uint8Array && trustedBinding.length <= 24576);
+  const pin = Uint8Array.from(trustedBinding);
+  let best = null;
+  let conflict = false;
+  for (const raw of records) {
+    let candidate;
+    try {
+      candidate = await verifyRecord(raw, name, pin);
+    } catch {
+      continue;
+    }
+    if (!best || candidate.sequence > best.sequence) {
+      best = candidate;
+      conflict = false;
+    } else if (candidate.sequence === best.sequence) {
+      if (candidate.cid !== best.cid) conflict = true;
+      else if (Date.parse(candidate.validity) > Date.parse(best.validity)) best = candidate;
+    }
+  }
+  if (!best || Date.parse(best.validity) <= Date.now()) throw new Error('No current authenticated IPNS update');
+  checkFloor(best, previous);
+  if (conflict) throw new Error('Conflicting authenticated IPNS destinations');
+  return { cid: best.cid, sequence: best.sequence };
 }

@@ -119,62 +119,84 @@ func SignExperimentalIPNS(name string, pin []byte, ed ed25519.PrivateKey, pq *ml
 // VerifyExperimentalIPNS never falls back to Ed25519. On success the caller
 // must persist the returned head before treating the destination as current.
 func VerifyExperimentalIPNS(name string, pin, raw []byte, floor PQHead) (PQHead, error) {
+	h, _, err := verifyPQCandidate(name, pin, raw)
+	if err != nil {
+		return PQHead{}, err
+	}
+	if err = h.checkFloor(floor); err != nil {
+		return PQHead{}, err
+	}
+	return h, nil
+}
+
+func (h PQHead) checkFloor(floor PQHead) error {
+	if floor == (PQHead{}) {
+		return nil
+	}
+	if _, err := floor.root(); err != nil {
+		return ErrPQCheckpoint
+	}
+	if h.Sequence < floor.Sequence {
+		return ErrPQUnavailable
+	}
+	if h.Sequence == floor.Sequence && h.CID != floor.CID {
+		return ErrPQConflict
+	}
+	return nil
+}
+
+func verifyPQCandidate(name string, pin, raw []byte) (PQHead, time.Time, error) {
 	var empty PQHead
 	n, _, err := mobileRecordKey(name)
 	if err != nil || len(pin) == 0 || len(raw) > ipns.MaxRecordSize {
-		return empty, errPQRecord
+		return empty, time.Time{}, errPQRecord
 	}
 	rec, err := ipns.UnmarshalRecord(raw)
 	if err != nil || ipns.ValidateWithName(rec, n) != nil {
-		return empty, errPQRecord
+		return empty, time.Time{}, errPQRecord
 	}
 	v, err := rec.Value()
 	if err != nil || v.Namespace() != path.IPFSNamespace || len(v.Segments()) != 2 {
-		return empty, errPQRecord
+		return empty, time.Time{}, errPQRecord
 	}
 	seq, err := rec.Sequence()
 	if err != nil {
-		return empty, err
+		return empty, time.Time{}, err
 	}
 	h := PQHead{CID: v.Segments()[1], Sequence: seq}
-	if floor != empty {
-		if _, err = floor.root(); err != nil || seq < floor.Sequence || (seq == floor.Sequence && h.CID != floor.CID) {
-			return empty, errors.New("rollback or conflicting IPNS checkpoint")
-		}
-	}
 	expiry, err := rec.Validity()
 	if err != nil || !expiry.After(time.Now()) {
-		return empty, errPQRecord
+		return empty, time.Time{}, errPQRecord
 	}
 	field, err := rec.Metadata(pqRecordField)
 	if err != nil {
-		return empty, errPQRecord
+		return empty, time.Time{}, errPQRecord
 	}
 	proof, err := field.AsBytes()
 	if err != nil {
-		return empty, errPQRecord
+		return empty, time.Time{}, errPQRecord
 	}
 	msg, err := h.inner(name, expiry)
 	if err != nil {
-		return empty, err
+		return empty, time.Time{}, err
 	}
 	if err = siteidentity.Verify(name, pin, pqRecordDomain, msg, proof); err != nil {
-		return empty, err
+		return empty, time.Time{}, err
 	}
 	// Enforce an exact V2-only wire format. Also rejects duplicate protobuf
 	// fields, alternate path spellings, subpaths, changed TTL and extra metadata.
 	pb, _, err := h.envelope(name, expiry, proof)
 	if err != nil {
-		return empty, err
+		return empty, time.Time{}, err
 	}
 	var received ipnspb.IpnsRecord
 	if proto.Unmarshal(raw, &received) != nil {
-		return empty, errPQRecord
+		return empty, time.Time{}, errPQRecord
 	}
 	pb.SignatureV2 = received.SignatureV2
 	canonical, err := proto.Marshal(pb)
 	if err != nil || !bytes.Equal(canonical, raw) {
-		return empty, errPQRecord
+		return empty, time.Time{}, errPQRecord
 	}
-	return h, nil
+	return h, expiry, nil
 }
