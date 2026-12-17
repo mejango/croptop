@@ -252,7 +252,7 @@ function drawCroptopGarden(ctx,{width,height,phase=0,garden,density=11,petalCoun
   const d=Math.min(devicePixelRatio||1,2),c=document.createElement('canvas');c.width=w*d;c.height=h*d;const x=c.getContext('2d');x.scale(d,d);
   x.fillStyle=CT.paper;x.fillRect(0,0,w,h);layer={c,w,h};
   if(photo&&photo.complete&&photo.naturalWidth){
-   const [zoom,focus]=cfg.photoCrop||[1.05,.5],bh=h-(small?24:66),s=Math.max(w/photo.width,bh/photo.height)*zoom,iw=photo.width*s,ih=photo.height*s,iy=bh*.45-ih*focus;
+   const [zoom,focus]=cfg.photoCrop||[1.05,.5],bh=h-(small?24:66),s=Math.max(w/photo.width,bh/photo.height)*zoom,iw=photo.width*s,ih=photo.height*s,iy=Math.min(0,Math.max(bh-ih,bh*.45-ih*focus));
    const p=document.createElement('canvas');p.width=Math.ceil(w*d);p.height=Math.ceil(bh*d);const px=p.getContext('2d');px.drawImage(photo,(w-iw)/2*d,iy*d,iw*d,ih*d);
    const img=px.getImageData(0,0,p.width,p.height),v=img.data,L=new Float32Array(v.length/4);
    for(let k=0;k<L.length;k++)L[k]=(v[k*4]*.3+v[k*4+1]*.59+v[k*4+2]*.11)/255;
