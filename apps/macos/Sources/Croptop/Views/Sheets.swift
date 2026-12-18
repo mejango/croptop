@@ -111,7 +111,7 @@ struct FollowSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
             Text("Follow a site").font(Theme.heading(28))
-            Labeled(title: "IPNS name or ENS domain") { TextField("k51… or theirsite.eth", text: $name).field() }
+            Labeled(title: "Site address") { TextField("crop.top/peel, theirsite.eth or k51…", text: $name).field() }
             HStack(spacing: 8) {
                 Spacer()
                 Button("Cancel") { model.sheet = nil }.buttonStyle(BorderedButton(kind: .quiet)).keyboardShortcut(.cancelAction)

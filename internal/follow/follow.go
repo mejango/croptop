@@ -25,7 +25,7 @@ import (
 )
 
 type Entry struct {
-	Name    string          `json:"name"`              // what the user typed: an ENS name or IPNS name
+	Name    string          `json:"name"`              // follow address or canonical crop.top link
 	IPNS    string          `json:"ipns"`              // resolved IPNS name, the folder key
 	MovedTo string          `json:"movedTo,omitempty"` // current verified address, without changing local links
 	CID     string          `json:"cid"`               // last fetched root
@@ -149,12 +149,22 @@ func (s *Store) List() ([]*Entry, error) {
 
 // Follow resolves name to an IPNS name, fetches the site, and provides it.
 func (s *Store) Follow(ctx context.Context, name string) (*Entry, error) {
-	name = strings.TrimSpace(strings.TrimPrefix(name, "/ipns/"))
+	name = strings.TrimPrefix(strings.TrimSpace(name), "/ipns/")
 	if name == "" {
 		return nil, errors.New("name is required")
 	}
 	ipns := name
-	if !strings.HasPrefix(name, "k51") || strings.Contains(name, ".") {
+	label, err := claimLabel(name)
+	if err != nil {
+		return nil, err
+	}
+	if label != "" {
+		ipns, err = s.claimIPNS(ctx, label)
+		if err != nil {
+			return nil, err
+		}
+		name = "crop.top/" + label
+	} else if !strings.HasPrefix(name, "k51") || strings.Contains(name, ".") {
 		resolved, err := s.Engine.Resolve(ctx, "/ipns/"+name)
 		if err != nil {
 			return nil, fmt.Errorf("resolve %s: %w", name, err)

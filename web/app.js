@@ -346,7 +346,7 @@
         await loadSites(); location.hash = "#/f/" + f.ipns; toast("Following " + (f.title || f.name));
       } catch (err) { log.textContent = err.message; btn.disabled = false; }
     }},
-      h("label", {}, "IPNS name or ENS domain", h("input", { type: "text", name: "name", required: "", placeholder: "k51… or theirsite.eth", autofocus: "" })),
+      h("label", {}, "Site address", h("input", { type: "text", name: "name", required: "", placeholder: "crop.top/peel, theirsite.eth or k51…", autofocus: "" })),
       h("div", { class: "row" }, h("button", { class: "btn hot", type: "submit" }, "Follow site")), log);
     m.replaceChildren(h("div", { class: "head" }, h("div", {}, h("h1", {}, "Follow a site"), h("p", {}, "Your node keeps a copy, serves it here, and helps host it on the network. It checks for new versions every six hours."))), form);
   };

@@ -375,7 +375,7 @@ func run(args []string) error {
 		return nil
 	case "follow":
 		if len(rest) < 1 {
-			return fmt.Errorf("usage: croptop follow <ipns name or ENS name>")
+			return fmt.Errorf("usage: croptop follow <crop.top/name, IPNS name or ENS domain>")
 		}
 		e, err := a.follow.Follow(ctx, rest[0])
 		if err != nil {

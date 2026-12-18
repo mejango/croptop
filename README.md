@@ -159,7 +159,7 @@ on your machine takes the agent's posts in within a minute.
 ## Following other sites
 
 ```
-croptop follow yoursite.eth        or an IPNS name, or Follow a site in the console
+croptop follow crop.top/peel       or an ENS domain or IPNS name, also in the console
 ```
 
 Your node fetches the site, keeps it, serves it at `/f/<ipns>/`, checks
