@@ -24,6 +24,7 @@ import (
 	"github.com/ipfs/boxo/gateway"
 	"github.com/ipfs/boxo/ipns"
 
+	sitegateway "github.com/mejango/croptop/internal/gateway"
 	"github.com/mejango/croptop/internal/ipfs"
 	"github.com/mejango/croptop/internal/siteidentity"
 )
@@ -93,7 +94,6 @@ type cached struct {
 	at  time.Time
 }
 
-var nameRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 var cidRe = regexp.MustCompile(`^(bafy|Qm)[a-zA-Z0-9]+$`)
 
 type stagedFile struct {
@@ -674,7 +674,7 @@ func (h *Host) claim(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in.Name = strings.ToLower(strings.TrimSpace(in.Name))
-	if !nameRe.MatchString(in.Name) || reserved[in.Name] {
+	if !sitegateway.ValidClaimLabel(in.Name) || reserved[in.Name] {
 		http.Error(w, "that name cannot be claimed", 400)
 		return
 	}

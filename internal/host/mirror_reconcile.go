@@ -11,6 +11,7 @@ import (
 
 	"github.com/ipfs/boxo/ipns"
 	"github.com/ipfs/go-cid"
+	sitegateway "github.com/mejango/croptop/internal/gateway"
 	"github.com/mejango/croptop/internal/ipfs"
 	"github.com/mejango/croptop/internal/siteidentity"
 )
@@ -44,7 +45,7 @@ func (h *Host) reconcileRenewal(origin, name string, b []byte) {
 	}
 	origin = strings.ToLower(origin)
 	for _, label := range strings.Split(origin, ".") {
-		if !nameRe.MatchString(label) {
+		if !sitegateway.ValidClaimLabel(label) {
 			return
 		}
 	}

@@ -5,6 +5,7 @@ package gateway
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/mejango/croptop/internal/store"
@@ -26,6 +27,11 @@ var Table = []Gateway{
 	{Key: "limo", Name: "eth.limo", TLD: "limo", Names: false}, // .eth domains only
 	{Key: "crop.top", Name: "crop.top", Names: true, Domain: "crop.top"},
 }
+
+var nameRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+
+// ValidClaimLabel checks the syntax of a free site name.
+func ValidClaimLabel(label string) bool { return nameRe.MatchString(label) }
 
 // NameKey is the site JSON key holding a free name claimed on a croptop host.
 const NameKey = "croptopName"
