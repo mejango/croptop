@@ -116,13 +116,27 @@ func Build610() (fs.FS, error) { return overlayFromZip(released610) }
 // Build611 retains the previous search toolbar for incremental phone posts.
 func Build611() (fs.FS, error) { return overlayFromZip(released611) }
 
+// Build614Digest identifies the bundled template of v0.13.46.
+const Build614Digest = "8790b91fcfd20b722e089837b2491e0f07d6f14a50a434d4ab0745bfcafc843f"
+
+//go:embed mobile-build614.zip
+var released614 []byte
+
+func Build614() (fs.FS, error) { return overlay(released614, FS) }
+
 // Build613Digest identifies the bundled template of v0.13.45.
 const Build613Digest = "884a19619b4d1d2be2dee7f424977974594d42cfc30f66f051e9a76c89fb7a7f"
 
 //go:embed mobile-build613.zip
 var released613 []byte
 
-func Build613() (fs.FS, error) { return overlay(released613, FS) }
+func Build613() (fs.FS, error) {
+	base, err := Build614()
+	if err != nil {
+		return nil, err
+	}
+	return overlay(released613, base)
+}
 
 // Build612Digest identifies the bundled template of v0.13.44.
 const Build612Digest = "01070f4397d0a867fd3728051eb4e034382c26716a16d4437f5498bea4118b2b"

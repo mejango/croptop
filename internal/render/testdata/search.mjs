@@ -44,6 +44,9 @@ try {
     for (const method of ["click","Escape"]) {
       await create.click()
       await dialog.waitFor({state:"visible"})
+      assert.equal(await dialog.locator(".fork-title").innerText(),"Make your own site")
+      assert.equal((await dialog.locator("#fork-header").innerText()).replace(/\s+/g," "),
+        "Make your own site Get your own site like this one and learn how to start posting at https://crop.top.")
       assert.equal(await dialog.getByRole("link").getAttribute("href"),"https://crop.top/")
       assert.equal(await dialog.locator("input, form, #fork-form").count(),0)
       if (method==="click") await dialog.getByRole("button",{name:"Close"}).click()
