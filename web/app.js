@@ -686,6 +686,7 @@
           h("legend", {}, item.name + " " + item.version),
           h("span", {}, slots.get(item.slot)),
           h("span", { class: "help" }, item.origins.length ? "Declared connections to " + item.origins.join(", ") : "No external connections declared"),
+          item.storage ? h("span", { class: "help" }, item.storage === "local" ? "Saves data in visitors’ browsers across visits. Site scripts can read it." : "Remembers data until the page reloads.") : null,
           item.fields.map(field => h("label", {}, field.label, h("textarea", { rows: 2, oninput: e => { field.value = e.target.value; } }, field.value))),
           h("div", { class: "row" },
             h("button", { type: "button", class: "btn", disabled: i ? null : "", onclick: () => move(-1) }, "Up"),
@@ -704,7 +705,7 @@
         const item = JSON.parse(await file.text());
         const text = value => typeof value === "string";
         if (!item || ![item.id, item.name, item.version, item.html].every(text) ||
-            !slots.has(item.slot) || !Number.isInteger(item.height) ||
+            (item.storage !== undefined && !["memory", "local"].includes(item.storage)) || !slots.has(item.slot) || !Number.isInteger(item.height) ||
             !Array.isArray(item.origins) || !item.origins.every(text) ||
             !Array.isArray(item.fields) || !item.fields.every(f => f && [f.key, f.label, f.value].every(text)))
           throw new Error("Choose a Croptop extension JSON file.");

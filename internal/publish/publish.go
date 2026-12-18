@@ -59,11 +59,10 @@ type Publisher struct {
 	// before Publish returns instead of in the background; the command line
 	// sets it so the process does not exit with them half done.
 	Wait bool
-	// mu serializes Publish and Keepalive: both read the site, spend tens of
-	// seconds on the network, then save it. Interleaved, the keepalive saved
-	// a stale copy over a fresh publish and flagged the site as published
-	// elsewhere (CROPTOP, 2026-09-19).
-	mu sync.Mutex
+	// Move needs exclusive access to both ends. Ordinary work shares
+	// the move gate but serializes read/sign/save for each individual site.
+	mu    sync.RWMutex
+	sites sync.Map // canonical site ID -> *sync.Mutex
 	// pushMu guards pending, pushing and wake: one background upload runs per
 	// site, the newest version waiting replaces an older one, and a newer one
 	// cuts a retry's wait short.
@@ -87,6 +86,18 @@ type Result struct {
 	Sequence uint64
 }
 
+func (p *Publisher) siteMutex(id string) *sync.Mutex {
+	m, _ := p.sites.LoadOrStore(strings.ToUpper(id), new(sync.Mutex))
+	return m.(*sync.Mutex)
+}
+
+func (p *Publisher) lockSite(id string) func() {
+	p.mu.RLock()
+	m := p.siteMutex(id)
+	m.Lock()
+	return func() { m.Unlock(); p.mu.RUnlock() }
+}
+
 // Publish renders, adds, and publishes one site. When the host can take only
 // what changed, and that is not much (syncPushMax), the version goes to the
 // host first and is announced after. If someone posted meanwhile (an agent,
@@ -94,13 +105,14 @@ type Result struct {
 // pushed again, at most twice. Otherwise the version is announced first and
 // uploaded in the background.
 func (p *Publisher) Publish(ctx context.Context, siteID string, force bool) (Result, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
+	start := time.Now()
+	defer p.lockSite(siteID)()
+	p.log("publish lock wait: %s", time.Since(start).Round(time.Millisecond))
 	return p.publishRetry(ctx, siteID, force, p.publishOnce)
 }
 
 // publishRetry takes in competing host versions before retrying the same
-// publication strategy. Its caller holds mu throughout.
+// publication strategy. Its caller holds the site lock throughout.
 func (p *Publisher) publishRetry(ctx context.Context, siteID string, force bool, once func(context.Context, string, bool, string) (Result, *ipfs.Record, error)) (Result, error) {
 	base := ""
 	for attempt := 0; ; attempt++ {
@@ -208,21 +220,26 @@ func (p *Publisher) prepareVersion(ctx context.Context, siteID string, force boo
 		return publicationVersion{}, nil, fmt.Errorf("no IPNS key for %s on this machine; run `croptop key import %s <file.pem>`", site.Name, site.ID)
 	}
 	hostedProgress(progress, HostedRendering)
+	start := time.Now()
 	p.log("rendering %s", site.Name)
 	if err := p.Render.Render(ctx, siteID); err != nil {
 		return publicationVersion{}, nil, fmt.Errorf("render: %w", err)
 	}
-	p.log("adding to IPFS")
+	p.log("rendered in %s, adding to IPFS", time.Since(start).Round(time.Millisecond))
+	start = time.Now()
 	cid, err := p.Node.AddDir(ctx, p.Store.PublicDir(siteID))
 	if err != nil {
 		return publicationVersion{}, nil, err
 	}
+	p.log("added to IPFS in %s", time.Since(start).Round(time.Millisecond))
 	// render may have changed post files, not the site, but reload anyway
 	if site, err = p.Store.Site(siteID); err != nil {
 		return publicationVersion{}, nil, err
 	}
 	hostedProgress(progress, HostedChecking)
+	start = time.Now()
 	rec, netErr := p.latestRecord(ctx, site)
+	p.log("checked current version in %s", time.Since(start).Round(time.Millisecond))
 	fresh := errors.Is(netErr, ipfs.ErrNoRecord) && site.IPNSSequence == 0 &&
 		deref(site.LastPublishedCID) == "" && site.LastPublished == nil && len(versionsOf(site)) == 0
 	if netErr == nil {
@@ -407,8 +424,7 @@ func (p *Publisher) overtaken(j *pushJob, why error) {
 // rendersTo says whether the site as saved here renders to version c: whether
 // anything was saved since c was published.
 func (p *Publisher) rendersTo(ctx context.Context, siteID, c string) (bool, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
+	defer p.lockSite(siteID)()
 	if err := p.Render.Render(ctx, siteID); err != nil {
 		return false, err
 	}
@@ -594,9 +610,11 @@ func (p *Publisher) publishChanges(ctx context.Context, site *store.Site, cid st
 		return Result{}, nil, false, err
 	}
 	p.log("pushing %d changed files of %s on top of %s", len(upload), cid, e.CID)
+	start := time.Now()
 	sctx, cancel := context.WithTimeout(ctx, syncPushBudget(ctx))
 	err = p.pushDir(sctx, site, site.ID, cid, seq, pushSpec{Parent: e.CID, Files: upload, Carry: carry, Record: rec})
 	cancel()
+	p.log("host upload attempt took %s", time.Since(start).Round(time.Millisecond))
 	var hc *hostConflict
 	switch {
 	case errors.As(err, &hc):
@@ -682,8 +700,7 @@ func (p *Publisher) warm(site *store.Site, cid string) {
 // Keepalive republishes the current CID so the record does not expire. When
 // another machine has published since, it takes that version in instead.
 func (p *Publisher) Keepalive(ctx context.Context, siteID string) error {
-	p.mu.Lock()
-	defer p.mu.Unlock()
+	defer p.lockSite(siteID)()
 	if p.moveLocked(siteID) {
 		return p.renewMove(ctx, siteID)
 	}
@@ -750,8 +767,7 @@ func (p *Publisher) Keepalive(ctx context.Context, siteID string) error {
 // it. It costs one small request, so it runs every minute, and a post made
 // elsewhere, by an agent say, shows up here within a minute.
 func (p *Publisher) CatchUp(ctx context.Context, siteID string) error {
-	p.mu.Lock()
-	defer p.mu.Unlock()
+	defer p.lockSite(siteID)()
 	if p.moveLocked(siteID) {
 		return nil
 	}
@@ -868,6 +884,17 @@ func (p *Publisher) RunKeepalive(ctx context.Context, every time.Duration) {
 // The host learns of a version the moment it is pushed, before the DHT does,
 // which is how a post made elsewhere with `post --key` is seen here at once.
 func (p *Publisher) latestRecord(ctx context.Context, site *store.Site) (*ipfs.Record, error) {
+	// Both sources must finish before choosing a sequence. A slow
+	// host should not delay starting the independent DHT lookup.
+	var rec *ipfs.Record
+	var err error
+	done := make(chan struct{})
+	go func() {
+		nctx, cancel := context.WithTimeout(ctx, networkTimeout)
+		defer cancel()
+		rec, err = p.Node.NetworkRecord(nctx, site.IPNS)
+		close(done)
+	}()
 	var e *hostKey
 	herr := ErrHostingDisabled
 	if current, err := p.hostedSite(site); err == nil {
@@ -875,9 +902,7 @@ func (p *Publisher) latestRecord(ctx context.Context, site *store.Site) (*ipfs.R
 		e, herr = p.siteHostEntry(hctx, current, HostOf(current))
 		cancel()
 	}
-	nctx, cancel := context.WithTimeout(ctx, networkTimeout)
-	rec, err := p.Node.NetworkRecord(nctx, site.IPNS)
-	cancel()
+	<-done
 	if herr == nil && (err != nil || e.Sequence >= rec.Sequence) {
 		return e.record(), nil
 	}

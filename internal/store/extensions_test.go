@@ -26,6 +26,7 @@ func TestExtensionSettingsLimits(t *testing.T) {
 	}
 	check(t, true, valid())
 	for name, change := range map[string]func(*Extension){
+		"storage":     func(x *Extension) { x.Storage = "global" },
 		"height":      func(x *Extension) { x.Height = 1201 },
 		"slot":        func(x *Extension) { x.Slot = "body" },
 		"size":        func(x *Extension) { x.HTML = strings.Repeat("a", 80*1024+1) },

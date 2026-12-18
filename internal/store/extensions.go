@@ -18,6 +18,7 @@ type Extension struct {
 	Height  int              `json:"height"`
 	HTML    string           `json:"html"`
 	Origins []string         `json:"origins"`
+	Storage string           `json:"storage,omitempty"`
 	Fields  []ExtensionField `json:"fields"`
 }
 
@@ -45,6 +46,9 @@ func ExtensionSettings(raw json.RawMessage) (json.RawMessage, error) {
 			return nil, fmt.Errorf("extension %d needs a unique ID, name and version", i+1)
 		}
 		ids[x.ID] = true
+		if x.Storage != "" && x.Storage != "memory" && x.Storage != "local" {
+			return nil, fmt.Errorf("%s requests unknown storage", x.ID)
+		}
 		switch x.Slot {
 		case "site-header", "above-feed", "post-header", "post-footer", "site-footer":
 		default:

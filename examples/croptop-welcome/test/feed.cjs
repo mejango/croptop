@@ -143,6 +143,9 @@ function stage() {
       const comments = site.frameLocator('[data-sample="comments"]');
       const announcement = site.frameLocator('[data-sample="announcement"]');
       await announcement.getByText('Welcome to my site.').waitFor();
+      await demo.getByText('What can an extension remember?').waitFor();
+      const prefsLink = demo.getByRole('link',{name:'Text size extension'});
+      assert.deepEqual(await prefsLink.evaluate(a=>fetch(a.href).then(r=>r.json())),require('../../extensions/preferences.json'));
       const checkPairing = async () => {
         for (const key of ['announcement','comments']) {
           const frame = await site.locator('[data-sample="'+key+'"]').boundingBox();
@@ -203,8 +206,9 @@ function stage() {
       const base = 'https://crop.top/' + require('../manifest.json').find(post=>post.key==='bots').id + '/';
       assert(prompt.includes(base + 'README.md'));
       assert(!prompt.includes('permission to create and publish'));
+      assert((await guide.locator('pre code').first().textContent()).includes('\n  const prefs'))
       const links = await guide.locator('a').evaluateAll(as=>as.map(a=>a.href));
-      assert.deepEqual(links,['README.md','announcement.json','comments.json'].map(name=>base+name));
+      assert.deepEqual(links,['README.md','announcement.json','comments.json','preferences.json'].map(name=>base+name));
       for (const link of links) {
         const name = new URL(link).pathname.split('/').pop();
         assert.equal(await p.evaluate(url=>fetch(url).then(r=>r.text()),link),fs.readFileSync('../extensions/'+name,'utf8'));

@@ -4,7 +4,9 @@ import {readFile} from "node:fs/promises"
 const {chromium} = await import(process.env.PLAYWRIGHT_MODULE)
 const root = process.argv[2]
 const feed = JSON.parse(await readFile(root+"/planet.json"))
-const [announcement,comments] = feed.croptopExtensions
+const [announcement,comments,preferences] = feed.croptopExtensions
+feed.croptopExtensions.push({...announcement,slot:"post-footer",id:"temporary",storage:"memory"},
+  {...announcement,slot:"post-footer",id:"independent",storage:"local"})
 const message = "</script><strong>Not markup</strong>"
 announcement.fields[0].value = message
 for (const slot of ["site-header","above-feed","post-header","site-footer"]) {
@@ -70,6 +72,14 @@ try {
     const widget = page.frameLocator('[data-extension="croptop.comments"]')
     assert.equal(await widget.locator("body").evaluate(()=>window.croptopExtension.postId),post)
     assert.equal(await page.locator('[data-extension="post-header"]').count(),1)
+    const pref = page.frameLocator('[data-extension="croptop.preferences"]')
+    const store = id => page.frameLocator('[data-extension="'+id+'"]').locator('body')
+    assert.equal(await banner.locator("body").evaluate(()=>window.croptopExtension.storage),undefined)
+    await pref.getByRole("button",{name:"Larger text"}).click()
+    await pref.getByText("Saved in this browser.",{exact:true}).waitFor()
+    assert.equal(await store("independent").evaluate(()=>croptopExtension.storage.get("size")),null)
+    await store("temporary").evaluate(()=>croptopExtension.storage.set("size","small"))
+    await assert.rejects(store("croptop.preferences").evaluate(()=>croptopExtension.storage.set("size","🌱".repeat(16384))),/64 KiB/)
     const box = page.locator(".extension-attachment")
     const inspect = async () => {
       await box.getByText("Inspect JSON").click()
@@ -94,9 +104,15 @@ try {
     await widget.getByRole("button",{name:"Try"}).waitFor()
     assert.equal(await widget.locator("#messages").innerText(),"")
     assert.equal(requests.length,0)
+    await pref.getByText("Saved in this browser.",{exact:true}).waitFor()
+    assert.equal(await store("temporary").evaluate(()=>croptopExtension.storage.get("size")),"small")
     await inspect()
     comments.origins=["https://comments.test"]
     await page.goto(home+post+"/")
+    await pref.getByText("Saved in this browser.",{exact:true}).waitFor()
+    assert.equal(await store("temporary").evaluate(()=>croptopExtension.storage.get("size")),null)
+    await pref.getByRole("button",{name:"Reset"}).click()
+    await pref.getByText("Your choice is saved in this browser.").waitFor()
     await widget.getByText("Hello from the service").waitFor()
     await inspect()
     await widget.getByRole("textbox").fill("My reply")
@@ -112,6 +128,16 @@ try {
     await box.getByText("Inspect JSON").click()
     offline=false
     await inspect()
+    await pref.getByText("Your choice is saved in this browser.").waitFor()
+    await store("croptop.preferences").evaluate(()=>croptopExtension.storage.set("size","large"))
+    const original=feed.ipns
+    feed.ipns="another-site"
+    await page.reload()
+    await pref.getByText("Your choice is saved in this browser.").waitFor()
+    feed.ipns=original
+    await page.addInitScript(()=>Object.defineProperty(window,"localStorage",{get(){throw Error("blocked")}}))
+    await page.reload()
+    await pref.getByText("Browser storage unavailable.").waitFor()
     comments.origins=[]
     await page.close()
   }

@@ -12,6 +12,7 @@ struct SiteExtension: Codable, Hashable, Identifiable {
     let html: String
     let origins: [String]
     var fields: [Field]
+    var storage: String?
 
     static let maxFileBytes = 128 * 1024
 
@@ -34,6 +35,7 @@ struct SiteExtension: Codable, Hashable, Identifiable {
         guard let item = try? JSONDecoder().decode(Self.self, from: data),
               let source = try JSONSerialization.jsonObject(with: data) as? NSDictionary,
               source.isEqual(try JSONSerialization.jsonObject(with: JSONEncoder().encode(item))),
+              item.storage.map({ ["memory", "local"].contains($0) }) ?? true,
               Set(item.fields.map(\.key)).count == item.fields.count else {
             throw APIError(message: "Choose a valid Croptop extension JSON file.")
         }
@@ -70,6 +72,10 @@ struct ExtensionSettings: View {
                     Text(item.slot.replacingOccurrences(of: "-", with: " ").capitalized).font(Theme.formHelp)
                     Text(item.origins.isEmpty ? "No external connections requested" : "External connections\n" + item.origins.joined(separator: "\n"))
                         .font(Theme.formHelp).textSelection(.enabled)
+                    if let storage = item.storage {
+                        Text(storage == "local" ? "Saves data in visitors’ browsers across visits. Site scripts can read it." : "Remembers data until the page reloads.")
+                            .font(Theme.formHelp)
+                    }
                     ForEach($item.fields, id: \.key) { $field in
                         Labeled(title: field.label) {
                             TextField(field.label, text: $field.value, axis: .vertical).field(compact: true)

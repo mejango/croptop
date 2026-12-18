@@ -74,7 +74,74 @@
       };
       if (feed) slots["above-feed"] = slot(feed, "beforebegin");
 
-      function frame(pkg, site, postId) {
+      // Serialized into srcdoc before package code. Each request has its own
+      // reply port so a later navigation cannot receive an earlier response.
+      function storageClient(token, mode) {
+        function request(op, key, value) {
+          return new Promise((resolve, reject) => {
+            const {port1, port2} = new MessageChannel();
+            const timeout = setTimeout(() => {
+              port1.close();
+              reject(Error("Storage unavailable"));
+            }, 5000);
+            port1.onmessage = ({data}) => {
+              clearTimeout(timeout);
+              port1.close();
+              if (data.error) reject(Error(data.error));
+              else resolve(data.value);
+            };
+            parent.postMessage({type:"croptop:storage", token, op, key, value}, "*", [port2]);
+          });
+        }
+        window.croptopExtension.storage = {
+          mode, get: key => request("get", key),
+          set: (key, value) => request("set", key, value),
+          delete: key => request("delete", key)
+        };
+      }
+
+      const memory = new Map();
+      const grants = new WeakMap();
+      const limit = 64 * 1024;
+      window.addEventListener("message", event => {
+        if (event.origin !== "null" || event.data?.type !== "croptop:storage") return;
+        const grant = grants.get(event.source);
+        const reply = event.ports[0];
+        if (!reply || !grant || !grant.el.isConnected || grant.token !== event.data.token) return;
+        const {name, mode} = grant;
+        const {op, key, value} = event.data;
+        try {
+          if (typeof key !== "string" || !key.length || key.length > 128 ||
+              !["get","set","delete"].includes(op) || (op === "set" && typeof value !== "string")) {
+            return reply.postMessage({error:"Invalid storage request"});
+          }
+          const raw = mode === "local" ? localStorage.getItem(name) : memory.get(name);
+          const entries = new Map(JSON.parse(raw ?? "[]"));
+          if (op === "get") {
+            const result = entries.get(key);
+            return reply.postMessage({value:typeof result === "string" ? result : null});
+          }
+          if (op === "set") entries.set(key, value);
+          else entries.delete(key);
+          const next = JSON.stringify([...entries]);
+          if (new TextEncoder().encode(next).length > limit) {
+            return reply.postMessage({error:"Storage exceeds 64 KiB"});
+          }
+          if (mode === "local") {
+            if (entries.size) localStorage.setItem(name, next);
+            else localStorage.removeItem(name);
+          } else {
+            memory.set(name, next);
+          }
+          reply.postMessage({});
+        } catch {
+          reply.postMessage({error:"Storage unavailable"});
+        } finally {
+          reply.close();
+        }
+      });
+
+      function mountFrame(pkg, site, postId) {
         const origins = pkg.origins.map(value => {
           const url = new URL(value);
           if (url.protocol !== "https:" || value !== url.origin || /[^a-z0-9.:/-]/.test(value)) throw Error();
@@ -91,10 +158,19 @@
         el.referrerPolicy = "no-referrer";
         el.style.cssText = "display:block;width:100%;border:0;margin:12px 0";
         el.height = Math.min(1200, Math.max(32, Number(pkg.height)));
+        let bootstrap = "", grant;
+        const identity = site.ipns || site.id;
+        if (identity && ["memory","local"].includes(pkg.storage)) {
+          const token = crypto.getRandomValues(new Uint32Array(4)).join("-");
+          const name = "croptop:storage:v1:" + JSON.stringify([identity, pkg.id]);
+          grant = {el, token, name, mode:pkg.storage};
+          bootstrap = ';(' + storageClient.toString() + ')("' + token + '","' + pkg.storage + '");';
+        }
         el.srcdoc = '<!doctype html><meta http-equiv="Content-Security-Policy" content="' + policy + '">' +
           '<meta name="referrer" content="no-referrer"><style>body{margin:0;font:16px/1.4 system-ui;overflow-wrap:anywhere}</style>' +
-          '<body><script>window.croptopExtension=' + context + '<\/script>' + pkg.html;
-        return el;
+          '<body><script>window.croptopExtension=' + context + bootstrap + '<\/script>' + pkg.html;
+        slots[pkg.slot].append(el);
+        if (grant) grants.set(el.contentWindow, grant);
       }
 
       let site, postId = null;
@@ -103,7 +179,7 @@
         for (const pkg of site.croptopExtensions) {
           try {
             if (!Object.hasOwn(slots, pkg.slot) || pkg.slot.startsWith("post-") !== postSlots) continue;
-            slots[pkg.slot].append(frame(pkg, site, postSlots ? postId : null));
+            mountFrame(pkg, site, postSlots ? postId : null);
           } catch { console.warn("Skipped an invalid Croptop extension"); }
         }
       }

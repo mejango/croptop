@@ -28,6 +28,53 @@ The bundled template mounts site widgets in the page flow below the site masthea
 
 The host supplies `window.croptopExtension` before your script runs. It contains `siteId`, `ipns`, `postId` (null for site and feed widgets), `settings` keyed by field key, and `origins`. Render user text with `textContent`. Each package runs in its own sandboxed iframe with scripts enabled, without same-origin access, forms or popups. The host supplies no signing keys. The frame policy limits fetch requests to declared origins. This does not make arbitrary third-party code trustworthy.
 
+## Remember a preference
+
+Storage API v1 requires template 617. Install [Text size](preferences.json), publish a test site, open a post and choose **Larger text**. Close and reopen it, then reload its direct link. The sample text stays large. **Reset** removes the preference.
+
+Add one optional top-level property to the package. The publisher sees the request in Advanced settings before saving.
+
+- `"storage": "memory"` keeps state while the page stays open, including when readers switch posts. Reloading or opening a direct link in a new page starts fresh.
+- `"storage": "local"` keeps state across visits in the same browser on the same origin. Readers can clear it with their browser’s site data.
+- Omit `storage` for no access. Older templates also leave the API undefined.
+
+```js
+async function tryStorage() {
+  const prefs = window.croptopExtension.storage
+  if (!prefs) return
+  try {
+    await prefs.set("size", "large")
+    const size = await prefs.get("size")
+    await prefs.delete("size")
+  } catch {
+    // Keep the widget usable without storage.
+  }
+}
+```
+
+The API exposes `mode`, `get`, `set` and `delete`. Keys are nonempty strings up to 128 UTF-16 code units. Values are strings. Missing keys return `null`. Invalid requests, blocked storage and writes exceeding 64 KiB of UTF-8 JSON per extension reject the promise. Await writes before closing the post.
+
+The template groups data by site IPNS name (or site ID) and extension ID. Include the post ID in your key for per-post data. An update or reinstall with the same ID can read earlier preferences. Changing gateway origins starts a separate store.
+
+**Use only for non-sensitive preferences.** Scripts on the same origin can read or change persistent data, even across different site paths. Never store signing keys, login tokens or private drafts. Ask readers before remembering their preferences. Storage cannot prove identity or enforce one vote per person.
+
+## Follow post navigation from custom site code
+
+Template scripts and custom header or footer code can listen on the page window. This hook shipped in Croptop 0.13.32. Packaged extensions already receive `window.croptopExtension.postId` in a fresh frame on each post.
+
+```js
+let pending
+window.addEventListener("croptop:navigate", ({ detail }) => {
+  pending?.abort()
+  const { postId, container } = detail
+  if (!postId) return
+  pending = new AbortController()
+  mountComments(container, postId, pending.signal)
+})
+```
+
+Provide your own `mountComments` function. Register the listener before the first post opens, including on direct links. Croptop clears the container between posts and sends null for both fields on close. Cancel pending requests and unsubscribe from updates when navigating away.
+
 ## Connect comments
 
 To use a service you operate, change the comments package’s `origins` to a single entry such as `["https://comments.example.org"]` before importing. The example calls `/comments?site=<ipns>&post=<postId>`, falling back to the site ID if IPNS is absent. Keep that pair stable across gateway names and edits.

@@ -75,6 +75,8 @@ posts[1:1]=[
 guide=(root.parent/'extensions/README.md').read_text()
 renderer=root.parents[1]/'templates/croptop/assets/markdown-it.min.js'
 guide_html=subprocess.check_output(['node','-e', "process.stdout.write(require(process.argv[1])().render(require('fs').readFileSync(0,'utf8')))",str(renderer.resolve())],input=guide.split('\n',1)[1],text=True)
+# Preserve sample line breaks inside single-line post markup.
+guide_html=re.sub(r'<pre><code(.*?)</code></pre>',lambda m:'<pre><code style="white-space:pre-wrap;overflow-wrap:anywhere"'+m[1].replace('\n','&#10;')+'</code></pre>',guide_html,flags=re.S)
 guide_html=guide_html.replace('<h2>','<h3>').replace('</h2>','</h3>').replace('\n','')
 panel=(root/'content/extension-guide.html').read_text().strip().replace('EXTENSION_GUIDE',guide_html)
 bots=(root/'content/bots.html').read_text().replace('PROMPT_BOX',prompt_box(15)).replace('GUIDE_PANEL',panel)

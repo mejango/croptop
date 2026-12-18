@@ -20,7 +20,7 @@ func TestPublishedExtensionsBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	var packages []json.RawMessage
-	for _, name := range []string{"announcement", "comments"} {
+	for _, name := range []string{"announcement", "comments", "preferences"} {
 		b, err := os.ReadFile("../../examples/extensions/" + name + ".json")
 		if err != nil {
 			t.Fatal(err)

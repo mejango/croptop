@@ -48,10 +48,15 @@ func hostedProgress(progress func(HostedStage), stage HostedStage) {
 // phone is not permission to publish pending local edits. The caller supplies
 // a bounded context and a fast, non-blocking progress observer.
 func (p *Publisher) PublishHosted(ctx context.Context, siteID string, progress func(HostedStage)) (Result, error) {
-	if err := ctxlock.Lock(ctx, &p.mu); err != nil {
+	if err := ctxlock.RLock(ctx, &p.mu); err != nil {
 		return Result{}, err
 	}
-	defer p.mu.Unlock()
+	defer p.mu.RUnlock()
+	m := p.siteMutex(siteID)
+	if err := ctxlock.Lock(ctx, m); err != nil {
+		return Result{}, err
+	}
+	defer m.Unlock()
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}

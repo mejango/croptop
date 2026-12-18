@@ -657,8 +657,11 @@ func (s *Server) publishSite(w http.ResponseWriter, r *http.Request, force bool)
 		writeErr(w, 400, errors.New("Planet is archived."))
 		return
 	}
+	start := time.Now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.log("publish %s: console wait %s", site.Name, time.Since(start).Round(time.Millisecond))
+	defer func() { s.log("publish %s: request took %s", site.Name, time.Since(start).Round(time.Millisecond)) }()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute) // outlives a closed browser tab
 	defer cancel()
 	if len(site.ContributorSites()) > 0 {

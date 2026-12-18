@@ -157,7 +157,7 @@ test('Storage requires saved opt-in and preserves settings across tabs and P2P s
         });
         const first = {id: 'notice', name: 'Notice', version: '1', slot: 'site-header', height: 80,
           html: '<script>window.ranPackage = true</script>', origins: [], fields: []};
-        const second = {...first, id: 'links', name: 'Links', origins: ['https://example.org'],
+        const second = {...first, id: 'links', name: 'Links', storage: 'local', origins: ['https://example.org'],
           fields: [{key: 'message', label: 'Message', value: 'Original'}]};
         await add({id: 'broken'});
         await page.getByText('Choose a Croptop extension JSON file.').waitFor();
@@ -166,6 +166,7 @@ test('Storage requires saved opt-in and preserves settings across tabs and P2P s
         await add(first);
         await page.getByText('Remove the existing extension before adding it again.').waitFor();
         await add(second);
+        await panel.getByText(/Saves data in visitors/).waitFor();
         await panel.getByText('Declared connections to https://example.org').waitFor();
         await panel.getByLabel('Message').fill('Edited');
         await panel.getByRole('button', {name: 'Up'}).last().click();

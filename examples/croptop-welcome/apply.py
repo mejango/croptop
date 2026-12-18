@@ -38,7 +38,7 @@ for p in manifest:
  if p['key']=='extensions':ensure_extensions(p)
  d=root/'posts'/p['key'];content=(d/'post.html').read_text();files=[d/'post.html',d/'preview.js',d/'source.html',root/'welcome.js',*sorted(d.glob('*.jpg'))]
  if p['key'] in ('bots','extensions'):
-  files.extend(root.parent/'extensions'/name for name in ('README.md','announcement.json','comments.json'))
+  files.extend(root.parent/'extensions'/name for name in ('README.md','announcement.json','comments.json','preferences.json'))
  if p['key']=='start':
   # Start carries the downloads too; its own Source link already covers them.
   content+='\n\n<div id="get-croptop"></div>\n\n'+download[:download.index('<div class="ct-download-source">')].rstrip();files.extend(download_files)

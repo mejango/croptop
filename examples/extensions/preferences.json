@@ -1,0 +1,11 @@
+{
+  "id": "croptop.preferences",
+  "name": "Text size",
+  "version": "1",
+  "slot": "post-footer",
+  "height": 155,
+  "storage": "local",
+  "origins": [],
+  "fields": [],
+  "html": "<style>button{font:inherit;background:transparent;border:1px solid;padding:5px 10px;cursor:pointer}p{margin:6px 0}</style>\n<p id=\"sample\">How big should this text be?</p>\n<button id=\"size\" disabled>Larger text</button> <button id=\"reset\" disabled>Reset</button>\n<p role=\"status\" id=\"note\"></p>\n<script>\nconst {storage} = window.croptopExtension;\nconst sample = document.querySelector('#sample'), change = document.querySelector('#size'), reset = document.querySelector('#reset'), note = document.querySelector('#note');\nasync function update(action) {\n  try {\n    if (action === 'save') await storage.set('size', 'large');\n    if (action === 'reset') await storage.delete('size');\n    const large = await storage.get('size') === 'large';\n    sample.style.fontSize = large ? '22px' : '16px';\n    change.disabled = large;\n    reset.disabled = !large;\n    note.textContent = large ? 'Saved in this browser.' : 'Your choice is saved in this browser.';\n  } catch { note.textContent = 'Browser storage unavailable.'; }\n}\nchange.onclick = () => update('save');\nreset.onclick = () => update('reset');\nupdate();\n</script>"
+}

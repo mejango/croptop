@@ -24,6 +24,11 @@ final class ExtensionSettingsTests: XCTestCase {
 
     func testImportAndSettingsRoundTrip() throws {
         let item = try SiteExtension.importing(Data(example.utf8), into: [])
+        var stored = item
+        stored.storage = "local"
+        XCTAssertEqual(try SiteExtension.importing(stored.exportData(), into: []), stored)
+        stored.storage = "global"
+        XCTAssertThrowsError(try SiteExtension.importing(stored.exportData(), into: []))
         XCTAssertThrowsError(try SiteExtension.importing(Data(example.utf8), into: [item]))
         XCTAssertThrowsError(try SiteExtension.importing(Data("{}".utf8), into: []))
         XCTAssertThrowsError(try SiteExtension.importing(Data(example.replacingOccurrences(of: "\"name\":", with: "\"extra\":1,\"name\":").utf8), into: []))
