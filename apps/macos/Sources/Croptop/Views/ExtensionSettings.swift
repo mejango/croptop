@@ -14,7 +14,15 @@ struct SiteExtension: Codable, Hashable, Identifiable {
     var fields: [Field]
     var storage: String?
     var signInOrigin: String?
+    var signInPath: String?
     var signInEnabled: Bool?
+
+    private var validSignInPath: Bool {
+        guard let path = signInPath else { return true }
+        return signInOrigin != nil && path.utf8.count <= 256 &&
+            path.range(of: #"^/[A-Za-z0-9._~/-]*\z"#, options: .regularExpression) != nil &&
+            !path.contains("//") && !path.split(separator: "/").contains { $0 == "." || $0 == ".." }
+    }
 
     static let maxFileBytes = 128 * 1024
 
@@ -39,7 +47,7 @@ struct SiteExtension: Codable, Hashable, Identifiable {
         guard let item = try? JSONDecoder().decode(Self.self, from: data),
               let source = try JSONSerialization.jsonObject(with: data) as? NSDictionary,
               source.isEqual(try JSONSerialization.jsonObject(with: JSONEncoder().encode(item))),
-              item.signInEnabled == nil,
+              item.signInEnabled == nil, item.validSignInPath,
               item.signInOrigin.map({ $0.hasPrefix("https://") && item.origins.contains($0) }) ?? true,
               item.storage.map({ ["memory", "local"].contains($0) }) ?? true,
               Set(item.fields.map(\.key)).count == item.fields.count else {
@@ -79,7 +87,7 @@ struct ExtensionSettings: View {
                     Text(item.origins.isEmpty ? "No external connections requested" : "External connections\n" + item.origins.joined(separator: "\n"))
                         .font(Theme.formHelp).textSelection(.enabled)
                     if let provider = item.signInOrigin {
-                        Toggle("Allow sign-in on this site via " + provider, isOn: Binding(
+                        Toggle("Allow sign-in on this site via " + provider + (item.signInPath ?? "/croptop/sign-in"), isOn: Binding(
                             get: { item.signInEnabled == true },
                             set: { item.signInEnabled = $0 ? true : nil }
                         ))

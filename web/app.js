@@ -780,7 +780,7 @@
           h("span", { class: "help" }, item.origins.length ? "Declared connections to " + item.origins.join(", ") : "No external connections declared"),
           item.signInOrigin ? h("label", {}, h("input", {type: "checkbox", checked: item.signInEnabled ? "" : null,
             onchange: e => { if (e.target.checked) item.signInEnabled = true; else delete item.signInEnabled; }}),
-            "Allow sign-in on this site via " + item.signInOrigin,
+            "Allow sign-in on this site via " + item.signInOrigin + (item.signInPath ?? "/croptop/sign-in"),
             h("span", {class:"help"}, "Visitors choose whether to open the provider in a new tab. Publish to apply changes.")) : null,
           item.storage ? h("span", { class: "help" }, item.storage === "local" ? "Saves data in visitors’ browsers across visits. Site scripts can read it." : "Remembers data until the page reloads.") : null,
           item.fields.map(field => h("label", {}, field.label, h("textarea", { rows: 2, oninput: e => { field.value = e.target.value; } }, field.value))),
@@ -803,10 +803,16 @@
         if (!item || ![item.id, item.name, item.version, item.html].every(text) ||
             (item.storage !== undefined && !["memory", "local"].includes(item.storage)) || !slots.has(item.slot) || !Number.isInteger(item.height) ||
             !Array.isArray(item.origins) || !item.origins.every(text) ||
-            Object.keys(item).some(key => !["id", "name", "version", "slot", "height", "html", "origins", "storage", "fields", "signInOrigin"].includes(key)) ||
+            Object.keys(item).some(key => !["id", "name", "version", "slot", "height", "html", "origins", "storage", "fields", "signInOrigin", "signInPath"].includes(key)) ||
             (item.signInOrigin !== undefined && (!text(item.signInOrigin) || !item.signInOrigin.startsWith("https://") || !item.origins.includes(item.signInOrigin))) ||
             !Array.isArray(item.fields) || !item.fields.every(f => f && [f.key, f.label, f.value].every(text)))
           throw new Error("Choose a Croptop extension JSON file.");
+        if (item.signInPath !== undefined) {
+          const path = item.signInPath;
+          if (!item.signInOrigin || !text(path) || path.length > 256 || !path.startsWith("/") ||
+              /[^A-Za-z0-9._~/-]/.test(path) || path.includes("//") || path.split("/").some(part => part === "." || part === ".."))
+            throw new Error("Choose a provider and a fixed sign-in path like /auth/start.");
+        }
         if (items.some(other => other.id === item.id)) throw new Error("Remove the existing extension before adding it again.");
         items.push(item);
         render();

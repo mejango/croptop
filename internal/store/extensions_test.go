@@ -28,6 +28,18 @@ func TestExtensionSettingsLimits(t *testing.T) {
 	withProvider := valid()
 	withProvider.SignInOrigin = withProvider.Origins[0]
 	check(t, true, withProvider)
+	for _, route := range []string{"/", "/auth/start", "/v1/login.html/", "/.well-known/sign_in", "/" + strings.Repeat("x", 255)} {
+		item := withProvider
+		item.SignInPath = &route
+		check(t, true, item)
+		item.SignInOrigin = ""
+		check(t, false, item)
+	}
+	for _, route := range []string{"", "login", "//other.test", "/go//login", "/../login", "/a/./b", "/a%2fb", "/auth?", "/auth#hash", "/auth\\x", "/auth\n", "/" + strings.Repeat("x", 256)} {
+		item := withProvider
+		item.SignInPath = &route
+		check(t, false, item)
+	}
 	withProvider.SignInEnabled = true
 	check(t, true, withProvider)
 	for name, change := range map[string]func(*Extension){

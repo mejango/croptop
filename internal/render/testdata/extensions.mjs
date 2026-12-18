@@ -15,7 +15,9 @@ for (const slot of ["site-header","above-feed","post-header","site-footer"]) {
 const provider = "https://identity.test"
 const login = feed.croptopExtensions.find(x=>x.id==="post-header")
 Object.assign(login,{origins:[provider],signInOrigin:provider,signInEnabled:true})
-Object.assign(preferences,{origins:[provider],signInOrigin:provider})
+Object.assign(preferences,{origins:[provider],signInOrigin:provider,signInPath:"/auth/start"})
+Object.assign(feed.croptopExtensions.find(x=>x.id==="site-footer"),
+  {origins:[provider],signInOrigin:provider,signInEnabled:true,signInPath:"//other.test"})
 const filename = "hello #1.croptop.json"
 const file = JSON.stringify({...announcement,html:"<strong>never render me</strong>"})
 const attachments = [filename,filename,"ordinary.json"]
@@ -32,6 +34,7 @@ await new Promise(resolve => files.listen(0,"127.0.0.1",resolve))
 const home = "http://127.0.0.1:"+files.address().port+"/"
 try {
   for (const width of [375,1200]) {
+    if (width === 1200) login.signInPath = "/auth/start"
     const page = await browser.newPage({viewport:{width,height:850}})
     const platform = width === 375 ? "MacIntel" : "Win32"
     await page.addInitScript(value => Object.defineProperty(navigator,"platform",{value}),platform)
@@ -114,7 +117,8 @@ try {
     assert.equal(providerVisits.length,0)
     const target = new URL(await signIn.getAttribute("href"))
     assert.equal(target.origin,provider)
-    assert.equal(target.pathname,"/croptop/sign-in")
+    assert.equal(target.pathname,width === 1200 ? "/auth/start" : "/croptop/sign-in")
+    assert.equal(await store("site-footer").evaluate(()=>typeof croptopExtension.requestSignIn),"undefined")
     assert.deepEqual(Object.fromEntries(target.searchParams),{request:"test-provider-request",site:feed.ipns,extension:"post-header"})
     const opened = page.waitForEvent("popup")
     await signIn.click()

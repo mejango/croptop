@@ -13,6 +13,7 @@ const ExtensionsKey = "croptopExtensions"
 
 type Extension struct {
 	SignInOrigin  string           `json:"signInOrigin,omitempty"`
+	SignInPath    *string          `json:"signInPath,omitempty"`
 	SignInEnabled bool             `json:"signInEnabled,omitempty"`
 	ID            string           `json:"id"`
 	Name          string           `json:"name"`
@@ -32,6 +33,7 @@ type ExtensionField struct {
 }
 
 var extensionKey = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_.-]{0,63}$`)
+var signInPath = regexp.MustCompile(`^/[A-Za-z0-9._~/-]*$`)
 var extensionOrigin = regexp.MustCompile(`^https://[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$`)
 
 // Normalize installed packages before they become public site data. The
@@ -68,8 +70,15 @@ func ExtensionSettings(raw json.RawMessage) (json.RawMessage, error) {
 				return nil, fmt.Errorf("%s requires HTTPS origins like https://example.org", x.ID)
 			}
 		}
-		if (x.SignInEnabled || x.SignInOrigin != "") && !slices.Contains(x.Origins, x.SignInOrigin) {
+		if (x.SignInEnabled || x.SignInOrigin != "" || x.SignInPath != nil) && !slices.Contains(x.Origins, x.SignInOrigin) {
 			return nil, fmt.Errorf("%s needs a declared HTTPS connection for sign-in", x.ID)
+		}
+		if x.SignInPath != nil {
+			route := *x.SignInPath
+			segments := strings.Split(route, "/")
+			if len(route) > 256 || !signInPath.MatchString(route) || strings.Contains(route, "//") || slices.Contains(segments, ".") || slices.Contains(segments, "..") {
+				return nil, fmt.Errorf("%s needs a fixed sign-in path like /auth/start", x.ID)
+			}
 		}
 		keys := map[string]bool{}
 		for _, f := range x.Fields {

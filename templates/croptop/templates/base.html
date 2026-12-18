@@ -101,6 +101,15 @@
       }
 
       // The widget can request a link. Only a reader can follow it.
+      function signInEndpoint(pkg, origins) {
+        if (true !== pkg.signInEnabled || !origins.includes(pkg.signInOrigin)) return;
+        const path = pkg.signInPath === undefined ? "/croptop/sign-in" : pkg.signInPath;
+        if (typeof path !== "string" || path.length > 256 || !path.startsWith("/") ||
+            /[^A-Za-z0-9._~/-]/.test(path) || path.includes("//")) return;
+        const target = new URL(path, pkg.signInOrigin);
+        if (target.origin === pkg.signInOrigin && target.pathname === path) return target.href;
+      }
+
       function signInClient(token) {
         window.croptopExtension.requestSignIn = request => {
           parent.postMessage({type:"croptop:sign-in", token, request}, "*");
@@ -117,7 +126,7 @@
           return;
         }
         if (grant.link.isConnected || typeof request !== "string" || !/^[a-zA-Z0-9_-]{16,128}$/.test(request)) return;
-        const target = new URL("/croptop/sign-in", grant.origin);
+        const target = new URL(grant.endpoint);
         target.searchParams.set("request", request);
         target.searchParams.set("site", grant.site);
         target.searchParams.set("extension", grant.id);
@@ -192,7 +201,8 @@
           bootstrap = ';(' + storageClient.toString() + ')("' + token + '","' + pkg.storage + '");';
         }
         let signIn;
-        if (identity && true === pkg.signInEnabled && origins.includes(pkg.signInOrigin)) {
+        const endpoint = identity && signInEndpoint(pkg, origins);
+        if (endpoint) {
           const token = crypto.getRandomValues(new Uint32Array(4)).join("-");
           const link = document.createElement("a");
           link.className = "square-button";
@@ -200,7 +210,7 @@
           link.textContent = "Sign in at " + pkg.signInOrigin + " for " + pkg.name;
           link.target = "_blank";
           link.rel = "noopener noreferrer";
-          signIn = {el, token, link, origin:pkg.signInOrigin, site:identity, id:pkg.id};
+          signIn = {el, token, link, endpoint, site:identity, id:pkg.id};
           bootstrap += ';(' + signInClient.toString() + ')("' + token + '");';
         }
         el.srcdoc = '<!doctype html><meta http-equiv="Content-Security-Policy" content="' + policy + '">' +

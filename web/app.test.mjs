@@ -157,8 +157,10 @@ test('Storage requires saved opt-in and preserves settings across tabs and P2P s
         });
         const first = {id: 'notice', name: 'Notice', version: '1', slot: 'site-header', height: 80,
           html: '<script>window.ranPackage = true</script>', origins: [], fields: []};
-        const second = {...first, id: 'links', name: 'Links', signInOrigin: 'https://example.org', storage: 'local', origins: ['https://example.org'],
+        const second = {...first, id: 'links', name: 'Links', signInOrigin: 'https://example.org', signInPath: '/auth/start', storage: 'local', origins: ['https://example.org'],
           fields: [{key: 'message', label: 'Message', value: 'Original'}]};
+        await add({...second, signInPath: '//other.test'});
+        await page.getByText('Choose a provider and a fixed sign-in path like /auth/start.').waitFor();
         await add({...second, signInEnabled: true});
         await page.getByText('Choose a Croptop extension JSON file.').waitFor();
         assert.equal(await panel.getByText('Links 1').count(), 0);
@@ -172,6 +174,7 @@ test('Storage requires saved opt-in and preserves settings across tabs and P2P s
         await panel.getByText(/Saves data in visitors/).waitFor();
         await panel.getByText('Declared connections to https://example.org').waitFor();
         const permission = panel.getByRole('checkbox', {name: /Allow sign-in on this site/});
+        await panel.getByText("Allow sign-in on this site via https://example.org/auth/start").waitFor();
         assert.equal(await permission.isChecked(), false);
         await permission.check();
         await panel.getByLabel('Message').fill('Edited');

@@ -210,6 +210,7 @@ function stage() {
       assert(snippets.some(code => code.includes('\n  const prefs')));
       assert(snippets.some(code => code.includes('croptopExtension.requestSignIn?.(requestId)')));
       assert((await guide.innerText()).includes('Each installation starts with sign-in off.'));
+      assert((await guide.innerText()).includes('signInPath'));
       const links = await guide.locator('a').evaluateAll(as=>as.map(a=>a.href));
       assert.deepEqual(links,['README.md','announcement.json','comments.json','preferences.json'].map(name=>base+name));
       for (const link of links) {

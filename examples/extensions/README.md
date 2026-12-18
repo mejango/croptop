@@ -30,7 +30,21 @@ The host supplies `window.croptopExtension` before your script runs. It contains
 
 ## Offer sign-in on one site
 
-Template 619 can show a link to a compatible provider. Add an optional `"signInOrigin": "https://identity.example.org"` to your package and include that exact origin in `origins`. Under the site's **Advanced** settings, enable **Allow sign-in** for this extension, save and publish. Each installation starts with sign-in off. Export omits the site's approval. Import rejects packages containing the reserved `signInEnabled` field.
+Template 619 or later can show a link to a compatible provider. Add an optional `"signInOrigin": "https://identity.example.org"` to your package and include that exact origin in `origins`. Under the site's **Advanced** settings, enable **Allow sign-in** for this extension, save and publish. Each installation starts with sign-in off. Export omits the site's approval. Import rejects packages containing the reserved `signInEnabled` field.
+
+On template 621 or later, add `signInPath` if the provider uses a different route. For example, these package fields send readers to `https://identity.example.org/auth/start`.
+
+```json
+{
+  "origins": ["https://identity.example.org"],
+  "signInOrigin": "https://identity.example.org",
+  "signInPath": "/auth/start"
+}
+```
+
+Omit `signInPath` to use `/croptop/sign-in`. Use a fixed path starting with one slash, up to 256 characters. Each segment can contain ASCII letters, digits, dots, underscores, hyphens and tildes. A trailing slash is allowed. Omit empty interior segments, `.` and `..` segments, URL escapes, query strings and fragments. Review the full address before enabling sign-in. Export preserves the path.
+
+Croptop always adds `request`, `site` and `extension`. If your identity service expects other parameters or an OAuth callback, point `signInPath` to a provider route that translates the request and handles the callback. The widget can only supply the public request ID.
 
 Check for `window.croptopExtension.requestSignIn` before offering sign-in. After a reader asks to connect, obtain a short-lived, single-use public request ID from your provider. Use 16–128 ASCII letters, digits, underscores or hyphens.
 
@@ -38,7 +52,7 @@ Check for `window.croptopExtension.requestSignIn` before offering sign-in. After
 window.croptopExtension.requestSignIn?.(requestId)
 ```
 
-Croptop displays the provider and extension name below the widget. Only a reader clicking the link opens a separate tab. The provider must serve `/croptop/sign-in` and accept the query parameters `request`, `site` (IPNS name or site ID) and `extension` (package ID). Treat all three as public, untrusted input. Never put credentials in the link.
+Croptop displays the provider and extension name below the widget. Only a reader clicking the link opens a separate tab. The provider must serve the configured path and accept the query parameters `request`, `site` (IPNS name or site ID) and `extension` (package ID). Treat all three as public, untrusted input. Never put credentials in the link.
 
 The provider must verify the pending request, show the requested actions and handle consent. The new tab has no opener. Check completion through the provider's API using a separate proof held in memory by the requesting widget. A public request ID alone must never grant access. Call `requestSignIn(null)` on the extension object to remove the link when done or on expiry. Disabling sign-in and republishing removes the host feature for new page loads. Revoke existing sessions with the provider.
 
