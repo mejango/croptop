@@ -6,7 +6,7 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -o /croptop ./cmd/croptop
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -tags croptop_host -o /croptop ./cmd/croptop
 
 # libheif 1.23.6 fixes decoder security issues not yet covered by Alpine's
 # packaged 1.23.0. Pin the official release and GitHub release-asset SHA-256.

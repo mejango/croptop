@@ -20,6 +20,9 @@ struct RootView: View {
             }
         }
         .animation(.easeOut(duration: 0.15), value: model.toast)
+        .task(id: model.ready) {
+            if model.ready { await model.imageSearch.monitorVisualIndex() }
+        }
         .onDrop(of: [UTType.fileURL], isTargeted: $dropping) { providers in
             Task {
                 var urls: [URL] = []

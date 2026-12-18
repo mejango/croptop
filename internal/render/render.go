@@ -46,7 +46,7 @@ type Renderer struct {
 	// and the feed as they are. A post added without the rest of the site's
 	// files uses it.
 	Only         string
-	ImageCache   string                // local Vision cache supplied by the Mac app
+	ImageCache   string                // private desktop image analysis cache
 	ParentImages map[string]PublicPost // already public fields for unchanged posts during a phone append
 	// mu serializes renders: the console's and a background take-in of posts
 	// published elsewhere write the same files.

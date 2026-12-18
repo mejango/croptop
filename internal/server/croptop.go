@@ -30,14 +30,15 @@ func (s *Server) routesCroptop(mux *http.ServeMux) {
 		info, err := s.Node.Info(ctx)
 		latest := s.latestRelease()
 		writeJSON(w, 200, map[string]any{
-			"version":   s.Version,
-			"latest":    latest,
-			"update":    update.Newer(s.Version, latest),
-			"appBundle": appBundle(),
-			"legacyApp": s.PlanetContainer == "" && oldAppInstalled() && !publish.AppRetired(s.Store),
-			"dataDir":   s.DataDir,
-			"listen":    s.Cfg.Listen,
-			"passcode":  s.Cfg.HasPasscode(),
+			"version":     s.Version,
+			"imageSearch": s.Visual.Status(),
+			"latest":      latest,
+			"update":      update.Newer(s.Version, latest),
+			"appBundle":   appBundle(),
+			"legacyApp":   s.PlanetContainer == "" && oldAppInstalled() && !publish.AppRetired(s.Store),
+			"dataDir":     s.DataDir,
+			"listen":      s.Cfg.Listen,
+			"passcode":    s.Cfg.HasPasscode(),
 			"ipfs": map[string]any{
 				"running": s.Node.Running() && err == nil, "peers": info.Peers, "peerID": info.PeerID,
 				"version": info.Version, "lastError": s.Node.LastError(),

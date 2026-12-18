@@ -44,11 +44,13 @@ struct PostQuery: Hashable {
         return url.string!.replacingOccurrences(of: "+", with: "%2B")
     }
 
-    var path: String {
-        Self.path(scope.params + [
+    func searchPath(visual: Bool) -> String {
+        let semantic = visual && scope.includesOwned && !asking && !text.contains("\"")
+        return Self.path(scope.params + [
             URLQueryItem(name: "q", value: text), URLQueryItem(name: "limit", value: "50"),
             URLQueryItem(name: "offset", value: String(offset))
-        ] + (asking ? [URLQueryItem(name: "ask", value: "1")] : []))
+        ] + (asking ? [URLQueryItem(name: "ask", value: "1")] : [])
+          + (semantic ? [URLQueryItem(name: "visual", value: "1")] : []))
     }
 
     static func readerPath(_ item: FeedItem) -> String {
@@ -104,8 +106,9 @@ final class PageSearch: ObservableObject {
         checkingImages = false
     }
 
-    func query(_ scope: SearchScope) -> PostQuery {
-        PostQuery(scope: scope, text: term, retry: revision, asking: asking)
+    func query(_ scope: SearchScope, visualRevision: Int = 0) -> PostQuery {
+        PostQuery(scope: scope, text: term, retry: revision,
+                  imageRevision: !asking && scope.includesOwned ? visualRevision : 0, asking: asking)
     }
 
     // Preserve text ranking while using the matched attachment when both searches find a post.
@@ -114,6 +117,7 @@ final class PageSearch: ObservableObject {
         var seen = Set<String>()
         var result = posts.compactMap { item -> FeedItem? in
             guard seen.insert(item.id).inserted else { return nil }
+            if item.matchedImage != nil { return item }
             return byID[item.id] ?? item
         }
         result.append(contentsOf: images.filter { seen.insert($0.id).inserted })
@@ -166,7 +170,7 @@ struct PageSearchControls: View {
     @Environment(\.sitePalette) private var palette
 
     var body: some View {
-        let request = search.query(scope)
+        let request = search.query(scope, visualRevision: images.visualRevision)
         let imageQuery = PostQuery(scope: scope, text: request.text, retry: request.retry,
                                    imageRevision: images.revision, asking: request.asking)
         HStack(spacing: 6) {
@@ -214,10 +218,13 @@ struct PageSearchControls: View {
             await search.loadImages(imageQuery, from: images)
         }
         .overlay(alignment: .topTrailing) {
-            if search.expanded && !search.asking && scope.includesOwned && !images.status.isEmpty {
+            if search.expanded && !search.asking && scope.includesOwned && (!images.status.isEmpty || !images.visualStatus.isEmpty) {
                 HStack {
-                    Text(images.busy ? "Indexing \(images.status)" : images.status)
-                    if !images.busy { Button("Retry") { images.refresh() } }
+                    if !images.visualStatus.isEmpty { Text(images.visualStatus) }
+                    else {
+                        Text(images.busy ? "Indexing \(images.status)" : images.status)
+                        if !images.busy { Button("Retry") { images.refresh() } }
+                    }
                 }.font(Theme.body(12)).foregroundColor(Theme.muted).fixedSize().offset(y: -18)
             }
         }

@@ -30,7 +30,7 @@ final class SearchTests: XCTestCase {
 
     func testQueryEncodesPhraseAndLiteralPlusWithoutChangingScope() throws {
         let text = "C++ \"lua 你好\"&scope=all#"
-        let path = PostQuery(scope: .site("s"), text: text, offset: 50).path
+        let path = PostQuery(scope: .site("s"), text: text, offset: 50).searchPath(visual: true)
         XCTAssertTrue(path.contains("C%2B%2B"))
         let parts = try XCTUnwrap(URLComponents(string: path))
         XCTAssertEqual(parts.path, "/v0/search")
@@ -38,6 +38,16 @@ final class SearchTests: XCTestCase {
         XCTAssertEqual(parts.queryItems?.first { $0.name == "q" }?.value, text)
         XCTAssertEqual(parts.queryItems?.first { $0.name == "offset" }?.value, "50")
         XCTAssertEqual(parts.queryItems?.first { $0.name == "site" }?.value, "s")
+    }
+
+    func testVisualSearchIsLocalAndSkipsLiteralPhrasesAndAsk() {
+        let term = PostQuery(scope: .site("s"), text: "orange glasses")
+        XCTAssertTrue(term.searchPath(visual: true).contains("visual=1"))
+        XCTAssertFalse(term.searchPath(visual: false).contains("visual=1"))
+        for excluded in [PostQuery(scope: .following, text: "fruit"), PostQuery(scope: .owned, text: "fruit", asking: true),
+                         PostQuery(scope: .owned, text: "\"fruit\"")] {
+            XCTAssertFalse(excluded.searchPath(visual: true).contains("visual=1"))
+        }
     }
 
     func testLazyReaderSelectsCorrectSourceForSamePost() throws {
@@ -62,7 +72,7 @@ final class SearchTests: XCTestCase {
 
     func testAskUsesSelectedScopeAndReopensOnlyCitedVersion() throws {
         let query = PostQuery(scope: .followed("peer"), text: "Where is the moon?", asking: true)
-        let parts = try XCTUnwrap(URLComponents(string: query.path))
+        let parts = try XCTUnwrap(URLComponents(string: query.searchPath(visual: true)))
         let fields = Dictionary(uniqueKeysWithValues: (parts.queryItems ?? []).map { ($0.name, $0.value ?? "") })
         XCTAssertEqual(fields["ask"], "1")
         XCTAssertEqual(fields["site"], "peer")
@@ -86,6 +96,11 @@ extension SearchTests {
                                          [post("b", hero: "second.jpg"), post("c"), post("c")])
         XCTAssertEqual(results.map(\.postID), ["a", "b", "c"])
         XCTAssertEqual(results[1].hero, "second.jpg")
+        var visual = post("b", hero: "first.jpg")
+        visual.match = "Title"
+        visual.visualMatch = true
+        visual.attachments = ["first.jpg", "second.jpg"]
+        XCTAssertEqual(PageSearch.combine([visual], [results[1]]).first?.matchedImage, "first.jpg")
     }
 
     @MainActor

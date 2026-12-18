@@ -1,5 +1,10 @@
 import SwiftUI
 
+struct VisualPage: Decodable {
+    let status: String?
+    let revision: Int
+}
+
 @MainActor
 final class ImageSearch: ObservableObject {
     private let archive = ImageArchive()
@@ -8,11 +13,45 @@ final class ImageSearch: ObservableObject {
     @Published private(set) var busy = false
     @Published private(set) var status = ""
     @Published private(set) var revision = 0
+    @Published private(set) var visualStatus = ""
+    @Published private(set) var visualRevision = 0
+    private var reportedWrites = 0
+    private var hasVisualIndex = false
     private var vocabulary: [String: [String]] = [:]
     private var topics: [String: [TopicSuggestion]] = [:]
     private var records: [ImageRecord] = []
     private var completed = false
     var local: Bool { API.shared.isLocal }
+
+    func monitorVisualIndex() async {
+        guard local else { return }
+        while !Task.isCancelled {
+            if let page = try? await API.shared.visual() {
+                let message = page.status ?? ""
+                if visualStatus != message { visualStatus = message }
+                if !hasVisualIndex {
+                    hasVisualIndex = true
+                    revision += 1
+                }
+                if !busy, page.revision != visualRevision {
+                    await mergeVisualChanges(page.revision)
+                }
+            }
+            try? await Task.sleep(for: .seconds(visualStatus.isEmpty && !busy ? 20 : 5))
+        }
+    }
+
+    private func mergeVisualChanges(_ version: Int) async {
+        let token = generation
+        guard let changes = try? await archive.visualChanges(records),
+              let inferred = try? await archive.classify(Array(changes.values), vocabulary: vocabulary),
+              token == generation, !Task.isCancelled else { return }
+        visualRevision = version
+        guard !changes.isEmpty else { return }
+        for (index, record) in changes { records[index] = record }
+        topics.merge(inferred) { _, new in new }
+        revision += 1
+    }
 
     private func stop() {
         generation += 1
@@ -51,6 +90,11 @@ final class ImageSearch: ObservableObject {
                 records = next
                 revision += 1
                 status = ""
+                let writes = await archive.writes
+                if writes != reportedWrites, (try? await API.shared.visionChanged()) != nil {
+                    reportedWrites = writes
+                }
+                guard token == generation else { return }
             } catch {
                 guard token == generation else { return }
                 status = "Image search incomplete."
@@ -79,6 +123,10 @@ final class ImageSearch: ObservableObject {
         })
     }
 
+    func tentativeTopics(_ record: ImageRecord) async -> [String] {
+        await archive.tentativeTopics(record)
+    }
+
     func suggestions(site: String, post: String) async -> [TopicSuggestion] {
         let selected = await indexedImages(site: site, post: post)
         var seen = Set<String>()
@@ -89,7 +137,7 @@ final class ImageSearch: ObservableObject {
     func results(_ query: PostQuery) async -> [FeedItem] {
         guard local, !records.isEmpty, query.scope.includesOwned, !query.text.isEmpty else { return [] }
         let token = generation
-        let matches = await archive.matches(records, topics: topics, query: query)
+        let matches = await archive.matches(records, topics: topics, query: query, useRelatedWords: !hasVisualIndex)
         guard !matches.isEmpty, token == generation, let live = try? await API.shared.imagePosts(),
               token == generation else { return [] }
         let members = Dictionary(live.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })

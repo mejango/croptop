@@ -51,7 +51,8 @@ extension ImageArchive {
         return result
     }
 
-    func matches(_ records: [ImageRecord], topics: [String: [TopicSuggestion]], query: PostQuery) -> [ImageMatch] {
+    func matches(_ records: [ImageRecord], topics: [String: [TopicSuggestion]], query: PostQuery,
+                 useRelatedWords: Bool = true) -> [ImageMatch] {
         let terms = query.text.matches(of: #/"[^"]+"|[^\s"]+/#).map {
             String($0.output).trimmingCharacters(in: CharacterSet(charactersIn: "\""))
         }
@@ -60,7 +61,7 @@ extension ImageArchive {
             if case .site(let id) = query.scope { return id == record.item.siteID }
             return true
         }
-        let related = terms.count == 1 && !query.text.contains("\"")
+        let related = useRelatedWords && terms.count == 1 && !query.text.contains("\"")
             ? relatedLabels(terms[0], labels: Set(candidates.flatMap(\.labels))) : []
         var direct = [ImageMatch](), inferred = [ImageMatch]()
         for record in candidates {
@@ -71,10 +72,10 @@ extension ImageArchive {
                 let pos = words.range(of: terms[0], options: .caseInsensitive)?.lowerBound ?? words.startIndex
                 let start = words.index(pos, offsetBy: -60, limitedBy: words.startIndex) ?? words.startIndex
                 direct.append(ImageMatch(record: record, kind: "Text in image", summary: String(words[start...].prefix(220))))
-            } else if let label = record.labels.first(where: { label in
-                terms.allSatisfy { label.localizedCaseInsensitiveContains($0) || words.localizedCaseInsensitiveContains($0) }
+            } else if terms.allSatisfy({ term in
+                words.localizedCaseInsensitiveContains(term) || record.labels.contains { $0.localizedCaseInsensitiveContains(term) }
             }) {
-                direct.append(ImageMatch(record: record, kind: "Image topic", summary: label))
+                direct.append(ImageMatch(record: record, kind: "Image topic", summary: record.labels.joined(separator: ", ")))
             } else if let topic = suggestions.first(where: { suggestion in
                 terms.allSatisfy { suggestion.name.localizedCaseInsensitiveContains($0) || words.localizedCaseInsensitiveContains($0) }
             }) {

@@ -56,6 +56,7 @@
     if (!state.status) { n.append("Console offline"); return; }
     const ipfs = state.status.ipfs;
     n.append(h("b", { class: ipfs.running ? "" : "off" }, ipfs.running ? "IPFS on" : "IPFS off"), `, ${ipfs.peers} peers`, h("br"), `croptop ${state.status.version}`);
+    if (state.status.imageSearch) n.append(h("br"), state.status.imageSearch);
     if (state.status.update) {
       // Inside the signed Mac app, the node cannot replace itself; send people to the download.
       if (state.status.appBundle) {
@@ -127,6 +128,7 @@
       const controller = request = new AbortController();
       const params = new URLSearchParams({ q: input.value.trim(), scope: scope.value, limit: 50, offset: list.childElementCount });
       if (asking) params.set("ask", "1");
+      else params.set("visual", "1");
       if (scope.value === "site") {
         params.set("scope", view === "f" ? "following" : "owned");
         params.set("site", id);
@@ -140,6 +142,8 @@
           // The saved post can be newer than the last rendered website.
           const href = item.siteID ? "#/site/" + encodeURIComponent(item.siteID) + "/post/" + encodeURIComponent(item.id) : item.link;
           list.append(h("a", { class: "item", href, target: "_blank", rel: "noopener" },
+            !asking && item.hero && item.attachments?.includes(item.hero) && !/[\\/]/.test(item.hero)
+              ? h("img", { loading: "lazy", alt: "", src: item.link + encodeURIComponent(item.hero) }) : null,
             h("small", {}, [item.site, item.siteID ? "Local copy" : "", when(item.created)?.toLocaleDateString(), item.match].filter(Boolean).join(" / ")),
             h("h2", {}, citation + (item.title || "Untitled")), h(asking ? "blockquote" : "p", {}, item.summary)));
         }
@@ -471,6 +475,46 @@
     const back = `#/site/${id}` + (filterTags.length ? `?tags=${filterTags.map(encodeURIComponent).join(",")}` : "");
     const post = isNew ? { title: "", content: "", tags: Object.fromEntries(filterTags.map((t) => [t, (site.tags || {})[t] || t])), attachments: [] } : await api("GET", `/v0/planets/my/${id}/articles/${pid}`);
     const files = h("div", { class: "files" });
+    const edits = new Map(Object.entries(post.imageSearchOverrides || {}));
+    let editsChanged = false;
+    const imageSearch = (name) => {
+      const summary = h("summary", {}, "Image search");
+      const panel = h("details", { class: "image-search" }, summary);
+      panel.ontoggle = async () => {
+        if (!panel.open) return;
+        const loading = h("small", {}, "Checking image…");
+        panel.replaceChildren(summary, loading);
+        try {
+          const { automatic, digest, ready } = await api("GET", `/v0/planets/my/${id}/articles/${pid}/image-search?name=${encodeURIComponent(name)}`);
+          if (!loading.isConnected) return;
+          const topics = h("input", { type: "text", placeholder: "Separate topics with commas" });
+          const text = h("textarea");
+          const status = h("small");
+          const reset = h("button", { type: "button", class: "btn quiet" }, "Use automatic");
+          const update = (custom) => {
+            status.textContent = custom ? "Edited" : !ready ? "No analysis available yet" :
+              (automatic.labels?.length || automatic.text) ? "Automatic" : "No topics or text detected";
+            reset.hidden = !custom;
+          };
+          const show = (edit) => {
+            topics.value = (edit || automatic).labels?.join(", ") || "";
+            text.value = (edit || automatic).text || "";
+            update(!!edit);
+          };
+          topics.oninput = text.oninput = () => {
+            edits.set(name, { digest, labels: topics.value.split(",").map(v => v.trim()).filter(Boolean), text: text.value });
+            editsChanged = true;
+            update(true);
+          };
+          reset.onclick = () => { edits.delete(name); editsChanged = true; show(); };
+          const saved = edits.get(name);
+          show(saved?.digest === digest ? saved : null);
+          loading.replaceWith(status, h("label", {}, "Topics", topics), h("label", {}, "Recognized text", text),
+            h("span", { class: "help" }, "Published with this post for search."), reset);
+        } catch (err) { loading.textContent = err.message; }
+      };
+      return panel;
+    };
     const queued = new DataTransfer(); // files dropped on a new post, uploaded on create
     const imageNames = () => (post.attachments || []).filter((a) => /\.(png|jpe?g|gif|webp|avif)$/i.test(a)).concat([...queued.files].map((f) => f.name).filter((n) => /\.(png|jpe?g|gif|webp|avif)$/i.test(n)));
     let heroSelect;
@@ -488,8 +532,10 @@
         files.append(h("span", { class: "file" + (isWidgetFile(a) ? " widget" : "") }, isWidgetFile(a) ? h("b", {}, "widget ") : null, a, h("button", { type: "button", title: "Remove", onclick: async () => {
           if (!confirm(`Remove ${a}?`)) return;
           await api("DELETE", `/v0/planets/my/${id}/articles/${pid}/attachments/${encodeURIComponent(a)}`);
+          edits.delete(a);
           post.attachments = post.attachments.filter((x) => x !== a); listFiles(); refreshHero();
         }}, "×")));
+        if (/\.(png|jpe?g|gif|webp|avif|heic)$/i.test(a)) files.append(imageSearch(a));
       }
       for (const f of queued.files) files.append(h("span", { class: "file queued" }, f.name));
       refreshHero();
@@ -535,6 +581,7 @@
         } else {
           const fd = new FormData(); fd.append("attachments", f);
           const updated = await api("POST", `/v0/planets/my/${id}/articles/${pid}/attachments`, fd, true);
+          edits.delete(f.name);
           post.attachments = updated.attachments;
         }
         if (isImg) insertAtCursor(`\n![](${f.name})\n`);
@@ -549,7 +596,7 @@
       const imgs = [...(e.clipboardData.files || [])].filter((f) => /^image\//.test(f.type));
       if (imgs.length) { e.preventDefault(); addFiles(imgs.map((f, i) => new File([f], f.name && f.name !== "image.png" ? f.name : `pasted-${Date.now()}-${i}.png`, { type: f.type }))); }
     });
-    const fileInput = h("input", { type: "file", name: "attachments", multiple: "", onchange: (e) => { addFiles(e.target.files); e.target.value = ""; } });
+    const fileInput = h("input", { id: "attachments", type: "file", name: "attachments", multiple: "", onchange: (e) => { addFiles(e.target.files); e.target.value = ""; } });
     const snippets = {
       "Script from attachment": () => { const js = (post.attachments || []).concat([...queued.files].map((f) => f.name)).find((n) => /\.m?js$/i.test(n)); return js ? `\n<script type="module" src="${js}"></script>\n` : `\n<script type="module" src="widget.js"></script>\n`; },
       "Countdown": () => `\n<p>Opens in <span id="countdown" data-until="${new Date(Date.now() + 7 * 86400000).toISOString()}"></span>.</p>\n<script type="module">\nconst el = document.getElementById("countdown"); const t = new Date(el.dataset.until);\nconst tick = () => { const s = Math.max(0, Math.floor((t - Date.now()) / 1000)); el.textContent = \`\${Math.floor(s/86400)}d \${Math.floor(s%86400/3600)}h \${Math.floor(s%3600/60)}m \${s%60}s\`; };\ntick(); setInterval(tick, 1000);\n</script>\n`,
@@ -572,6 +619,7 @@
       fd.set("includeInNavigation", $("[name=includeInNavigation]", form).checked ? "true" : "false");
       fd.set("navigationWeight", $("[name=navigationWeight]", form).value || "1");
       fd.set("heroImage", heroSelect.value);
+      if (editsChanged) fd.set("imageSearchOverrides", JSON.stringify(Object.fromEntries(edits)));
       if (!isNew) { fd.set("slug", $("[name=slug]", form).value); fd.set("externalLink", $("[name=externalLink]", form).value); }
       for (const f of queued.files) fd.append("attachments", f);
       const btn = $("button[type=submit]", form); btn.disabled = true; btn.textContent = "Saving…";
@@ -587,7 +635,7 @@
         h("label", {}, "Content", content, h("span", { class: "help" }, "Markdown or HTML. Drop or paste images here; the first image becomes the cover and the NFT image. Attach a script and reference it to add a widget.")),
         h("div", {}, h("span", { class: "help" }, "Preview"), preview)),
       palette,
-      h("label", {}, "Attachments", files, fileInput, h("span", { class: "help" }, "Images, video, or audio. Posts without media get a generated cover.")),
+      h("div", {}, h("label", { for: "attachments" }, "Attachments"), files, fileInput, h("span", { class: "help" }, "Images, video, or audio. Posts without media get a generated cover.")),
       h("div", { class: "row" },
         h("label", { class: "inline" }, h("input", { type: "checkbox", name: "pinned", checked: post.pinned ? "" : null }), " Pin to the top"),
         h("label", { class: "inline" }, h("input", { type: "checkbox", name: "includeInNavigation", checked: post.isIncludedInNavigation ? "" : null }), " Show in navigation"),

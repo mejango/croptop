@@ -29,10 +29,12 @@ import (
 	"github.com/mejango/croptop/internal/shop"
 	"github.com/mejango/croptop/internal/store"
 	"github.com/mejango/croptop/internal/tpl"
+	"github.com/mejango/croptop/internal/visual"
 )
 
 type Server struct {
 	searchIndex libraryIndex
+	Visual      *visual.Index
 	shopRPC     shop.RPC // injectable read-only RPC for deployment verification
 
 	collabOnce sync.Once
@@ -84,6 +86,14 @@ func (s *Server) Handler() http.Handler {
 func (s *Server) handler(addr string) http.Handler {
 	mux := http.NewServeMux()
 	s.routesAPI(mux)
+	mux.HandleFunc("GET /v0/visual", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, 200, map[string]any{"status": s.Visual.Status(), "revision": s.Visual.Revision()})
+	})
+	handleConsole(mux, "POST /v0/visual", func(w http.ResponseWriter, r *http.Request) {
+		s.Visual.Refresh()
+		writeJSON(w, 200, map[string]bool{"ok": true})
+	})
 	s.routesCroptop(mux)
 	s.routesShop(mux)
 	s.routesFollow(mux)

@@ -111,6 +111,29 @@ func (s *Server) routesAPI(mux *http.ServeMux) {
 			writeJSON(w, 200, post)
 		}
 	})
+	handleConsole(mux, "GET /v0/planets/my/{id}/articles/{post}/image-search", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		site, post, ok := s.post(w, r)
+		if !ok {
+			return
+		}
+		name := r.URL.Query().Get("name")
+		if !render.IsSearchImage(name) || !slices.Contains(post.Attachments, name) {
+			writeErr(w, 404, errors.New("image unavailable"))
+			return
+		}
+		digest := render.SearchImageDigest(filepath.Join(s.Store.PostDir(site.ID, post.ID), name))
+		if digest == "" {
+			writeErr(w, 422, errors.New("cannot analyze this image"))
+			return
+		}
+		var automatic store.ImageSearchOverride
+		var ready bool
+		if s.Pub != nil && s.Pub.Render != nil {
+			automatic, ready = render.ReadImageAnalysis(s.Pub.Render.ImageCache, digest)
+		}
+		writeJSON(w, 200, map[string]any{"digest": digest, "automatic": automatic, "ready": ready})
+	})
 	handleConsole(mux, "POST /v0/planets/my/{id}/articles/{post}", s.modifyPost)
 	handleConsole(mux, "DELETE /v0/planets/my/{id}/articles/{post}", func(w http.ResponseWriter, r *http.Request) {
 		site, post, ok := s.post(w, r)
@@ -121,6 +144,7 @@ func (s *Server) routesAPI(mux *http.ServeMux) {
 			writeErr(w, 500, err)
 			return
 		}
+		s.Visual.Refresh()
 		os.RemoveAll(filepath.Join(s.Store.PublicDir(site.ID), post.ID))
 		if post.Dir() != post.ID {
 			os.RemoveAll(filepath.Join(s.Store.PublicDir(site.ID), post.Dir()))
@@ -612,6 +636,7 @@ func (s *Server) savePostAndRender(w http.ResponseWriter, r *http.Request, siteI
 		writeErr(w, 500, err)
 		return
 	}
+	s.Visual.Refresh()
 	switch r.URL.Query().Get("render") {
 	case "skip": // a publish follows, and it renders
 	case "later": // the caller moves on; the render waits its turn behind any publish (s.mu)

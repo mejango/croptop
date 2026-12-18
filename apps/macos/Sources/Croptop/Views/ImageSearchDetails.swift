@@ -30,11 +30,14 @@ struct ImageSearchDetails: View {
     let post: String
     let name: String
     @Binding var edit: ImageSearchDraft?
-    @State private var automatic: ImageSearchDraft?
+    @State private var record: ImageRecord?
+    @State private var expanded = false
+    @State private var suggestions: [String] = []
 
     var body: some View {
-        DisclosureGroup {
-            if let automatic {
+        DisclosureGroup(isExpanded: $expanded) {
+            if let record {
+                let automatic = ImageSearchDraft(record.automatic)
                 let draft = Binding<ImageSearchDraft>(
                     get: {
                         guard let edit, edit.digest == automatic.digest else { return automatic }
@@ -46,7 +49,23 @@ struct ImageSearchDetails: View {
                     Text("Topics").font(Theme.formLabel)
                     TextField("Separate topics with commas", text: draft.topics).field()
                         .accessibilityLabel("Image topics")
-                    Text("Recognized text").font(Theme.formLabel)
+                    let remaining = suggestions.filter { !draft.wrappedValue.value.labels.contains($0) }
+                    if !remaining.isEmpty {
+                        ChipFlowLayout(spacing: 6) {
+                            Text("Possible topics").font(Theme.formHelp)
+                            ForEach(remaining, id: \.self) { topic in
+                                TagChip(title: "+ " + topic) {
+                                    draft.topics.wrappedValue = EditorTags.adding(topic, to: draft.wrappedValue.topics)
+                                }
+                            }
+                        }
+                    }
+                    HStack {
+                        Text("Recognized text").font(Theme.formLabel)
+                        if draft.wrappedValue.text.isEmpty && automatic.text.isEmpty {
+                            Text("None detected").font(Theme.formHelp).foregroundColor(Theme.muted)
+                        }
+                    }
                     TextEditor(text: draft.text).font(Theme.body(14))
                         .frame(height: 88).padding(6).fieldOutline()
                         .accessibilityLabel("Recognized text")
@@ -59,21 +78,33 @@ struct ImageSearchDetails: View {
                     }
                 }.padding(.vertical, 8)
             } else {
-                Text(images.busy ? "Indexing images…" : "Image analysis unavailable.")
+                Text(images.visualStatus.isEmpty ? (images.busy ? "Indexing images…" : "Image analysis unavailable.") : images.visualStatus)
                     .font(Theme.formHelp).foregroundColor(Theme.muted)
             }
         } label: {
             HStack {
                 Text("Image search").font(Theme.body(14))
-                if automatic != nil {
-                    Text(edit == nil ? "Automatic" : "Edited").font(Theme.formHelp).foregroundColor(Theme.muted)
+                if let record {
+                    let saved = edit.flatMap { $0.digest == record.digest ? $0 : nil }
+                    let topics = saved?.topics ?? record.automatic.labels.joined(separator: ", ")
+                    let fallback = saved != nil ? "Edited" : (record.automatic.text.isEmpty ? "No automatic matches" : "Text detected")
+                    let pending = saved == nil && !images.visualStatus.isEmpty
+                    Text(topics.isEmpty ? (pending ? images.visualStatus : fallback) : topics)
+                        .font(Theme.formHelp).foregroundColor(Theme.muted).lineLimit(1)
                 }
             }
         }
         .task(id: images.revision) {
             let records = await images.indexedImages(site: site, post: post, filename: name)
             guard !Task.isCancelled else { return }
-            automatic = records.first.map { ImageSearchDraft($0.automatic) }
+            record = records.first
+        }
+        .task(id: expanded ? record?.automatic : nil) {
+            suggestions = []
+            guard expanded, let record else { return }
+            let topics = await images.tentativeTopics(record)
+            guard !Task.isCancelled else { return }
+            suggestions = topics
         }
     }
 }

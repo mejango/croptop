@@ -10,6 +10,7 @@ godebug multipathtcp=0
 require (
 	filippo.io/age v1.4.0
 	github.com/adraffy/go-ens-normalize v0.1.1
+	github.com/ebitengine/purego v0.10.0
 	github.com/flosch/pongo2/v6 v6.1.0
 	github.com/fxamacker/cbor/v2 v2.9.0
 	github.com/ipfs/boxo v0.42.2

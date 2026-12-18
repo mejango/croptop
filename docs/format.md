@@ -88,7 +88,7 @@ ends in avif, jpeg, jpg, png, gif, or webp.
 An article in the feed can also include `imageTopics` (up to 16 distinct
 visual labels) and `imageText` (up to 4096 UTF-8 bytes of recognized text).
 Both fields are optional. Readers can search these fields offline and
-should distinguish them from authored tags and writing. The Mac looks up
+should distinguish them from authored tags and writing. The desktop publisher looks up
 completed analysis by the published attachment’s SHA-256 digest. Authors
 can correct the topics and text for each saved image. Tag suggestions
 stay local unless the author adds a tag.
@@ -99,7 +99,7 @@ entry carries its share of the public `topics` and `text`. Older feeds can
 fall back to the cover. Readers must check filenames against the article’s
 image attachments before displaying them.
 
-The Mac includes both fields automatically when results are available for
+The desktop publisher includes both fields automatically when results are available for
 published post attachments. A phone append carries forward existing fields
 for unchanged posts. The next full render rebuilds them from available
 analysis and saved corrections.
@@ -107,10 +107,12 @@ analysis and saved corrections.
 The private post stores corrections in `imageSearchOverrides`, keyed by
 attachment filename. Each entry contains the lowercase SHA-256 `digest`,
 a `labels` array and a `text` string. A matching entry replaces both
-automatic fields, even when empty or when the Mac cache is unavailable.
+automatic fields, even when empty or when the local cache is unavailable.
 Removing the entry restores automatic analysis. Changing the image bytes
 invalidates the correction. Only the resulting search fields enter the
 public feed. Corrections leave other copies of the image unchanged.
+A correction also excludes that attachment from automatic similarity
+matches until reset. Local image vectors never enter the public feed.
 
 ### nft.json
 

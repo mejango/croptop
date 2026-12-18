@@ -4,10 +4,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"testing"
 
 	"github.com/mejango/croptop/internal/config"
 	"github.com/mejango/croptop/internal/follow"
+	"github.com/mejango/croptop/internal/publish"
 	"github.com/mejango/croptop/internal/render"
 	"github.com/mejango/croptop/internal/store"
 	"github.com/mejango/croptop/web"
@@ -27,7 +29,20 @@ func TestConsoleLibraryBrowser(t *testing.T) {
 	if err := s.Store.SaveSite(&store.Site{ID: id, Name: "Journal", IPNS: "k51test"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Store.SavePost(id, &store.Post{ID: post, Title: "Harbor", Content: "The lighthouse illuminates the harbor."}); err != nil {
+	if err := s.Store.SavePost(id, &store.Post{ID: post, Title: "Harbor", Content: "The lighthouse illuminates the harbor.", Attachments: []string{"Harbor view.png"}}); err != nil {
+		t.Fatal(err)
+	}
+	dir := s.Store.PostDir(id, post)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "Harbor view.png")
+	if err := os.WriteFile(file, []byte("example"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cache := t.TempDir()
+	s.Pub = &publish.Publisher{Render: &render.Renderer{ImageCache: cache}}
+	if err := os.WriteFile(filepath.Join(cache, "vision2-"+render.SearchImageDigest(file)), []byte(`{"labels":["sea"],"text":"Dock"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	saveFeedFollowing(t, s, follow.Entry{IPNS: "k51photo"}, "Photos",

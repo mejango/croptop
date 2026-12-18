@@ -35,6 +35,7 @@ func TestImagePublication(t *testing.T) {
 	photo := filepath.Join(dir, "photo.png")
 	write(photo, "example")
 	write(filepath.Join(r.ImageCache, fmt.Sprintf("vision2-%x", sha256.Sum256([]byte("example")))), `{"labels":["sunflower"],"text":"garden sign","other":"hidden-value"}`)
+	write(filepath.Join(r.ImageCache, VisualPrefix+SearchImageDigest(photo)), `{"labels":["illustration"],"text":"secondary-ocr","vector":[0.6789123]}`)
 	check := func(match bool, corrected bool) {
 		t.Helper()
 		if err := r.Render(t.Context(), fixtureID); err != nil {
@@ -47,7 +48,7 @@ func TestImagePublication(t *testing.T) {
 		for token, want := range map[string]bool{
 			"imageTopics": match || corrected, "imageText": match || corrected,
 			"sunflower": match, "garden sign": match, "amended": corrected, "orange": corrected,
-			"hidden-value": false, "unrelated": false, "imageSearchOverrides": false,
+			"illustration": match, "secondary-ocr": false, "0.6789123": false, "hidden-value": false, "unrelated": false, "imageSearchOverrides": false,
 		} {
 			if bytes.Contains(data, []byte(token)) != want {
 				t.Errorf("expected %q present = %t", token, want)

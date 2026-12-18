@@ -7,7 +7,9 @@ import NaturalLanguage
 struct ImageRecord {
     let item: FeedItem
     let filename: String
-    let automatic: ImageSearchOverride
+    fileprivate let vision: ImageSearchOverride
+    fileprivate(set) var automatic: ImageSearchOverride
+    fileprivate var visualStamp: ImageStamp?
     fileprivate let stamp: ImageStamp
 
     var digest: String { automatic.digest }
@@ -65,8 +67,9 @@ actor ImageArchive {
 
     private let root: URL
     private let cache: URL
-    private var recent: [ImageStamp: ImageRecord] = [:]
+    private var recent: [ImageStamp: ImageSearchOverride] = [:]
     private var generation = UUID()
+    private(set) var writes = 0
 
     static let cacheDirectory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("top.crop.croptop/ImageArchive")
@@ -145,14 +148,14 @@ actor ImageArchive {
         }
         try Task.checkCancellation()
         let live = Set(results.map { cacheName($0.digest) })
-        for name in try fm.contentsOfDirectory(atPath: cache.path) where !live.contains(name) {
+        for name in try fm.contentsOfDirectory(atPath: cache.path) where name.hasPrefix("vision2-") && !live.contains(name) {
             try fm.removeItem(at: cache.appendingPathComponent(name))
         }
         await progress(images.count, images.count)
         try Task.checkCancellation()
         guard job == generation else { throw CancellationError() }
         let valid = current(results)
-        recent = Dictionary(valid.map { ($0.stamp, $0) }, uniquingKeysWith: { first, _ in first })
+        recent = Dictionary(valid.map { ($0.stamp, $0.vision) }, uniquingKeysWith: { first, _ in first })
         return valid
     }
 
@@ -162,9 +165,52 @@ actor ImageArchive {
         guard let file = openImage(item, name) else { return nil }
         defer { try? file.close() }
         guard let stamp = ImageStamp(file) else { return nil }
-        if let known = recent[stamp] {
-            return ImageRecord(item: item, filename: name, automatic: known.automatic, stamp: stamp)
+        let vision = try recent[stamp] ?? visionResult(file, stamp, analyzed: &analyzed)
+        guard let vision else { return nil }
+        var record = ImageRecord(item: item, filename: name, vision: vision, automatic: vision, stamp: stamp)
+        updateVisual(&record)
+        return record
+    }
+
+    // Visual revisions touch only daemon cache entries. Leave original attachments and Vision alone.
+    func visualChanges(_ records: [ImageRecord]) throws -> [Int: ImageRecord] {
+        var changes = [Int: ImageRecord]()
+        for (index, var record) in records.enumerated() {
+            try Task.checkCancellation()
+            updateVisual(&record)
+            if record.visualStamp != records[index].visualStamp { changes[index] = record }
         }
+        return changes
+    }
+
+    private func updateVisual(_ record: inout ImageRecord) {
+        let url = cache.appendingPathComponent("visual2-" + record.digest)
+        let fd = open(url.path, O_RDONLY | O_NOFOLLOW_ANY | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else {
+            if errno == ENOENT {
+                record.visualStamp = nil
+                record.automatic = record.vision
+            }
+            return
+        }
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? file.close() }
+        guard let stamp = ImageStamp(file), stamp.size <= 1 << 20, stamp != record.visualStamp,
+              let bytes = try? file.read(upToCount: Int(stamp.size)), bytes.count == stamp.size,
+              let visual = try? JSONDecoder().decode(VisualAnalysis.self, from: bytes) else { return }
+        var seen = Set<String>()
+        record.visualStamp = stamp
+        record.automatic = record.vision
+        record.automatic.labels = ((visual.labels ?? []) + record.vision.labels).filter { seen.insert($0.lowercased()).inserted }
+        if record.automatic.text.isEmpty { record.automatic.text = visual.text ?? "" }
+    }
+
+    private struct VisualAnalysis: Decodable {
+        let labels: [String]?
+        let text: String?
+    }
+
+    private func visionResult(_ file: FileHandle, _ stamp: ImageStamp, analyzed: inout Bool) throws -> ImageSearchOverride? {
         guard let data = try? file.read(upToCount: Int(stamp.size)),
               data.count == stamp.size, stamp == ImageStamp(file) else { return nil }
         let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
@@ -181,12 +227,12 @@ actor ImageArchive {
             try Task.checkCancellation()
             analysis = recognized
             try JSONEncoder().encode(analysis).write(to: target, options: .atomic)
+            writes += 1
         }
-        return ImageRecord(item: item, filename: name, automatic: ImageSearchOverride(
-            digest: digest, labels: analysis.labels, text: analysis.text), stamp: stamp)
+        return ImageSearchOverride(digest: digest, labels: analysis.labels, text: analysis.text)
     }
 
-    private func recognize(_ data: Data) -> ImageAnalysis? {
+    private func thumbnail(_ data: Data) -> CGImage? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = properties[kCGImagePropertyPixelWidth] as? Int,
@@ -197,7 +243,11 @@ actor ImageArchive {
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceThumbnailMaxPixelSize: 2560
         ]
-        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    }
+
+    private func recognize(_ data: Data) -> ImageAnalysis? {
+        guard let image = thumbnail(data) else { return nil }
         let request = VNRecognizeTextRequest()
         request.automaticallyDetectsLanguage = true
         let classifier = VNClassifyImageRequest()
@@ -208,10 +258,28 @@ actor ImageArchive {
         try? perform(classifier, with: handler)
         guard request.results != nil || classifier.results != nil else { return nil }
         let words = request.results?.compactMap { $0.topCandidates(1).first?.string } ?? []
-        let labels = (classifier.results ?? []).filter { $0.confidence >= 0.5 }.prefix(4).map {
-            $0.identifier.lowercased().replacingOccurrences(of: "_", with: " ")
-        }
-        return ImageAnalysis(text: words.joined(separator: "\n"), labels: labels)
+        return ImageAnalysis(text: words.joined(separator: "\n"), labels: Self.topics((classifier.results ?? []).map { ($0.identifier, $0.confidence) }))
+    }
+
+    static func topics(_ results: [(identifier: String, confidence: Float)], tentative: Bool = false) -> [String] {
+        let cutoff: Float = 0.5
+        return results.filter {
+            tentative ? (0.25..<cutoff).contains($0.confidence) : $0.confidence >= cutoff
+        }.prefix(4).map { $0.identifier.lowercased().replacingOccurrences(of: "_", with: " ") }
+    }
+
+    // Revisit empty classifications only on request. Keep tentative topics out of the shared cache.
+    func tentativeTopics(_ record: ImageRecord) -> [String] {
+        guard record.automatic.labels.isEmpty, !Task.isCancelled,
+              let file = openImage(record.item, record.filename) else { return [] }
+        defer { try? file.close() }
+        guard ImageStamp(file) == record.stamp,
+              let data = try? file.read(upToCount: Int(record.stamp.size)),
+              data.count == record.stamp.size, ImageStamp(file) == record.stamp,
+              let image = thumbnail(data) else { return [] }
+        let classifier = VNClassifyImageRequest()
+        try? perform(classifier, with: VNImageRequestHandler(cgImage: image))
+        return Self.topics((classifier.results ?? []).map { ($0.identifier, $0.confidence) }, tentative: true)
     }
 
     private func perform(_ request: VNRequest, with handler: VNImageRequestHandler) throws {

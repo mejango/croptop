@@ -8,11 +8,16 @@ try {
   await page.route("**/*", route => {
     const url = new URL(route.request().url());
     if (url.origin !== root) return route.abort();
-    if (url.pathname === "/v0/croptop/status") return route.fulfill({json:{ipfs:{running:false}}});
+    if (url.pathname === "/v0/croptop/status") return route.fulfill({json:{ipfs:{running:false},imageSearch:"Indexing images…"}});
+    if (url.pathname.endsWith("/"+post) && route.request().method()==="POST") {
+      url.searchParams.set("render","skip");
+      return route.continue({url:url.href});
+    }
     return route.continue();
   });
   await page.goto(root);
   await page.locator("#sites a").first().waitFor();
+  assert.match(await page.locator("#node").innerText(), /Indexing images/);
   await page.locator("#find").click();
   await page.locator("#search select").selectOption("owned");
   const field = page.locator("#search input");
@@ -33,6 +38,32 @@ try {
   await field.fill("harbor");
   await hit.getByText(/Text in image/).waitFor();
   assert.match(await hit.locator("p").innerText(),/illuminates the harbor/);
+  await page.getByRole("button",{name:"Close",exact:true}).click();
+  const editor = root + "/#/site/"+site+"/post/"+post;
+  const open = async () => {
+    await page.goto(editor);
+    await page.getByText("Image search",{exact:true}).click();
+    await page.getByLabel("Topics",{exact:true}).waitFor();
+  };
+  const save = async () => {
+    await page.getByRole("button",{name:"Save post"}).click();
+    await page.waitForURL(root+"/#/site/"+site);
+  };
+  const topics = page.getByLabel("Topics",{exact:true}), words = page.getByLabel("Recognized text");
+  await open();
+  assert.equal(await topics.inputValue(),"sea");
+  assert.equal(await words.inputValue(),"Dock");
+  await topics.fill("boat, harbor");
+  await words.fill("");
+  await save();
+  await open();
+  assert.equal(await topics.inputValue(),"boat, harbor");
+  assert.equal(await words.inputValue(),"");
+  await page.getByRole("button",{name:"Use automatic"}).click();
+  await save();
+  await open();
+  assert.equal(await topics.inputValue(),"sea");
+  assert.equal(await words.inputValue(),"Dock");
 } finally {
   await browser.close();
 }

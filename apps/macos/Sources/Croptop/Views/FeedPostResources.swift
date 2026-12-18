@@ -2,7 +2,7 @@ import Foundation
 
 extension FeedItem {
     var matchedImage: String? {
-        guard let match, ["Text in image", "Related image", "Suggested topic", "Image topic"].contains(match),
+        guard visualMatch == true || ["Text in image", "Related image", "Suggested topic", "Image topic"].contains(match ?? ""),
               let hero, attachments?.contains(hero) == true, mediaKind(hero) == "image" else { return nil }
         return hero
     }

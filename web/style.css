@@ -191,3 +191,9 @@ textarea.code[disabled] { color: var(--muted); }
 #search [hidden] { display: none; }
 #ask[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
 #search blockquote { margin: 8px 0; padding-left: 12px; border-left: 3px solid var(--hot); }
+
+#search .item img { float: right; width: min(30%, 120px); max-height: 120px; object-fit: contain; margin-left: 12px; }
+.files .image-search { flex-basis: 100%; min-width: 0; }
+.image-search summary { cursor: pointer; }
+.image-search textarea { min-height: 5em; }
+.image-search small { color: var(--muted); }

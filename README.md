@@ -292,14 +292,33 @@ feed. The default is crop.top with crop.top storage, eth.sucks without.
 
 ## Image search
 
-Croptop for Mac indexes images in your posts in the background. You can
-search for recognized words and visual topics as results become available.
+Croptop automatically prepares image search when you start the desktop app
+or console. The first download is about 381 MB for the Mac app and up to
+474 MB for the console, depending on the platform. Croptop verifies each
+file before use, caches it locally and retries failed downloads in the
+background. Keep using text search while indexing runs.
 
-Publishing from the Mac makes completed results searchable on the website
-and in followers’ saved copies, including for older posts. Check screenshots
-for personal details before publishing. Peers can retain earlier copies.
-If indexing is still running, publish again when it finishes to include
-the remaining results.
+Search your saved posts by description, color, or words in a picture.
+For example, try `cartoon orange`. Related images are estimates. Use quotes
+to skip visual similarity. Open **Image search** under an attachment to
+review or replace its topics and recognized text. Clearing both fields
+and saving excludes that attachment from automatic image matches.
+Resetting restores the automatic results.
+
+Image analysis runs on this computer. Downloads contact Hugging Face and,
+for the standalone console, GitHub. Croptop sends neither images nor search
+queries to those services. The desktop uses [SigLIP 2](https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX)
+and [ONNX Runtime](https://github.com/microsoft/onnxruntime/releases/tag/v1.23.2).
+The Mac app uses Vision for text recognition. The console uses
+[PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) for horizontal
+Latin-script text. The shared index supports PNG, JPEG, GIF and WebP up
+to 32 MiB and 40 megapixels.
+
+Publishing includes completed topics and recognized text in the site and
+followers’ saved copies. The image vectors stay local. Visitors can search
+published fields without downloading models. Check screenshots for personal
+details before publishing. Peers can retain earlier copies. If indexing
+is still running, publish again when it finishes to include remaining results.
 
 ## Not in this version
 

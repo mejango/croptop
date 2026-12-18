@@ -19,6 +19,35 @@ final class ImageArchiveTests: XCTestCase {
         try fm.removeItem(at: root)
     }
 
+    @MainActor
+    func testTentativeTopicsStayOutOfAutomaticSearch() async throws {
+        let file = images.appendingPathComponent("art.png")
+        try screenshot().write(to: file)
+        let archive = ImageArchive(root: root, cache: cache)
+        let source = item(["art.png"])
+        let first = try await archive.scan([source]) { _,_ in }
+        let record = try XCTUnwrap(first.first)
+        let target = cache.appendingPathComponent("vision2-" + record.digest)
+        let empty = Data(#"{"text":"","labels":[]}"#.utf8)
+        try empty.write(to: target)
+        let restarted = ImageArchive(root: root, cache: cache)
+        let next = try await restarted.scan([source]) { _,_ in }
+        let saved = try XCTUnwrap(next.first)
+        let guesses = await restarted.tentativeTopics(saved)
+        XCTAssertTrue(saved.labels.isEmpty)
+        XCTAssertTrue(guesses.count <= 4)
+        XCTAssertEqual(try Data(contentsOf: target), empty)
+        try Data([0]).write(to: file, options: .atomic)
+        let stale = await restarted.tentativeTopics(saved)
+        XCTAssertTrue(stale.isEmpty)
+    }
+
+    func testTopicReviewThresholds() {
+        let scores: [(String, Float)] = [("fruit", 0.5), ("digital_art", 0.37), ("illustrations", 0.25), ("food", 0.09)]
+        XCTAssertEqual(ImageArchive.topics(scores), ["fruit"])
+        XCTAssertEqual(ImageArchive.topics(scores, tentative: true), ["digital art", "illustrations"])
+    }
+
     func testIndexingDelay() {
         XCTAssertEqual(ImageArchive.delay(lowPower: false, thermal: .nominal), .zero)
         XCTAssertGreaterThan(ImageArchive.delay(lowPower: true, thermal: .nominal), .zero)
@@ -44,6 +73,40 @@ final class ImageArchiveTests: XCTestCase {
             .foregroundColor: NSColor.black, .font: NSFont.boldSystemFont(ofSize: 78)
         ])
         return try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+    }
+
+    @MainActor
+    func testLateVisualTopicsPreserveVisionAndBlankEdits() async throws {
+        let archive = ImageArchive(root: root, cache: cache)
+        try screenshot().write(to: images.appendingPathComponent("photo.png"))
+        var source = item(["photo.png"])
+        let initial = try await archive.scan([source]) { _,_ in }
+        let first = try XCTUnwrap(initial.first)
+        let url = cache.appendingPathComponent("visual2-" + first.digest)
+        try Data(#"{"labels":["orange","Orange"],"text":"fallback"}"#.utf8).write(to: url)
+        source.imageSearchOverrides = ["photo.png": ImageSearchOverride(digest: first.digest, labels: [], text: "")]
+        let updated = try await archive.scan([source]) { _,_ in }
+        let edited = try XCTUnwrap(updated.first)
+        XCTAssertTrue(edited.labels.isEmpty)
+        XCTAssertTrue(edited.text.isEmpty)
+        XCTAssertEqual(edited.automatic.labels, ["orange"] + first.labels)
+        XCTAssertEqual(edited.automatic.text, first.text)
+        try Data(#"{"labels":["fruit","automobile"]}"#.utf8).write(to: url)
+        let changes = try await archive.visualChanges(updated)
+        let merged = try XCTUnwrap(changes[0])
+        XCTAssertEqual(merged.automatic.labels, ["fruit", "automobile"] + first.labels)
+        XCTAssertTrue(merged.labels.isEmpty)
+        XCTAssertTrue(merged.text.isEmpty)
+        let unchanged = try await archive.visualChanges([merged])
+        XCTAssertTrue(unchanged.isEmpty)
+        let reset = try await archive.scan([item(["photo.png"])]) { _,_ in }
+        XCTAssertEqual(reset.first?.labels, ["fruit", "automobile"] + first.labels)
+        let multiple = await archive.matches(reset, topics: [:], query: PostQuery(scope: .owned, text: "automobile fruit"), useRelatedWords: false)
+        XCTAssertEqual(multiple.first?.record.filename, "photo.png")
+        let unrelated = await archive.matches(reset, topics: [:], query: PostQuery(scope: .owned, text: "car"), useRelatedWords: false)
+        XCTAssertTrue(unrelated.isEmpty)
+        _ = try await archive.scan([]) { _,_ in }
+        XCTAssertTrue(fm.fileExists(atPath: url.path))
     }
 
     @MainActor

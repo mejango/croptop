@@ -29,6 +29,7 @@ import (
 	"github.com/mejango/croptop/internal/store"
 	"github.com/mejango/croptop/internal/tpl"
 	"github.com/mejango/croptop/internal/update"
+	"github.com/mejango/croptop/internal/visual"
 	"github.com/mejango/croptop/templates"
 	"github.com/mejango/croptop/web"
 )
@@ -513,7 +514,7 @@ func (a *app) open(engine string) error {
 	}
 	ffmpeg, _ := exec.LookPath("ffmpeg")
 	a.tpl = &tpl.Resolver{DataDir: a.dataDir, Store: a.store, Default: a.tmpl, Engine: a.engine, Log: println}
-	r := &render.Renderer{ImageCache: os.Getenv("CROPTOP_IMAGE_CACHE"), Store: a.store, Templates: a.tmpl, TemplateFor: a.tpl.TemplateFor, CIDs: a.engine, FFmpeg: ffmpeg, Log: println}
+	r := &render.Renderer{ImageCache: visual.CacheDir(a.dataDir), Store: a.store, Templates: a.tmpl, TemplateFor: a.tpl.TemplateFor, CIDs: a.engine, FFmpeg: ffmpeg, Log: println}
 	a.pub = &publish.Publisher{Store: a.store, Node: a.engine, Render: r, Log: println, Wait: a.pubWait}
 	a.follow = &follow.Store{Root: a.dataDir, Engine: a.engine, Log: println}
 	return nil
@@ -607,7 +608,8 @@ func (a *app) serve(listen string, noOpen bool) error {
 	}
 	ui, _ := fs.Sub(web.FS, ".")
 	srv := &server.Server{
-		Store: a.store, Pub: a.pub, Follow: a.follow, Tpl: a.tpl, Node: a.engine, Cfg: a.cfg, UI: ui, Templates: a.tmpl,
+		Visual: visual.Start(ctx, a.store, a.pub.Render.ImageCache),
+		Store:  a.store, Pub: a.pub, Follow: a.follow, Tpl: a.tpl, Node: a.engine, Cfg: a.cfg, UI: ui, Templates: a.tmpl,
 		Version: version, DataDir: a.dataDir, Log: println, Quit: cancel,
 		MobileOrigin: a.mobileOrigin,
 	}

@@ -24,6 +24,16 @@ cp "$WORK/swift/apple/Products/Release/Croptop" "$APP/Contents/MacOS/Croptop"
 cp -R "$WORK/swift/apple/Products/Release/Croptop_Croptop.bundle" "$APP/Contents/Resources/"
 mkdir -p "$APP/Contents/Frameworks"
 ditto "$WORK/swift/apple/Products/Release/Sparkle.framework" "$APP/Contents/Frameworks/Sparkle.framework"
+# Seal the CPU runtime with the same identity as the hardened engine.
+ORT=onnxruntime-osx-universal2-1.23.2
+curl -fsSL --retry 3 --max-time 600 "https://github.com/microsoft/onnxruntime/releases/download/v1.23.2/$ORT.tgz" -o "$WORK/$ORT.tgz"
+(cd "$WORK" && echo "49ae8e3a66ccb18d98ad3fe7f5906b6d7887df8a5edd40f49eb2b14e20885809  $ORT.tgz" | shasum -a 256 -c -)
+tar -xzf "$WORK/$ORT.tgz" -C "$WORK"
+LIB="$APP/Contents/Frameworks/libonnxruntime.1.23.2.dylib"
+cp "$WORK/$ORT/lib/libonnxruntime.1.23.2.dylib" "$LIB"
+lipo "$LIB" -verify_arch arm64 x86_64
+mkdir -p "$APP/Contents/Resources/onnxruntime"
+cp "$WORK/$ORT/LICENSE" "$WORK/$ORT/ThirdPartyNotices.txt" "$APP/Contents/Resources/onnxruntime/"
 mkdir -p "$APP/Contents/Resources/fonts"
 cp "$HERE/fonts/SimplonNorm-Regular-WebXL.ttf" "$HERE/fonts/SimplonNorm-Bold-WebXL.ttf" "$APP/Contents/Resources/fonts/"
 lipo -create -output "$APP/Contents/Resources/croptop" "$WORK/amd64/croptop" "$WORK/arm64/croptop"
@@ -69,6 +79,7 @@ plutil -lint "$APP/Contents/Info.plist"
 # then seal the app bundle (no --deep, which is deprecated).
 ENTITLEMENTS="$HERE/Croptop.entitlements"
 if [ -n "${MACOS_SIGN_IDENTITY:-}" ]; then
+  codesign --force --options runtime --timestamp --sign "$MACOS_SIGN_IDENTITY" "$LIB"
   SPARKLE="$APP/Contents/Frameworks/Sparkle.framework/Versions/B"
   for component in "$SPARKLE/XPCServices/Installer.xpc" "$SPARKLE/XPCServices/Downloader.xpc" "$SPARKLE/Autoupdate" "$SPARKLE/Updater.app"; do
     codesign --force --options runtime --timestamp --sign "$MACOS_SIGN_IDENTITY" "$component"

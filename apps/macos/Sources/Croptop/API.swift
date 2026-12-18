@@ -126,6 +126,7 @@ struct FeedItem: Codable, Identifiable, Hashable {
     var content: String?
     var attachments: [String]?
     var match: String?
+    var visualMatch: Bool?
     var imageSearchOverrides: [String: ImageSearchOverride]?
     var snapshot: String?
 
@@ -133,7 +134,7 @@ struct FeedItem: Codable, Identifiable, Hashable {
     var date: Date { Date(timeIntervalSinceReferenceDate: created) }
 
     enum CodingKeys: String, CodingKey {
-        case ipns, site, title, summary, link, url, created, preview, pinned, hero, siteID, content, attachments, match, imageSearchOverrides, snapshot
+        case ipns, site, title, summary, link, url, created, preview, pinned, hero, siteID, content, attachments, match, visualMatch, imageSearchOverrides, snapshot
         case postID = "id"
     }
 }
@@ -250,7 +251,15 @@ final class API {
     func sites() async throws -> [Site] { try await get("/v0/planets/my") }
     func following() async throws -> [Following] { try await get("/v0/croptop/following") }
     func search(_ query: PostQuery) async throws -> SearchPage {
-        try await get(query.path)
+        try await get(query.searchPath(visual: isLocal))
+    }
+
+    func visual() async throws -> VisualPage {
+        try await get("/v0/visual")
+    }
+
+    func visionChanged() async throws {
+        _ = try await send("POST", "/v0/visual")
     }
 
     func imagePosts() async throws -> [FeedItem] {

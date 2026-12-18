@@ -31,3 +31,24 @@ jobs:
         with:
           go-version: "1.27"
       - run: GOOS=${{ matrix.goos }} GOARCH=${{ matrix.goarch }} go build -o /dev/null ./cmd/croptop
+
+  # Cross-compilation cannot check the runtime loader or native tensor ABI.
+  image-search:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27"
+      - name: Verify first-run download, indexing and native inference
+        env:
+          CGO_ENABLED: "0"
+          CT_TEST_MODELS: ${{ runner.temp }}/ct-models
+        run: go test -count=1 -timeout 12m ./internal/visual

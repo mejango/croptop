@@ -15,6 +15,7 @@ import (
 	"github.com/mejango/croptop/internal/follow"
 	"github.com/mejango/croptop/internal/render"
 	"github.com/mejango/croptop/internal/store"
+	"github.com/mejango/croptop/internal/visual"
 )
 
 func TestSearchContract(t *testing.T) {
@@ -296,4 +297,42 @@ func TestImageSearchOverrides(t *testing.T) {
 	save(edit, 400)
 	request("DELETE", path+"/attachments/a.png?render=skip", "", 200)
 	checkReset()
+}
+
+func TestVisualSearchHit(t *testing.T) {
+	d := searchDocument{item: feedItem{ID: "A", Title: "Fruit", Attachments: []string{"a.jpg", "b.jpg"}, Preview: true}}
+	m := visual.Match{Filename: "b.jpg", Score: 0.1}
+	index := map[string]store.ImageSearchOverride{"b.jpg": {Digest: "current", Text: "Mandarin"}}
+	analysis := func(_, _, name string) (store.ImageSearchOverride, bool) { a, ok := index[name]; return a, ok }
+	hit, ok := d.withVisual([]string{"orange"}, m, analysis)
+	if !ok || hit.Match != "Related image" || hit.Hero != "b.jpg" || hit.Preview || hit.score >= -1 {
+		t.Fatal(hit)
+	}
+	hit, ok = d.withVisual([]string{"fruit"}, m, analysis)
+	if !ok || hit.Match != "Title" || hit.Hero != "b.jpg" || !hit.VisualMatch || hit.score <= 0 {
+		t.Fatal(hit)
+	}
+	d.item.imageEdits = store.ImageSearchOverrides{"b.jpg": {Digest: "current"}}
+	for _, term := range []string{"orange", "mandarin"} {
+		if _, ok = d.withVisual([]string{term}, m, analysis); ok {
+			t.Fatal("ignored blank correction", term)
+		}
+	}
+	d.item.imageEdits["b.jpg"] = store.ImageSearchOverride{Digest: "current", Labels: []string{"citrus"}}
+	if _, ok = d.withVisual([]string{"citrus"}, m, analysis); !ok {
+		t.Fatal("missing corrected topic")
+	}
+	delete(d.item.imageEdits, "b.jpg")
+	if hit, ok = d.withVisual([]string{"mandarin"}, m, analysis); !ok || hit.Match != "Text in image" {
+		t.Fatal("reset", hit)
+	}
+	index["a.jpg"] = store.ImageSearchOverride{Digest: "other", Labels: []string{"orange"}}
+	hit, ok = d.withVisual([]string{"orange"}, m, analysis)
+	if !ok || hit.Match != "Image topic" || hit.Hero != "a.jpg" {
+		t.Fatal(hit)
+	}
+	m.Filename = "gone.jpg"
+	if _, ok = d.withVisual([]string{"pear"}, m, analysis); ok {
+		t.Fatal("matched removed file")
+	}
 }

@@ -13,6 +13,9 @@ import (
 	"github.com/mejango/croptop/internal/store"
 )
 
+const MaxSearchImageBytes = 32 << 20
+const VisionPrefix = "vision2-"
+const VisualPrefix = "visual2-"
 const MaxImageTopics = 16
 const MaxImageTopicBytes = 128
 
@@ -28,8 +31,8 @@ func IsSearchImage(name string) bool {
 	return filepath.IsLocal(name) && !strings.ContainsAny(name, "/\\\x00") && (store.IsImage(name) || ext == ".heic" || ext == ".avif")
 }
 
-// ImageArchive.swift writes vision2 records keyed by the SHA-256 of the
-// original attachment. Never export its OCR-derived editor suggestions.
+// Desktop workers key both caches by SHA-256 of the original attachment.
+// Never export vectors or editor-only suggestions.
 type imageCache string
 
 // SearchImageDigest only accepts regular files within the recognition limit.
@@ -39,7 +42,7 @@ func SearchImageDigest(path string) string {
 
 func searchImageDigest(source, path string) string {
 	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > 32<<20 {
+	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > MaxSearchImageBytes {
 		return ""
 	}
 	if source != path {
@@ -79,17 +82,8 @@ func (cache imageCache) add(post *PublicPost, edits store.ImageSearchOverrides, 
 		}
 		record, ok := edits[name]
 		if !ok || record.Digest != digest {
-			if cache == "" {
-				continue
-			}
-			path := filepath.Join(string(cache), "vision2-"+digest)
-			stamp, err := os.Lstat(path)
-			if err != nil || !stamp.Mode().IsRegular() || stamp.Size() > 1<<20 {
-				continue
-			}
-			data, err := os.ReadFile(path)
-			record = store.ImageSearchOverride{}
-			if err != nil || json.Unmarshal(data, &record) != nil {
+			record, ok = ReadImageAnalysis(string(cache), digest)
+			if !ok {
 				continue
 			}
 		}
@@ -117,4 +111,38 @@ func (cache imageCache) add(post *PublicPost, edits store.ImageSearchOverrides, 
 	if count == 1 && len(post.ImageMatches) == 1 && post.HeroImageFilename != nil && *post.HeroImageFilename == post.ImageMatches[0].Filename {
 		post.ImageMatches = nil
 	}
+}
+
+// ReadImageAnalysis reads automatic metadata only. Corrections belong to the
+// individual post, even when another post uses exactly the same image.
+func ReadImageAnalysis(cache, digest string) (store.ImageSearchOverride, bool) {
+	var result store.ImageSearchOverride
+	if cache == "" || len(digest) != sha256.Size*2 {
+		return result, false
+	}
+	if _, err := hex.DecodeString(digest); err != nil {
+		return result, false
+	}
+	for _, prefix := range []string{VisualPrefix, VisionPrefix} {
+		path := filepath.Join(cache, prefix+digest)
+		stamp, err := os.Lstat(path)
+		if err != nil || !stamp.Mode().IsRegular() || stamp.Size() > 1<<20 {
+			continue
+		}
+		data, err := os.ReadFile(path)
+		var record store.ImageSearchOverride
+		if err != nil || json.Unmarshal(data, &record) != nil {
+			continue
+		}
+		result.Digest = digest
+		for _, label := range record.Labels {
+			if !slices.ContainsFunc(result.Labels, func(s string) bool { return strings.EqualFold(s, label) }) {
+				result.Labels = append(result.Labels, label)
+			}
+		}
+		if record.Text != "" {
+			result.Text = record.Text
+		}
+	}
+	return result, result.Digest != ""
 }

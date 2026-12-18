@@ -14,6 +14,7 @@ import (
 
 	"github.com/mejango/croptop/internal/render"
 	"github.com/mejango/croptop/internal/store"
+	"github.com/mejango/croptop/internal/visual"
 
 	"golang.org/x/net/html"
 )
@@ -21,8 +22,10 @@ import (
 type searchHit struct {
 	Snapshot string `json:"snapshot,omitempty"`
 	feedItem
-	Match string `json:"match"`
-	score int
+	Match       string `json:"match"`
+	VisualMatch bool   `json:"visualMatch,omitempty"`
+	score       int
+	similarity  float32
 }
 
 type searchDocument struct {
@@ -254,6 +257,46 @@ type searchResponse struct {
 	Incomplete bool        `json:"incomplete"`
 }
 
+// Recognition can change while the post and its cached text stay unchanged.
+// Only enrich the per-request copy, keeping Ask grounded in authored passages.
+func (d searchDocument) withVisual(terms []string, m visual.Match, analysis func(string, string, string) (store.ImageSearchOverride, bool)) (searchHit, bool) {
+	var labels, words []string
+	related := false
+	for _, name := range d.item.Attachments {
+		if !render.IsSearchImage(name) {
+			continue
+		}
+		a, ok := analysis(d.item.SiteID, d.item.ID, name)
+		if !ok {
+			continue
+		}
+		if edit, ok := d.item.imageEdits[name]; ok && edit.Digest == a.Digest {
+			// Corrections take precedence even during a background refresh.
+			a = edit
+		} else if name == m.Filename {
+			related = true
+		}
+		d.imageMatches = append(d.imageMatches, render.ImageMatch{Filename: name, Topics: a.Labels, Text: a.Text})
+		labels = append(labels, a.Labels...)
+		if a.Text != "" {
+			words = append(words, a.Text)
+		}
+	}
+	d.imageTopics = strings.Join(labels, ", ")
+	d.imageText = strings.Join(strings.Fields(strings.Join(words, " ")), " ")
+	hit, ok := d.find(terms)
+	if related {
+		if !ok {
+			hit = searchHit{feedItem: d.item, Match: "Related image", score: -2, similarity: float32(m.Score)}
+		}
+		if !ok || hit.score > 0 {
+			hit.Hero, hit.Preview, hit.VisualMatch = m.Filename, false, true
+		}
+		return hit, true
+	}
+	return hit, ok
+}
+
 func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	q := r.URL.Query()
@@ -327,6 +370,17 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, res)
 		return
 	}
+	type key struct{ site, post string }
+	matches := make(map[key]visual.Match)
+	localImages := s.Visual != nil && asking == nil && scope != "following" && consoleRequestAllowed(r, ConsoleHeader, "/")
+	if localImages && q.Get("visual") == "1" && !strings.Contains(q.Get("q"), `"`) {
+		for _, m := range s.Visual.Matches(r.Context(), site, q.Get("q")) {
+			k := key{m.Site, m.Post}
+			if prev, found := matches[k]; !found || prev.Score < m.Score {
+				matches[k] = m
+			}
+		}
+	}
 	for _, source := range []string{"owned", "following"} {
 		if scope != "all" && scope != source {
 			continue
@@ -345,6 +399,8 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 				var ok bool
 				if asking != nil {
 					hit, ok = d.passage(asking)
+				} else if source == "owned" && localImages {
+					hit, ok = d.withVisual(terms, matches[key{id, d.item.ID}], s.Visual.Analysis)
 				} else {
 					hit, ok = d.find(terms)
 				}
@@ -358,6 +414,9 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 		a, b := res.Items[i], res.Items[j]
 		if a.score != b.score {
 			return a.score > b.score
+		}
+		if a.similarity != b.similarity {
+			return a.similarity > b.similarity
 		}
 		if a.Created != b.Created {
 			return a.Created > b.Created
