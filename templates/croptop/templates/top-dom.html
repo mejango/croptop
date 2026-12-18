@@ -35,8 +35,8 @@
   </form>
   <p>Croptop checks for new posts and helps host this site by keeping a copy on your device.</p>
   <div class="follow-actions">
-    <a class="square-button" id="follow-mac">Open Mac app</a>
-    <a class="square-button" id="follow-console" target="_blank" rel="noreferrer">Open local console</a>
+    <a class="square-button" id="follow-mac">Open in Mac app</a>
+    <a class="square-button" id="follow-console" target="_blank" rel="noreferrer">Open in web</a>
   </div>
   <p>Or click + beside Following in Croptop and paste this address.</p>
   <div class="follow-actions">
@@ -52,7 +52,13 @@
     if (!/^k51[a-z0-9]{59}$/.test(address.value)) return;
     const button = document.getElementById("follow-button");
     const copy = dialog.querySelector('button[type="button"]');
-    document.getElementById("follow-mac").href = "croptop://follow/" + address.value;
+    // Only the Mac app registers the follow URL. iPad can report MacIntel.
+    const mac = document.getElementById("follow-mac");
+    if (/^Mac/i.test(navigator.platform) && navigator.maxTouchPoints < 2) {
+      mac.href = "croptop://follow/" + address.value;
+    } else {
+      mac.remove();
+    }
     document.getElementById("follow-console").href = "http://127.0.0.1:8086/#/follow/" + address.value;
     button.hidden = false;
     button.onclick = () => {

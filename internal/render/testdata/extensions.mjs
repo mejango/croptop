@@ -33,6 +33,8 @@ const home = "http://127.0.0.1:"+files.address().port+"/"
 try {
   for (const width of [375,1200]) {
     const page = await browser.newPage({viewport:{width,height:850}})
+    const platform = width === 375 ? "MacIntel" : "Win32"
+    await page.addInitScript(value => Object.defineProperty(navigator,"platform",{value}),platform)
     page.setDefaultTimeout(5000)
     const requests = []
     const providerVisits = []
@@ -70,7 +72,10 @@ try {
     const key = feed.ipns
     assert.match(key,/^k51[a-z0-9]{59}$/)
     assert.equal(await dialog.locator("input").inputValue(),key)
-    assert.equal(await page.locator("#follow-mac").getAttribute("href"),"croptop://follow/"+key)
+    const mac = dialog.getByRole("link",{name:"Open in Mac app",exact:true})
+    if (platform === "MacIntel") assert.equal(await mac.getAttribute("href"),"croptop://follow/"+key)
+    else assert.equal(await page.locator("#follow-mac").count(),0)
+    assert.equal(await page.locator("#follow-console").innerText(),"Open in web")
     assert.equal(await page.locator("#follow-console").getAttribute("href"),"http://127.0.0.1:8086/#/follow/"+key)
     assert.ok(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth))
     await page.evaluate(()=>Object.defineProperty(navigator,"clipboard",{value:undefined,configurable:true}))

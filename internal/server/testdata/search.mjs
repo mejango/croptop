@@ -16,7 +16,8 @@ try {
     return route.continue();
   });
   await page.goto(root);
-  await page.locator("#sites a").first().waitFor();
+  await page.getByRole("button", {name: "Sites", exact: true}).click();
+  await page.locator("#sites .site-row").first().waitFor();
   assert.match(await page.locator("#node").innerText(), /Indexing images/);
   await page.locator("#find").click();
   await page.locator("#search select").selectOption("owned");

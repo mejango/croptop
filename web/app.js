@@ -99,22 +99,52 @@
   };
   const template = async () => state.template || (state.template = await api("GET", "/v0/croptop/template"));
 
+  // Only fixed icon geometry goes into SVG. Labels and site data stay in text nodes.
+  const paths = {
+    Preview: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M2 12h20M12 2c-6 5-6 15 0 20 6-5 6-15 0-20M4 6h16M4 18h16",
+    Template: "M3 3h18v18H3zM3 9h18M10 9v12",
+    Settings: "M10 2h4l1 3 2 1 3-1 2 4-2 2v2l2 2-2 4-3-1-2 1-1 3h-4l-1-3-2-1-3 1-2-4 2-2v-2L2 9l2-4 3 1 2-1zM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
+    "Connect phone": "M6 2h12v20H6zM11 18h2",
+    Single: "M3 3h18v18H3z",
+    Tiles: "M2 2h8v8H2zM14 2h8v8h-8zM2 14h8v8H2zM14 14h8v8h-8z",
+    More: "M4 4h.1M12 4h.1M20 4h.1M4 12h.1M12 12h.1M20 12h.1M4 20h.1M12 20h.1M20 20h.1",
+    List: "M2 5h20M2 12h20M2 19h20",
+    Pinned: "M3 21l7-7M5 9l10 10 1-5 5-5-6-6-5 5z",
+  };
+  function icon(label) {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("aria-hidden", "true");
+    const path = document.createElementNS(svg.namespaceURI, "path");
+    path.setAttribute("d", paths[label]);
+    svg.append(path);
+    return svg;
+  }
+  function avatar(site) {
+    const box = h("span", { class: "avatar", "aria-hidden": "true" }, Array.from(site.name || "?")[0]);
+    box.append(h("img", { src: `/${site.id}/avatar.png?t=${site.updated || 0}`, alt: "", loading: "lazy", onerror: e => e.target.remove() }));
+    return box;
+  }
   const renderRail = () => {
     const box = $("#sites");
-    box.replaceChildren();
-    const cur = (location.hash.split("/")[2] || "").split("?")[0];
-    for (const s of state.sites) {
-      if (s.archived) continue;
-      box.append(h("a", { href: "#/site/" + s.id, class: s.id === cur ? "current" : "" }, s.name, h("small", {}, s.publishedElsewhere ? "published elsewhere" : s.domain || s.ipns.slice(0, 12) + "…")));
+    const current = location.hash.split("?")[0].split("/").slice(0, 3).join("/");
+    const heading = (title, label, href) => h("div", { class: "rail-head" }, title,
+      h("a", { href, title: label, "aria-label": label }, "+"));
+    const row = (href, name, detail, picture) => h("a", { class: "site-row", href,
+      "aria-current": current === href ? "page" : null },
+      picture, h("span", {}, name, h("small", {}, detail)));
+    box.replaceChildren(heading("Following", "Follow a site", "#/follow"));
+    if (!state.following.length) box.append(h("small", { class: "nothing" }, "Nothing yet."));
+    for (const f of state.following) {
+      box.append(row("#/f/" + f.ipns, f.title || f.name || f.ipns, f.error ? "check failed" : f.movedTo ? "moved" : f.name !== f.ipns ? f.name : f.ipns.slice(0, 12) + "…"));
     }
-    if (state.following.length) {
-      box.append(h("div", { class: "rail-head" }, "Following"));
-      const curF = location.hash.startsWith("#/f/") ? location.hash.split("/")[2] : "";
-      for (const f of state.following) {
-        box.append(h("a", { href: "#/f/" + f.ipns, class: f.ipns === curF ? "current" : "" }, f.title || f.name, h("small", {}, f.error ? "check failed" : f.movedTo ? "moved" : f.name !== f.ipns ? f.name : f.ipns.slice(0, 12) + "…")));
-      }
+    box.append(heading("Your sites", "New site", "#/new"));
+    for (const s of state.sites) {
+      if (!s.archived) box.append(row("#/site/" + s.id, s.name, s.publishedElsewhere ? "published elsewhere" : s.domain || s.ipns.slice(0, 12) + "…", avatar(s)));
     }
   };
+  const menu = $("#menu");
+  menu.onclick = () => menu.setAttribute("aria-expanded", menu.getAttribute("aria-expanded") !== "true");
 
   const search = $("#search");
   const openSearch = () => {
@@ -410,10 +440,68 @@
     catch (err) { toast(err.message, true); }
   };
 
-  views.site = async (id, q = new URLSearchParams()) => {
+  let gridObserver;
+  function postGrid(id, posts, tagQuery, toolbar, initialMode) {
+    const grid = h("div", { class: "grid" });
+    const stamp = Math.floor(Date.now() / 60000);
+    const tiles = posts.map(p => {
+      const files = p.attachments || [];
+      const cover = h("div", { class: "cover" });
+      if (files.includes("preview.js") || /<script[^>]+type=["']croptop\/preview["']/i.test(p.content || "")) {
+        cover.append(h("iframe", { src: `/${id}/?preview=${p.id}&t=${stamp}`, sandbox: "allow-scripts allow-same-origin", loading: "lazy", title: p.title || "preview", tabindex: "-1" }));
+      } else {
+        const file = p.heroImage || files.find(a => /\.(png|jpe?g|gif|webp|avif)$/i.test(a)) ||
+          (p.videoFilename ? "_videoThumbnail.png" : p.audioFilename ? "_audioThumbnail.png" : "_cover.png");
+        cover.append(h("img", { src: `/${id}/${p.id}/${encodeURIComponent(file)}?t=${stamp}`, loading: "lazy", decoding: "async", alt: "",
+          width: p.heroImageWidth || null, height: p.heroImageHeight || null,
+          onerror: e => e.target.replaceWith(h("div", { class: "excerpt" }, p.title || p.summary || p.content?.slice(0, 200) || "Untitled")) }));
+      }
+      if (p.videoFilename || p.audioFilename) cover.append(h("span", {}, p.videoFilename ? "Video" : "Audio"));
+      return h("a", { class: "tile", href: `#/site/${id}/post/${p.id}${tagQuery}` }, cover,
+        p.pinned ? h("span", { class: "pin", title: "Pinned" }, icon("Pinned")) : null,
+        h("div", { class: "meta" }, p.title || "Untitled", h("small", {}, when(p.created)?.toLocaleDateString())));
+    });
+    // Match SitePostViewMode and SitePostColumns in the Mac app.
+    const modes = { single: "Single", frames: "Tiles", more: "More", list: "List" };
+    const key = "postViewMode:" + id;
+    let mode = initialMode;
+    try { mode = localStorage.getItem(key) || mode; } catch {}
+    if (!Object.hasOwn(modes, mode)) mode = "frames";
+    const layout = () => {
+      const dense = mode === "more";
+      const gap = dense ? 16 : 20;
+      const count = mode === "single" || mode === "list" ? 1 :
+        Math.max(1, Math.min(dense ? 5 : 3, Math.floor((grid.clientWidth + gap) / ((dense ? 150 : 260) + gap))));
+      grid.dataset.mode = mode;
+      grid.style.setProperty("--gap", gap + "px");
+      if (grid.childElementCount === count) return;
+      const columns = Array.from({ length: count }, () => h("div"));
+      tiles.forEach((tile, i) => columns[i % count].append(tile));
+      grid.replaceChildren(...columns);
+    };
+    const picker = h("div", { class: "modes", role: "group", "aria-label": "Post layout" });
+    for (const [value, label] of Object.entries(modes)) {
+      picker.append(h("button", { title: label, "aria-label": label, "aria-pressed": mode === value, onclick: e => {
+        picker.querySelector('[aria-pressed=true]').setAttribute("aria-pressed", "false");
+        e.currentTarget.setAttribute("aria-pressed", "true");
+        mode = value;
+        try { localStorage.setItem(key, mode); } catch {}
+        layout();
+      } }, icon(label)));
+    }
+    toolbar.append(picker);
+    if (!tiles.length) return h("p", { class: "empty" }, tagQuery ? "No posts match these tags." : "No posts yet.");
+    gridObserver = new ResizeObserver(layout);
+    gridObserver.observe(grid);
+    return grid;
+  }
+
+  views.site = async (id, q, viewMode) => {
     const site = siteById(id); if (!site) return views.home();
     const m = $("#main");
-    const posts = await api("GET", `/v0/planets/my/${id}/articles`);
+    const routeAtStart = location.hash;
+    const [posts, initialMode] = await Promise.all([api("GET", `/v0/planets/my/${id}/articles`), viewMode]);
+    if (location.hash !== routeAtStart) return;
     // Tag filter: the site's tags plus any others posts carry. Selected tags live in the URL so
     // they survive editing and come back with you; a new post created while filtering gets them.
     const selected = (q.get("tags") || "").split(",").filter(Boolean);
@@ -421,38 +509,41 @@
     const tags = { ...(site.tags || {}) };
     for (const p of posts) for (const t of Object.keys(p.tags || {})) tags[t] ??= p.tags[t] || t;
     const tagbar = h("div", { class: "tags" });
+    // A vertical mouse wheel can reach offscreen tags on desktop.
+    tagbar.onwheel = e => {
+      if (e.deltaX || e.ctrlKey || e.shiftKey) return;
+      const before = tagbar.scrollLeft;
+      tagbar.scrollLeft += e.deltaY * (e.deltaMode === 1 ? 16 : 1);
+      if (tagbar.scrollLeft !== before) e.preventDefault();
+    };
     if (Object.keys(tags).length) {
       const link = (t, label, on) => h("a", { class: "tag" + (on ? " on" : ""), href: `#/site/${id}` + (t === null ? "" : (() => { const next = on ? selected.filter((x) => x !== t) : [...selected, t]; return next.length ? `?tags=${next.map(encodeURIComponent).join(",")}` : ""; })()) }, label);
       tagbar.append(link(null, "all", !selected.length));
       for (const [t, label] of Object.entries(tags)) tagbar.append(link(t, label, selected.includes(t)));
     }
-    const grid = h("div", { class: "grid" }, h("a", { class: "tile new", href: `#/site/${id}/post/new${tagQuery}` }, "+ New post"));
     // previews are iframes that take the mouse; a click inside one arrives as a message
     window.onmessage = (e) => { if (e.data && e.data.type === "croptop-preview-click" && e.data.post) location.hash = `#/site/${id}/post/${e.data.post}${tagQuery}`; };
-    for (const p of posts) {
-      if (selected.length && !selected.every((t) => p.tags && t in p.tags)) continue;
-      const hasMedia = (p.attachments || []).some((a) => !a.startsWith("_"));
-      const cover = (p.attachments || []).find((a) => /\.(png|jpe?g|gif|webp)$/i.test(a)) || (p.videoFilename ? "_videoThumbnail.png" : "_cover.png");
-      const cov = h("div", { class: "cover" + (hasMedia || cover === "_cover.png" ? "" : " blank"), style: `background-image:url("/${id}/${p.id}/${encodeURIComponent(cover)}?t=${Math.floor(Date.now()/60000)}")` });
-      if (p.videoFilename) cov.append(h("span", {}, "video")); else if (p.audioFilename) cov.append(h("span", {}, "audio"));
-      const hasPreview = (p.attachments || []).includes("preview.js") || /<script[^>]+type=["']croptop\/preview["']/i.test(p.content || "");
-      if (hasPreview) {
-        // the post draws its own tile: the site's ?preview= page, live
-        cov.style.background = "var(--paper)";
-        cov.append(h("iframe", { class: "tile-preview", src: `/${id}/?preview=${p.id}&t=${Math.floor(Date.now()/60000)}`, sandbox: "allow-scripts allow-same-origin", loading: "lazy", title: p.title || "preview", tabindex: "-1" }));
-      }
-      grid.append(h("a", { class: "tile", href: `#/site/${id}/post/${p.id}${tagQuery}` }, cov, h("div", { class: "meta" }, p.title || "Untitled", h("small", {}, when(p.created).toLocaleDateString()))));
+    const toolbar = h("div", { class: "toolbar" }, tagbar,
+      h("button", { class: "magnifier", title: "Search posts", "aria-label": "Search posts", "aria-haspopup": "dialog", onclick: openSearch }, $("#find svg").cloneNode(true)));
+    const filtered = posts.filter(p => selected.every(t => p.tags && t in p.tags));
+    const grid = postGrid(id, filtered, tagQuery, toolbar, initialMode);
+    const links = h("div", { class: "site-links" });
+    for (const p of posts.filter(p => p.isIncludedInNavigation).sort((a,b) => a.navigationWeight - b.navigationWeight)) {
+      const href = p.externalLink || `/${id}/${p.id}/`;
+      if (p.title && /^(https?:\/\/|mailto:|\/(?!\/))/i.test(href)) links.append(h("a", { href, target: "_blank", rel: "noopener" }, p.title));
     }
+    const action = (label, href, external = false) => h("a", { href, title: label, "aria-label": label,
+      target: external ? "_blank" : null, rel: external ? "noopener" : null }, icon(label));
     const strip = stateStrip(site);
     m.replaceChildren(
-      h("div", { class: "head" }, h("div", {}, h("h1", {}, site.name), h("p", {}, site.about)),
-        h("div", { class: "actions" },
-          h("a", { class: "btn quiet", href: `/${id}/`, target: "_blank" }, "Preview"),
-          h("a", { class: "btn quiet", href: `#/site/${id}/template` }, "Template"),
-          h("a", { class: "btn quiet", href: `#/site/${id}/settings` }, "Settings"),
-          h("a", { class: "btn quiet", href: `/mobile-connect#${id}`, target: "_blank", rel: "noopener" }, "Connect phone"),
-          h("button", { class: "btn hot", id: "publish", onclick: () => publish(site) }, "Publish"))),
-      strip, tagbar, grid);
+      h("header", { class: "profile" }, avatar(site), h("h1", {}, site.name),
+        h("div", { class: "actions" }, action("Preview", `/${id}/`, true), action("Template", `#/site/${id}/template`),
+          action("Connect phone", `/mobile-connect#${id}`, true), action("Settings", `#/site/${id}/settings`),
+          h("button", { class: "btn", id: "publish", onclick: () => publish(site) }, "Publish"),
+          h("a", { class: "btn hot", href: `#/site/${id}/post/new${tagQuery}` }, "New post")),
+        h("p", {}, site.about), links), strip, toolbar, grid);
+    const lastTag = Array.from(tagbar.querySelectorAll(".on")).pop();
+    if (lastTag) tagbar.scrollLeft = Math.max(0, lastTag.offsetLeft + lastTag.offsetWidth - tagbar.clientWidth);
     if (site.croptopTemplate && site.croptopTemplate.forked) {
       api("GET", `/v0/croptop/sites/${id}/template/upstream`).then((st) => {
         if (!st.changed || !st.changed.length) return;
@@ -1050,17 +1141,21 @@
   /* ---------- router ---------- */
   // The main pane wears the site's own colors; everything else keeps the app palette.
   const paint = async (siteId) => {
-    let bg = "", fg = "";
-    if (siteId) try { ({ backgroundColor: bg = "", foregroundColor: fg = "" } = await api("GET", `/v0/croptop/sites/${siteId}/settings`)); } catch (e) {}
+    let bg = "", fg = "", postViewMode;
+    if (siteId) try { ({ backgroundColor: bg = "", foregroundColor: fg = "", postViewMode } = await api("GET", `/v0/croptop/sites/${siteId}/settings`)); } catch (e) {}
+    if (siteId && !location.hash.startsWith("#/site/" + siteId)) return;
     $("#app").style.setProperty("--paper", bg || "");
     $("#app").style.setProperty("--ink", fg || "");
+    return postViewMode;
   };
   const route = async () => {
     const [path, query = ""] = location.hash.replace(/^#\/?/, "").split("?");
     const parts = path.split("/").filter(Boolean);
     const q = new URLSearchParams(query);
     renderRail();
-    paint(parts[0] === "site" && parts[1]);
+    gridObserver?.disconnect();
+    window.onmessage = null;
+    const viewMode = paint(parts[0] === "site" && parts[1]);
     try {
       if (!parts.length) return views.home();
       if (parts[0] === "new") return views.new();
@@ -1072,11 +1167,14 @@
         if (parts[2] === "post" && parts[3]) return views.post(parts[1], parts[3], q);
         if (parts[2] === "settings") return views.settings(parts[1]);
         if (parts[2] === "template") return views.template(parts[1]);
-        return views.site(parts[1], q);
+        return views.site(parts[1], q, viewMode);
       }
       return views.home();
     } catch (err) { toast(err.message, true); }
   };
-  window.addEventListener("hashchange", route);
+  window.addEventListener("hashchange", () => {
+    menu.setAttribute("aria-expanded", "false");
+    route();
+  });
   (async () => { await loadStatus(); await loadSites(); route(); setInterval(loadStatus, 15000); })();
 })();

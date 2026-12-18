@@ -261,7 +261,8 @@ test('Search keeps the console in place, scopes local results and cancels stale 
     await page.goto('http://localhost/#/follow/invalid');
     await page.waitForFunction(() => document.querySelector('[name=name]')?.value === '');
     await page.goto('http://localhost/');
-    await page.locator('#sites a').first().waitFor();
+    await page.locator("#menu").click();
+    await page.locator('#sites .site-row').first().waitFor();
     await page.keyboard.press('Control+f');
     const field = page.getByRole('textbox', {name: 'Search posts'});
     const scope = page.getByRole('combobox', {name: 'Search scope'});
@@ -315,5 +316,65 @@ test('Search keeps the console in place, scopes local results and cancels stale 
     await ask.click();
     await page.getByText(/Search unavailable.*Try again/).waitFor();
     assert.equal(requests.at(-1).ask, undefined);
+  } finally { await browser.close(); }
+});
+
+test('Site console preserves image proportions, layout choice and filtered editing across widths', async () => {
+  const browser = await chromium.launch({headless: true});
+  try {
+    const page = await browser.newPage({viewport: {width: 1400, height: 850}});
+    page.setDefaultTimeout(5000);
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    const site = {id, name: 'Gallery', ipns: 'mine', tags: {art: 'Art'}};
+    const posts = Array.from({length: 6}, (_, i) => ({
+      id: String(i), title: 'Post ' + i, created: 1000, tags: i ? {} : site.tags,
+      attachments: ['other.png', 'wide.png'], heroImage: 'wide.png', heroImageWidth: 400, heroImageHeight: 100,
+    }));
+    const data = {
+      '/v0/croptop/status': {version: 'test', ipfs: {running: true, peers: 1}},
+      '/v0/croptop/following': [],
+      '/v0/planets/my': [site],
+      [`/v0/planets/my/${id}/articles`]: posts,
+      [`/v0/croptop/sites/${id}/settings`]: {postViewMode: 'single'},
+    };
+    await page.route('**/*', route => {
+      const {pathname} = new URL(route.request().url());
+      if (['/', '/app.js', '/style.css'].includes(pathname))
+        return route.fulfill({path: root + 'web' + (pathname === '/' ? '/index.html' : pathname)});
+      if (pathname.endsWith('/wide.png')) return route.fulfill({contentType: 'image/svg+xml',
+        body: '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="100"/>'});
+      return data[pathname] ? route.fulfill({json: data[pathname]}) : route.abort();
+    });
+    await page.goto('http://localhost/#/site/' + id);
+    const mode = name => page.getByRole('button', {name, exact: true});
+    const columns = n => page.waitForFunction(count => document.querySelector('.grid')?.childElementCount === count, n);
+    await columns(1);
+    assert.equal(await mode('Single').getAttribute('aria-pressed'), 'true');
+    await mode('Tiles').click();
+    await columns(3);
+    const image = page.locator('.tile img').first();
+    await image.evaluate(img => img.decode());
+    const {width, height} = await image.boundingBox();
+    assert.ok(Math.abs(width / height - 4) < .01);
+    await mode('More').click();
+    await columns(5);
+    await mode('List').click();
+    await columns(1);
+    await mode('Tiles').click();
+    await page.locator('.tag', {hasText: 'Art'}).click();
+    await page.locator('.tag.on', {hasText: 'Art'}).waitFor();
+    await columns(3);
+    assert.equal(await page.locator('.tile').getAttribute('href'), `#/site/${id}/post/0?tags=art`);
+    assert.equal(await page.getByRole('link', {name: 'New post'}).getAttribute('href'), `#/site/${id}/post/new?tags=art`);
+    await mode('Search posts').click();
+    assert.equal(await page.locator('#search select').inputValue(), 'site');
+    await page.keyboard.press('Escape');
+    await page.setViewportSize({width: 375, height: 730});
+    await columns(1);
+    assert.equal(await page.evaluate(() => document.body.scrollWidth), 375);
+    await mode('Sites').click();
+    await page.locator('#sites [aria-current=page]').waitFor();
+    assert.deepEqual(errors, []);
   } finally { await browser.close(); }
 });
