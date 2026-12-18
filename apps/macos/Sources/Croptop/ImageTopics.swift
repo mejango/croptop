@@ -6,7 +6,7 @@ struct TopicSuggestion: Identifiable {
     let name: String
     let evidence: String
 
-    static func infer(text: String, labels: [String], vocabulary: [String], identity: String) -> [Self] {
+    static func infer(text: String, labels: [String], vocabulary: [String], identity: String, edited: Bool = false) -> [Self] {
         let words = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         var topics = [Self]()
         var used = Set<String>()
@@ -26,7 +26,7 @@ struct TopicSuggestion: Identifiable {
             }
         }
         for label in labels where !["document", "printed page", "structure"].contains(label) {
-            suggest(label, "The image classifier suggested “\(label)”.")
+            suggest(label, edited ? "Saved image topic “\(label)”." : "The image classifier suggested “\(label)”.")
         }
         return topics
     }
@@ -44,8 +44,9 @@ extension ImageArchive {
         for record in records {
             try Task.checkCancellation()
             let key = record.item.id + "/" + record.digest
-            result[key] = TopicSuggestion.infer(text: record.text, labels: record.labels,
-                vocabulary: vocabulary[record.item.siteID ?? ""] ?? [], identity: key)
+            result[record.topicKey] = TopicSuggestion.infer(text: record.text, labels: record.labels,
+                vocabulary: vocabulary[record.item.siteID ?? ""] ?? [], identity: key,
+                edited: record.labels != record.automatic.labels)
         }
         return result
     }
@@ -65,11 +66,15 @@ extension ImageArchive {
         for record in candidates {
             if Task.isCancelled { return [] }
             let words = record.text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-            let suggestions = topics[record.item.id + "/" + record.digest] ?? []
+            let suggestions = topics[record.topicKey] ?? []
             if terms.allSatisfy({ words.localizedCaseInsensitiveContains($0) }) {
                 let pos = words.range(of: terms[0], options: .caseInsensitive)?.lowerBound ?? words.startIndex
                 let start = words.index(pos, offsetBy: -60, limitedBy: words.startIndex) ?? words.startIndex
                 direct.append(ImageMatch(record: record, kind: "Text in image", summary: String(words[start...].prefix(220))))
+            } else if let label = record.labels.first(where: { label in
+                terms.allSatisfy { label.localizedCaseInsensitiveContains($0) || words.localizedCaseInsensitiveContains($0) }
+            }) {
+                direct.append(ImageMatch(record: record, kind: "Image topic", summary: label))
             } else if let topic = suggestions.first(where: { suggestion in
                 terms.allSatisfy { suggestion.name.localizedCaseInsensitiveContains($0) || words.localizedCaseInsensitiveContains($0) }
             }) {

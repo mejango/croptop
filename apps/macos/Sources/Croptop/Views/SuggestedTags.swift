@@ -39,8 +39,6 @@ struct SuggestedTags: View {
         VStack(alignment: .leading, spacing: 12) {
             if !visible.isEmpty {
                 Text("Suggested tags").font(Theme.formLabel)
-                Text("Publishing makes image topics and recognized text searchable. Only tags you add appear in the tag list.")
-                    .font(Theme.formHelp).foregroundColor(Theme.muted)
                 ForEach(visible) { topic in
                     VStack(alignment: .leading, spacing: 4) {
                         Text(topic.evidence).font(Theme.formHelp).textSelection(.enabled)

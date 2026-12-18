@@ -1,10 +1,13 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -210,4 +213,87 @@ func TestQuestionScopeAndChangedSource(t *testing.T) {
 	}
 	ask("owned", 0)
 	ask("following", 1)
+}
+
+func TestImageSearchOverrides(t *testing.T) {
+	s, _ := feedTestServer(t)
+	mux := http.NewServeMux()
+	s.routesAPI(mux)
+	if err := s.Store.SaveSite(&store.Site{ID: "A", Name: "Mine"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Store.SavePost("A", &store.Post{ID: "B", Title: "Moon", Attachments: []string{"a.png"}}); err != nil {
+		t.Fatal(err)
+	}
+	dir := s.Store.PostDir("A", "B")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "a.png")
+	if err := os.WriteFile(file, []byte("one"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	const path = "/v0/planets/my/A/articles/B"
+	request := func(method, url, value string, code int) string {
+		t.Helper()
+		var body bytes.Buffer
+		m := multipart.NewWriter(&body)
+		if value != "" {
+			if err := m.WriteField("imageSearchOverrides", value); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := m.Close(); err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequest(method, url, &body)
+		r.Header.Set("Content-Type", m.FormDataContentType())
+		r.Header.Set(ConsoleHeader, "1")
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		if w.Code != code {
+			t.Fatalf("%s %d: %s", url, w.Code, w.Body)
+		}
+		var compact bytes.Buffer
+		if err := json.Compact(&compact, w.Body.Bytes()); err != nil {
+			t.Fatal(err)
+		}
+		return compact.String()
+	}
+	edit := `{"a.png":{"digest":"` + render.SearchImageDigest(file) + `","labels":["fruit"],"text":"orange"}}`
+	save := func(value string, code int) { request("POST", path+"?render=skip", value, code) }
+	save(edit, 200)
+	save("", 200)
+	for _, invalid := range []string{"null", strings.Replace(edit, "a.png", "b.png", 1), strings.Replace(edit, "orange", strings.Repeat("x", 65537), 1), strings.Replace(edit, `,"text":"orange"`, "", 1), strings.Replace(edit, "fruit", "", 1)} {
+		save(invalid, 400)
+	}
+	for _, url := range []string{path, "/v0/search?scope=owned&images=1"} {
+		if got := request("GET", url, "", 200); !strings.Contains(got, edit) {
+			t.Error(got)
+		}
+	}
+	for _, url := range []string{"/v0/planets/my/A/articles", "/v0/search?scope=owned&q=Moon"} {
+		if got := request("GET", url, "", 200); strings.Contains(got, "imageSearchOverrides") {
+			t.Error(got)
+		}
+	}
+	checkReset := func() {
+		t.Helper()
+		if got := request("GET", path, "", 200); strings.Contains(got, "imageSearchOverrides") {
+			t.Error(got)
+		}
+	}
+	save(strings.Replace(edit, `["fruit"]`, `[]`, 1), 200)
+	if got := request("GET", path, "", 200); !strings.Contains(got, `"labels":[]`) {
+		t.Error(got)
+	}
+	save("{}", 200)
+	checkReset()
+	save(edit, 200)
+	if err := os.WriteFile(file, []byte("two"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	save(edit, 400)
+	request("DELETE", path+"/attachments/a.png?render=skip", "", 200)
+	checkReset()
 }

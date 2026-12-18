@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/mejango/croptop/internal/render"
+	"github.com/mejango/croptop/internal/store"
 
 	"golang.org/x/net/html"
 )
@@ -295,11 +296,15 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 503, errors.New("some owned posts are unavailable"))
 			return
 		}
-		items := []feedItem{}
+		type imageItem struct {
+			feedItem
+			ImageSearchOverrides store.ImageSearchOverrides `json:"imageSearchOverrides,omitempty"`
+		}
+		items := []imageItem{}
 		for _, group := range sites {
 			for _, d := range group.docs {
 				if len(d.item.Attachments) > 0 {
-					items = append(items, d.item)
+					items = append(items, imageItem{d.item, d.item.imageEdits})
 				}
 			}
 		}

@@ -3,7 +3,7 @@ import base64, hashlib
 root=Path(__file__).parent
 css=(root/'download.css').read_text();js=(root/'download.js').read_text()
 release='https://github.com/mejango/croptop/releases/'
-linux_version='0.13.41'
+linux_version='0.13.42'
 photos={'mac':'audio','linux':'film','windows':'art'}
 cards=''
 for os,title,note,href in [('mac','Mac','Apple Silicon + Intel',release+'latest/download/Croptop.dmg'),('linux','Linux','Ubuntu / Debian',release+f'download/v{linux_version}/croptop_{linux_version}_linux_amd64.deb'),('windows','Windows','',release+'latest/download/croptop-setup-amd64.exe')]:

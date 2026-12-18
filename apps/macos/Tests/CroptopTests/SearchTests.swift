@@ -1,7 +1,26 @@
+import SwiftUI
 import XCTest
 @testable import Croptop
 
 final class SearchTests: XCTestCase {
+    @MainActor
+    func testPageSearchKeepsToolbarHeight() {
+        _ = NSApplication.shared
+        let search = PageSearch()
+        let images = ImageSearch()
+        func height() -> CGFloat {
+            NSHostingView(rootView: PageSearchControls(search: search, scope: .site("site"), images: images)).fittingSize.height
+        }
+        let collapsed = height()
+        XCTAssertGreaterThan(collapsed, 0)
+        search.open()
+        XCTAssertEqual(height(), collapsed)
+        search.asking = true
+        XCTAssertEqual(height(), collapsed)
+        search.close()
+        XCTAssertEqual(height(), collapsed)
+    }
+
     func testScopeTracksCurrentScreen() {
         XCTAssertEqual(SearchScope(screen: .feed), .following)
         XCTAssertEqual(SearchScope(screen: .ownedFeed), .owned)

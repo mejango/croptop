@@ -72,11 +72,17 @@ final class ImageSearch: ObservableObject {
         revision += 1
     }
 
-    func suggestions(site: String, post: String) async -> [TopicSuggestion] {
+    func indexedImages(site: String, post: String, filename: String? = nil) async -> [ImageRecord] {
         guard local else { return [] }
-        let selected = await archive.current(records.filter { $0.item.siteID == site && $0.item.postID == post })
+        return await archive.current(records.filter {
+            $0.item.siteID == site && $0.item.postID == post && (filename == nil || $0.filename == filename)
+        })
+    }
+
+    func suggestions(site: String, post: String) async -> [TopicSuggestion] {
+        let selected = await indexedImages(site: site, post: post)
         var seen = Set<String>()
-        return selected.flatMap { topics[$0.item.id + "/" + $0.digest] ?? [] }
+        return selected.flatMap { topics[$0.topicKey] ?? [] }
             .filter { seen.insert($0.name.lowercased()).inserted }
     }
 

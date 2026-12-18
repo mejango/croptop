@@ -7,10 +7,17 @@ import NaturalLanguage
 struct ImageRecord {
     let item: FeedItem
     let filename: String
-    let text: String
-    let labels: [String]
-    let digest: String
+    let automatic: ImageSearchOverride
     fileprivate let stamp: ImageStamp
+
+    var digest: String { automatic.digest }
+    var topicKey: String { item.id + "/" + digest + "/" + filename }
+    private var effective: ImageSearchOverride {
+        guard let edit = item.imageSearchOverrides?[filename], edit.digest == digest else { return automatic }
+        return edit
+    }
+    var text: String { effective.text }
+    var labels: [String] { effective.labels }
 }
 
 private struct ImageAnalysis: Codable {
@@ -156,7 +163,7 @@ actor ImageArchive {
         defer { try? file.close() }
         guard let stamp = ImageStamp(file) else { return nil }
         if let known = recent[stamp] {
-            return ImageRecord(item: item, filename: name, text: known.text, labels: known.labels, digest: known.digest, stamp: stamp)
+            return ImageRecord(item: item, filename: name, automatic: known.automatic, stamp: stamp)
         }
         guard let data = try? file.read(upToCount: Int(stamp.size)),
               data.count == stamp.size, stamp == ImageStamp(file) else { return nil }
@@ -175,7 +182,8 @@ actor ImageArchive {
             analysis = recognized
             try JSONEncoder().encode(analysis).write(to: target, options: .atomic)
         }
-        return ImageRecord(item: item, filename: name, text: analysis.text, labels: analysis.labels, digest: digest, stamp: stamp)
+        return ImageRecord(item: item, filename: name, automatic: ImageSearchOverride(
+            digest: digest, labels: analysis.labels, text: analysis.text), stamp: stamp)
     }
 
     private func recognize(_ data: Data) -> ImageAnalysis? {

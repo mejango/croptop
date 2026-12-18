@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/mejango/croptop/internal/store"
 )
 
 func TestImagePublication(t *testing.T) {
@@ -33,7 +35,7 @@ func TestImagePublication(t *testing.T) {
 	photo := filepath.Join(dir, "photo.png")
 	write(photo, "example")
 	write(filepath.Join(r.ImageCache, fmt.Sprintf("vision2-%x", sha256.Sum256([]byte("example")))), `{"labels":["sunflower"],"text":"garden sign","other":"hidden-value"}`)
-	check := func(match bool) {
+	check := func(match bool, corrected bool) {
 		t.Helper()
 		if err := r.Render(t.Context(), fixtureID); err != nil {
 			t.Fatal(err)
@@ -42,19 +44,40 @@ func TestImagePublication(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for token, want := range map[string]bool{"imageTopics": match, "sunflower": match, "imageText": match, "garden sign": match, "hidden-value": false, "unrelated": false} {
+		for token, want := range map[string]bool{
+			"imageTopics": match || corrected, "imageText": match || corrected,
+			"sunflower": match, "garden sign": match, "amended": corrected, "orange": corrected,
+			"hidden-value": false, "unrelated": false, "imageSearchOverrides": false,
+		} {
 			if bytes.Contains(data, []byte(token)) != want {
 				t.Errorf("expected %q present = %t", token, want)
 			}
 		}
 	}
 	write(filepath.Join(r.ImageCache, fmt.Sprintf("vision2-%x", sha256.Sum256([]byte("other")))), `{"labels":["unrelated"],"text":"unrelated"}`)
-	check(true)
+	check(true, false)
+	digest := SearchImageDigest(photo)
+	setEdit := func(text string, labels []string) {
+		t.Helper()
+		p.ImageSearchOverrides = store.ImageSearchOverrides{"photo.png": {Digest: digest, Text: text, Labels: labels}}
+		if err := s.SavePost(fixtureID, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setEdit("", []string{})
+	check(false, false)
+	setEdit("amended", []string{"orange"})
+	check(false, true)
 	write(photo, "replacement")
-	check(false)
+	check(false, false)
 	write(photo, "example")
 	r.ImageCache = ""
-	check(false)
+	check(false, true)
+	p.ImageSearchOverrides = nil
+	if err := s.SavePost(fixtureID, p); err != nil {
+		t.Fatal(err)
+	}
+	check(false, false)
 }
 
 func TestImagePublicationAttribution(t *testing.T) {
@@ -81,7 +104,7 @@ func TestImagePublicationAttribution(t *testing.T) {
 		{[]string{"cover.png", "detail.jpg"}, 2},
 	} {
 		p := PublicPost{Attachments: tc.files, HeroImageFilename: &hero}
-		imageCache(cache).add(&p, dir, dir)
+		imageCache(cache).add(&p, nil, dir, dir)
 		if len(p.ImageMatches) != tc.expected {
 			t.Fatalf("%v: %+v", tc.files, p.ImageMatches)
 		}

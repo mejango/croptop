@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -98,6 +99,9 @@ func (s *Server) routesAPI(mux *http.ServeMux) {
 		if posts == nil {
 			posts = []*store.Post{}
 		}
+		for _, post := range posts {
+			post.ImageSearchOverrides = nil
+		}
 		writeJSON(w, 200, posts)
 	})
 	handleConsole(mux, "POST /v0/planets/my/{id}/articles", s.createPost)
@@ -159,6 +163,7 @@ func (s *Server) routesAPI(mux *http.ServeMux) {
 		}
 		post.Attachments = kept
 		delete(post.CIDs, name)
+		delete(post.ImageSearchOverrides, name)
 		os.Remove(filepath.Join(s.Store.PostDir(site.ID, post.ID), name))
 		os.Remove(filepath.Join(s.Store.PublicDir(site.ID), post.ID, name))
 		s.savePostAndRender(w, r, site.ID, post)
@@ -458,6 +463,14 @@ func (s *Server) modifyPost(w http.ResponseWriter, r *http.Request) {
 		}
 		post.Created = store.FromTime(t)
 	}
+	if v, ok := formValue(r, "imageSearchOverrides"); ok {
+		edits, err := parseImageSearchOverrides(v, post.Attachments, s.Store.PostDir(site.ID, post.ID))
+		if err != nil {
+			writeErr(w, 400, err)
+			return
+		}
+		post.ImageSearchOverrides = edits
+	}
 	mode := r.URL.Query().Get("attachmentMode")
 	if mode == "" {
 		mode = "keep"
@@ -476,6 +489,40 @@ func (s *Server) modifyPost(w http.ResponseWriter, r *http.Request) {
 		delete(post.CIDs, "_cover.png")
 	}
 	s.savePostAndRender(w, r, site.ID, post)
+}
+
+func parseImageSearchOverrides(raw string, attachments []string, dir string) (store.ImageSearchOverrides, error) {
+	var input map[string]struct {
+		Digest string
+		Labels []string
+		Text   *string
+	}
+	if json.Unmarshal([]byte(raw), &input) != nil || input == nil {
+		return nil, errors.New("invalid image search edits")
+	}
+	edits := make(store.ImageSearchOverrides, len(input))
+	for name, edit := range input {
+		if !render.IsSearchImage(name) || !slices.Contains(attachments, name) || edit.Digest == "" || edit.Digest != render.SearchImageDigest(filepath.Join(dir, name)) {
+			return nil, errors.New("image changed or missing. Reopen the post before editing image search")
+		}
+		if edit.Labels == nil || edit.Text == nil {
+			return nil, errors.New("invalid image search topics or text")
+		}
+		if len(edit.Labels) > render.MaxImageTopics {
+			return nil, fmt.Errorf("use at most %d topics per image", render.MaxImageTopics)
+		}
+		const maxTextBytes = 64 << 10
+		if len(*edit.Text) > maxTextBytes {
+			return nil, fmt.Errorf("shorten the image text to %d bytes or fewer", maxTextBytes)
+		}
+		for _, label := range edit.Labels {
+			if strings.TrimSpace(label) == "" || len(label) > render.MaxImageTopicBytes {
+				return nil, fmt.Errorf("each image topic must contain text and fit in %d bytes", render.MaxImageTopicBytes)
+			}
+		}
+		edits[name] = store.ImageSearchOverride{Digest: edit.Digest, Labels: edit.Labels, Text: *edit.Text}
+	}
+	return edits, nil
 }
 
 func parseTags(s string) map[string]string {
@@ -507,6 +554,7 @@ func (s *Server) saveAttachments(siteID string, post *store.Post, form *multipar
 		os.RemoveAll(dir)
 		os.RemoveAll(filepath.Join(s.Store.PublicDir(siteID), post.ID))
 		post.Attachments = []string{}
+		post.ImageSearchOverrides = nil
 		post.CIDs = map[string]string{}
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -534,6 +582,7 @@ func (s *Server) saveAttachments(siteID string, post *store.Post, form *multipar
 		}
 		os.Remove(filepath.Join(s.Store.PublicDir(siteID), post.ID, name)) // force a fresh copy and CID
 		delete(post.CIDs, name)
+		delete(post.ImageSearchOverrides, name)
 		found := false
 		for _, a := range post.Attachments {
 			if a == name {

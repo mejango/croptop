@@ -13,6 +13,9 @@ import (
 	"github.com/mejango/croptop/internal/store"
 )
 
+const MaxImageTopics = 16
+const MaxImageTopicBytes = 128
+
 // ImageMatch attributes a subset of a post's public search fields to an attachment.
 type ImageMatch struct {
 	Filename string   `json:"filename"`
@@ -29,8 +32,37 @@ func IsSearchImage(name string) bool {
 // original attachment. Never export its OCR-derived editor suggestions.
 type imageCache string
 
-func (cache imageCache) add(post *PublicPost, src, pub string) {
-	if cache == "" {
+// SearchImageDigest only accepts regular files within the recognition limit.
+func SearchImageDigest(path string) string {
+	return searchImageDigest(path, path)
+}
+
+func searchImageDigest(source, path string) string {
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > 32<<20 {
+		return ""
+	}
+	if source != path {
+		original, err := os.Lstat(source)
+		if err != nil || !original.Mode().IsRegular() || original.Size() != info.Size() {
+			return ""
+		}
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	h := sha256.New()
+	n, err := io.Copy(h, io.LimitReader(f, info.Size()+1))
+	if err != nil || n != info.Size() {
+		return ""
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func (cache imageCache) add(post *PublicPost, edits store.ImageSearchOverrides, src, pub string) {
+	if cache == "" && len(edits) == 0 {
 		return
 	}
 	var count int
@@ -39,41 +71,34 @@ func (cache imageCache) add(post *PublicPost, src, pub string) {
 			continue
 		}
 		count++
-		info, err := os.Lstat(filepath.Join(src, name))
-		if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > 32<<20 {
-			continue
-		}
 		// Hash the actual copy being published, even when an attachment was
 		// replaced under the same name or a saved CID is out of date.
-		file, err := os.Open(filepath.Join(pub, name))
-		if err != nil {
+		digest := searchImageDigest(filepath.Join(src, name), filepath.Join(pub, name))
+		if digest == "" {
 			continue
 		}
-		h := sha256.New()
-		n, err := io.Copy(h, io.LimitReader(file, info.Size()+1))
-		file.Close()
-		if err != nil || n != info.Size() {
-			continue
-		}
-		path := filepath.Join(string(cache), "vision2-"+hex.EncodeToString(h.Sum(nil)))
-		stamp, err := os.Lstat(path)
-		if err != nil || !stamp.Mode().IsRegular() || stamp.Size() > 1<<20 {
-			continue
-		}
-		data, err := os.ReadFile(path)
-		var record struct {
-			Labels []string
-			Text   string
-		}
-		if err != nil || json.Unmarshal(data, &record) != nil {
-			continue
+		record, ok := edits[name]
+		if !ok || record.Digest != digest {
+			if cache == "" {
+				continue
+			}
+			path := filepath.Join(string(cache), "vision2-"+digest)
+			stamp, err := os.Lstat(path)
+			if err != nil || !stamp.Mode().IsRegular() || stamp.Size() > 1<<20 {
+				continue
+			}
+			data, err := os.ReadFile(path)
+			record = store.ImageSearchOverride{}
+			if err != nil || json.Unmarshal(data, &record) != nil {
+				continue
+			}
 		}
 		firstLabel, firstByte := len(post.ImageTopics), len(post.ImageText)
 		for _, label := range record.Labels {
-			if len(post.ImageTopics) >= 16 {
+			if len(post.ImageTopics) >= MaxImageTopics {
 				break
 			}
-			if label != "" && len(label) <= 128 && !slices.Contains(post.ImageTopics, label) {
+			if label != "" && len(label) <= MaxImageTopicBytes && !slices.Contains(post.ImageTopics, label) {
 				post.ImageTopics = append(post.ImageTopics, label)
 			}
 		}

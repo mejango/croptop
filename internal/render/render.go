@@ -153,7 +153,7 @@ func (r *Renderer) Render(ctx context.Context, siteID string) error {
 		articles = append(articles, contextArticle(pp))
 		// Keep machine-generated matches in the feed, separate from authored content.
 		if r.Only == "" {
-			images.add(&pp, r.Store.PostDir(siteID, p.ID), filepath.Join(pub, p.ID))
+			images.add(&pp, p.ImageSearchOverrides, r.Store.PostDir(siteID, p.ID), filepath.Join(pub, p.ID))
 		} else if p.ID != r.Only {
 			parent := r.ParentImages[p.ID]
 			pp.ImageTopics, pp.ImageText, pp.ImageMatches = parent.ImageTopics, parent.ImageText, parent.ImageMatches

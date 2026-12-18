@@ -92,6 +92,27 @@ final class ImageArchiveTests: XCTestCase {
         let warm = try await restarted.scan([changed]) { _,_ in }
         XCTAssertEqual(warm.first?.item.title, changed.title)
         XCTAssertEqual(warm.first?.digest, records.first?.digest)
+        // An edit belongs to one attachment even if two images share cache bytes.
+        let correction = ImageSearchOverride(digest: records[0].digest, labels: ["mandarin"], text: "grove")
+        changed.imageSearchOverrides = ["photo.png": correction]
+        let edited = try await restarted.scan([changed]) { _,_ in }
+        XCTAssertEqual(edited[0].text, "grove")
+        XCTAssertEqual(edited[1].text, records[1].text)
+        XCTAssertEqual(edited[0].automatic, records[0].automatic)
+        let revised = try await restarted.classify(edited, vocabulary: [:])
+        XCTAssertEqual(revised[edited[0].topicKey]?.first?.name, "mandarin")
+        XCTAssertNotEqual(edited[0].topicKey, edited[1].topicKey)
+        for term in ["mandarin", "grove"] {
+            let hits = await restarted.matches(edited, topics: revised, query: PostQuery(scope: .site(site), text: term))
+            XCTAssertEqual(hits.first?.record.filename, "photo.png")
+        }
+        let prior = await restarted.matches(edited, topics: revised, query: PostQuery(scope: .site(site), text: "orchard"))
+        XCTAssertEqual(prior.map { $0.record.filename }, ["copy.png"])
+        changed.imageSearchOverrides = ["photo.png": ImageSearchOverride(digest: "stale", labels: [], text: "stale")]
+        let stale = try await restarted.scan([changed]) { _,_ in }
+        XCTAssertEqual(stale[0].text, records[0].text)
+        let reset = try await restarted.scan([source]) { _,_ in }
+        XCTAssertEqual(reset[0].labels, records[0].labels)
         try Data([1]).write(to: file, options: .atomic)
         let current = await restarted.current(records)
         XCTAssertEqual(current.map(\.filename), ["copy.png"])

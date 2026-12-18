@@ -158,6 +158,7 @@ final class PageSearch: ObservableObject {
 }
 
 struct PageSearchControls: View {
+    private let controlSize: CGFloat = 28
     @ObservedObject var search: PageSearch
     let scope: SearchScope
     @ObservedObject var images: ImageSearch
@@ -184,14 +185,14 @@ struct PageSearchControls: View {
                     .buttonStyle(.hover).font(Theme.body(14)).padding(.horizontal, 8)
                     .fixedSize().help(search.asking ? "Switch to search" : "Ask about the posts on this page")
                 }
-                .frame(height: 30)
+                .frame(height: controlSize)
                 .overlay(Rectangle().strokeBorder(focused ? palette.ink : Theme.rule, lineWidth: 1).allowsHitTesting(false))
             }
             Button {
                 if search.expanded { search.close() } else { search.open() }
             } label: {
                 Image(systemName: search.expanded ? "xmark" : "magnifyingglass")
-                    .font(.system(size: 14)).frame(width: 28, height: 28)
+                    .font(.system(size: 14)).frame(width: controlSize, height: controlSize)
                     .overlay(Rectangle().strokeBorder(Theme.rule))
                     .contentShape(Rectangle())
             }

@@ -12,6 +12,8 @@ struct EditorView: View {
     @State private var title = ""
     @State private var content = ""
     @State private var tags = ""
+    @State private var savedImageSearch: [String: ImageSearchOverride] = [:]
+    @State private var imageDrafts: [String: ImageSearchDraft] = [:]
     @State private var selectedHero = ""
     @State private var inNav = false
     @State private var pinned = false
@@ -107,6 +109,10 @@ struct EditorView: View {
                                 }
                                 ForEach(existing.filter { !removed.contains($0) }, id: \.self) { name in
                                     AttachmentRow(name: name, url: API.shared.siteFile(siteID, "\(postID ?? "")/\(name)"), isHero: hero == name, canHero: images.contains(name)) { selectedHero = name } remove: { removed.insert(name); if selectedHero == name { selectedHero = "" } }
+                                    if let postID, images.contains(name), model.imageSearch.local {
+                                        ImageSearchDetails(images: model.imageSearch, site: siteID, post: postID,
+                                                           name: name, edit: $imageDrafts[name])
+                                    }
                                 }
                                 ForEach(added, id: \.self) { u in
                                     AttachmentRow(name: u.lastPathComponent, url: u, isHero: hero == u.lastPathComponent, canHero: images.contains(u.lastPathComponent)) { selectedHero = u.lastPathComponent } remove: { added.removeAll { $0 == u }; if selectedHero == u.lastPathComponent { selectedHero = "" } }
@@ -132,7 +138,7 @@ struct EditorView: View {
                     }
                 }
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Tags").font(Theme.formLabel)
+                    Text("Post tags").font(Theme.formLabel)
                     TagSelector(tags: $tags, choices: model.tagChoices(for: siteID))
                     if let postID, !existing.isEmpty, removed.isEmpty {
                         SuggestedTags(images: model.imageSearch, site: siteID, post: postID, tags: $tags)
@@ -185,6 +191,8 @@ struct EditorView: View {
         guard let p = try? await API.shared.post(site: siteID, id: id) else { return }
         title = p.title; content = p.content; tags = p.tagList.joined(separator: ", ")
         selectedHero = p.heroImage ?? ""; inNav = p.isIncludedInNavigation ?? false; pinned = p.pinned != nil
+        savedImageSearch = p.imageSearchOverrides ?? [:]
+        imageDrafts = savedImageSearch.mapValues(ImageSearchDraft.init)
         existing = p.attachments
     }
 
@@ -216,6 +224,9 @@ struct EditorView: View {
                 f.field("title", title); f.field("content", content); f.field("tags", tags)
                 f.field("includeInNavigation", inNav ? "true" : "false"); f.field("pinned", pinned ? "true" : "false")
                 f.field("heroImage", hero)
+                if let field = try ImageSearchDraft.field(imageDrafts, original: savedImageSearch, removing: removed) {
+                    f.field("imageSearchOverrides", field)
+                }
                 for u in added { f.file("attachments", u) }
                 f.close()
                 for name in removed { if let id = postID { try? await API.shared.deleteAttachment(site: siteID, post: id, name: name, render: "skip") } }

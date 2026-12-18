@@ -6,6 +6,16 @@ import (
 	"strings"
 )
 
+// ImageSearchOverride is private to an attachment on one post. The underlying
+// recognition cache is shared by identical images and must remain unedited.
+type ImageSearchOverride struct {
+	Digest string   `json:"digest"`
+	Labels []string `json:"labels"`
+	Text   string   `json:"text"`
+}
+
+type ImageSearchOverrides map[string]ImageSearchOverride
+
 // Post mirrors Planet's MyArticleModel (My/<uuid>/Articles/<uuid>.json).
 type Post struct {
 	ID          string
@@ -39,10 +49,14 @@ type Post struct {
 	OriginalPostDate   *AppleTime
 	SubmissionTargets  []string
 
+	ImageSearchOverrides ImageSearchOverrides
+
 	Raw doc
 }
 
 type postJSON struct {
+	ImageSearchOverrides ImageSearchOverrides `json:"imageSearchOverrides"`
+
 	OriginalSiteName   string            `json:"originalSiteName,omitempty"`
 	OriginalSiteDomain string            `json:"originalSiteDomain,omitempty"`
 	OriginalPostID     string            `json:"originalPostID,omitempty"`
@@ -83,7 +97,8 @@ func (p *Post) UnmarshalJSON(b []byte) error {
 		return err
 	}
 	*p = Post{
-		ID: j.ID, Title: j.Title, Content: j.Content, Created: j.Created, ArticleType: j.ArticleType,
+		ImageSearchOverrides: j.ImageSearchOverrides,
+		ID:                   j.ID, Title: j.Title, Content: j.Content, Created: j.Created, ArticleType: j.ArticleType,
 		Link: j.Link, Attachments: j.Attachments, CIDs: j.CIDs, Tags: j.Tags, Slug: j.Slug,
 		Summary: j.Summary, ContentRendered: j.ContentRendered, HeroImage: j.HeroImage,
 		HeroImageWidth: j.HeroImageWidth, HeroImageHeight: j.HeroImageHeight, ExternalLink: j.ExternalLink,
@@ -113,6 +128,11 @@ func (p Post) MarshalJSON() ([]byte, error) {
 	d.put("created", p.Created)
 	d.put("articleType", p.ArticleType)
 	d.put("link", p.Link)
+	if len(p.ImageSearchOverrides) > 0 {
+		d.put("imageSearchOverrides", p.ImageSearchOverrides)
+	} else {
+		delete(d, "imageSearchOverrides")
+	}
 	d.putIfNotNil("attachments", p.Attachments)
 	d.putIfNotNil("cids", p.CIDs)
 	d.putIfNotNil("tags", p.Tags)

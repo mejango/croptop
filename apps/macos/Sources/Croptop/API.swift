@@ -43,6 +43,12 @@ struct Site: Codable, Identifiable, Hashable {
     }
 }
 
+struct ImageSearchOverride: Codable, Hashable {
+    let digest: String
+    var labels: [String]
+    var text: String
+}
+
 struct Post: Codable, Identifiable, Hashable {
     var id: String
     var title: String
@@ -52,6 +58,7 @@ struct Post: Codable, Identifiable, Hashable {
     var link: String
     var attachments: [String]
     var tags: [String: String]?
+    var imageSearchOverrides: [String: ImageSearchOverride]?
     var heroImage: String?
     var heroImageWidth: Double?
     var heroImageHeight: Double?
@@ -119,13 +126,14 @@ struct FeedItem: Codable, Identifiable, Hashable {
     var content: String?
     var attachments: [String]?
     var match: String?
+    var imageSearchOverrides: [String: ImageSearchOverride]?
     var snapshot: String?
 
     var id: String { (siteID.map { "owned:" + $0 } ?? "following:" + ipns) + "/" + postID }
     var date: Date { Date(timeIntervalSinceReferenceDate: created) }
 
     enum CodingKeys: String, CodingKey {
-        case ipns, site, title, summary, link, url, created, preview, pinned, hero, siteID, content, attachments, match, snapshot
+        case ipns, site, title, summary, link, url, created, preview, pinned, hero, siteID, content, attachments, match, imageSearchOverrides, snapshot
         case postID = "id"
     }
 }

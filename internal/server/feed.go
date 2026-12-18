@@ -17,6 +17,7 @@ import (
 )
 
 type feedItem struct {
+	imageEdits  store.ImageSearchOverrides
 	SiteID      string          `json:"siteID,omitempty"`
 	IPNS        string          `json:"ipns"`
 	Site        string          `json:"site"`
@@ -121,6 +122,7 @@ func (s *Server) walkFeed(source, ipns string, index *searchScan, visit func(fee
 				}
 				pub := render.NewPublicPost(site, post)
 				item := feedPost(pub)
+				item.imageEdits = post.ImageSearchOverrides
 				item.SiteID, item.IPNS, item.Site = site.ID, site.IPNS, site.Name
 				item.Link = "/" + site.ID + "/" + post.ID + "/"
 				item.URL = render.BrowserURL(site, post)

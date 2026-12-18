@@ -39,6 +39,16 @@ enum EditorTags {
         tags.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
     }
 
+    static func available(_ choices: [String: String], excluding selected: [String]) -> [String] {
+        choices.keys.filter { !selected.contains($0) }.sorted {
+            label($0, in: choices).localizedStandardCompare(label($1, in: choices)) == .orderedAscending
+        }
+    }
+
+    static func label(_ tag: String, in choices: [String: String]) -> String {
+        choices[tag].flatMap { $0.isEmpty ? nil : $0 } ?? tag
+    }
+
     static func adding(_ input: String, to tags: String) -> String {
         var values = list(tags)
         for tag in list(input) where !values.contains(tag) { values.append(tag) }
@@ -52,21 +62,27 @@ struct TagSelector: View {
     @State private var newTag = ""
 
     private var selected: [String] { EditorTags.list(tags) }
-    private var allTags: [String] { Array(Set(choices.keys).union(selected)).sorted { label($0).localizedStandardCompare(label($1)) == .orderedAscending } }
-    private func label(_ tag: String) -> String { choices[tag].flatMap { $0.isEmpty ? nil : $0 } ?? tag }
+    private func chips(_ values: [String], selected: Bool) -> some View {
+        ChipFlowLayout(spacing: 4) {
+            ForEach(values, id: \.self) { tag in
+                TagChip(title: EditorTags.label(tag, in: choices), selected: selected) { toggle(tag) }
+            }
+        }
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            ChipFlowLayout(spacing: 4) {
-                ForEach(allTags, id: \.self) { tag in
-                    TagChip(title: label(tag), selected: selected.contains(tag)) { toggle(tag) }
-                }
-            }
+        let available = EditorTags.available(choices, excluding: selected)
+        VStack(alignment: .leading, spacing: 8) {
+            if !selected.isEmpty { chips(selected, selected: true) }
             HStack(spacing: 8) {
                 TextField("Add a tag", text: $newTag).field().onSubmit(addTag)
                     .frame(maxWidth: 300)
                 Button("Add", action: addTag).buttonStyle(BorderedButton(kind: .quiet))
                     .disabled(newTag.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            if !available.isEmpty {
+                Text("Available").font(Theme.formText).padding(.top, 4)
+                chips(available, selected: false)
             }
         }
     }
