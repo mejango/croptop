@@ -22,6 +22,8 @@ struct FeedView: View {
     var scope: FeedScope = .following
     @AppStorage("sitePostViewMode") private var viewMode: SitePostViewMode = .tiles
     @FocusState private var focusedPost: String?
+    @StateObject private var search = PageSearch()
+    @State private var opening: FeedItem?
     @State private var items: [FeedItem] = []
     @State private var loading = true
     @State private var checking = false
@@ -81,6 +83,7 @@ struct FeedView: View {
                     }
                     HStack {
                         Spacer(minLength: 0)
+                        PageSearchControls(search: search, scope: SearchScope(screen: model.screen), images: model.imageSearch)
                         SitePostViewPicker(selection: $viewMode)
                     }.padding(.bottom, 20)
                     if let error {
@@ -95,12 +98,17 @@ struct FeedView: View {
                         .frame(maxWidth: 720, alignment: .leading)
                         .padding(.bottom, 16)
                     }
-                    if loading && items.isEmpty {
+                    if search.active {
+                        let shown = search.hits.filter(scope.contains)
+                        PageSearchStatus(search: search, visible: shown).padding(.bottom, 12)
+                        postContent(shown, width: max(1, geometry.size.width - 2 * Theme.content))
+                            .id(viewMode)
+                    } else if loading && items.isEmpty {
                         LoadingTicker().padding(.vertical, 12)
                     } else if items.isEmpty {
                         if error == nil { emptyState }
                     } else {
-                        postContent(width: max(1, geometry.size.width - 2 * Theme.content))
+                        postContent(items, width: max(1, geometry.size.width - 2 * Theme.content))
                             .id(viewMode)
                         if canLoadMore {
                             Button {
@@ -123,6 +131,24 @@ struct FeedView: View {
         }
         .id(scope)
         .sheet(item: $selected) { item in FeedPostReader(item: item).environmentObject(model) }
+        .task(id: opening) {
+            guard let opening else { return }
+            do {
+                var post = try await API.shared.searchPost(opening)
+                guard !Task.isCancelled else { return }
+                guard scope.contains(post), post.id == opening.id else {
+                    throw APIError(message: "The selected post has changed. Try searching again.", status: nil)
+                }
+                if let image = opening.matchedImage, post.attachments?.contains(image) == true {
+                    post.match = opening.match
+                    post.hero = image
+                }
+                selected = post
+            } catch {
+                if !Task.isCancelled { model.show(error) }
+            }
+            if !Task.isCancelled { self.opening = nil }
+        }
         .task(id: scope) {
             items = []; selected = nil; nextOffset = 0; canLoadMore = false; mediaVersions = [:]
             await load()
@@ -135,7 +161,7 @@ struct FeedView: View {
         }
     }
 
-    @ViewBuilder private func postContent(width: CGFloat) -> some View {
+    @ViewBuilder private func postContent(_ items: [FeedItem], width: CGFloat) -> some View {
         if viewMode == .list {
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(items) { item in postButton(item) }
@@ -170,12 +196,21 @@ struct FeedView: View {
     }
 
     private func postButton(_ item: FeedItem) -> some View {
-        Button { selected = item } label: {
-            if viewMode == .list {
-                FeedPostRow(item: item, revision: imageRevision(for: item))
-            } else {
-                FeedPostTile(item: item, square: viewMode == .more,
-                             focused: focusedPost == item.id, revision: imageRevision(for: item))
+        Button {
+            if search.active { opening = item }
+            else { selected = item }
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                if viewMode == .list {
+                    FeedPostRow(item: item, revision: imageRevision(for: item))
+                } else {
+                    FeedPostTile(item: item, square: viewMode == .more,
+                                 focused: focusedPost == item.id, revision: imageRevision(for: item))
+                }
+                if search.active && search.asking && viewMode != .list {
+                    Text(item.summary).font(Theme.body(14)).multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
         .buttonStyle(.plain)
@@ -230,6 +265,7 @@ struct FeedView: View {
             nextOffset = offset + loaded.count
             canLoadMore = loaded.count == 60
             if requestedScope == .following { model.feed = items }
+            if !append && search.active { search.reload() }
             if let first = checkErrors.first {
                 error = "Couldn’t check \(checkErrors.count == 1 ? "one site" : "some sites"). Showing saved posts. " + first
             }

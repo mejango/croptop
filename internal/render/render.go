@@ -156,7 +156,7 @@ func (r *Renderer) Render(ctx context.Context, siteID string) error {
 			images.add(&pp, r.Store.PostDir(siteID, p.ID), filepath.Join(pub, p.ID))
 		} else if p.ID != r.Only {
 			parent := r.ParentImages[p.ID]
-			pp.ImageTopics, pp.ImageText = parent.ImageTopics, parent.ImageText
+			pp.ImageTopics, pp.ImageText, pp.ImageMatches = parent.ImageTopics, parent.ImageText, parent.ImageMatches
 		}
 		pubPosts = append(pubPosts, pp)
 	}

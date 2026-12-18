@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -27,6 +28,7 @@ type searchDocument struct {
 	item                   feedItem
 	body, tags             string
 	imageText, imageTopics string
+	imageMatches           []render.ImageMatch
 }
 type searchSite struct {
 	stamp os.FileInfo
@@ -72,6 +74,7 @@ func (idx *searchScan) add(item feedItem, post *render.PublicPost) {
 	sort.Strings(names)
 	doc := searchDocument{item: item, body: readerText(item.Content), tags: strings.Join(names, " ")}
 	// Keep publisher-supplied recognition separate from quotable passages.
+	doc.imageMatches = post.ImageMatches
 	doc.imageText = strings.Join(strings.Fields(post.ImageText), " ")
 	doc.imageTopics = strings.Join(post.ImageTopics, ", ")
 	doc.item.Content = ""
@@ -161,6 +164,29 @@ func excerpt(text, term string) string {
 	return out
 }
 
+// A legacy feed may have only the aggregate fields. Prefer its cover when
+// it is an actual image attachment, then the first usable image.
+func (d searchDocument) matchedImage(term string, topic bool) string {
+	for _, m := range d.imageMatches {
+		value := m.Text
+		if topic {
+			value = strings.Join(m.Topics, ", ")
+		}
+		if strings.Contains(strings.ToLower(value), term) && render.IsSearchImage(m.Filename) && slices.Contains(d.item.Attachments, m.Filename) {
+			return m.Filename
+		}
+	}
+	if render.IsSearchImage(d.item.Hero) && slices.Contains(d.item.Attachments, d.item.Hero) {
+		return d.item.Hero
+	}
+	for _, name := range d.item.Attachments {
+		if render.IsSearchImage(name) {
+			return name
+		}
+	}
+	return ""
+}
+
 func (d searchDocument) find(terms []string) (searchHit, bool) {
 	hit := searchHit{feedItem: d.item}
 	fields := []struct {
@@ -175,12 +201,13 @@ func (d searchDocument) find(terms []string) (searchHit, bool) {
 			continue
 		}
 		lower := strings.ToLower(f.text)
-		n, first := 0, ""
+		n, overlap, first := 0, 0, ""
 		for i, t := range terms {
-			if f.weight <= 0 && found[i] {
-				continue
-			}
 			if strings.Contains(lower, t) {
+				if f.weight <= 0 && found[i] {
+					overlap++
+					continue
+				}
 				found[i] = true
 				n++
 				if first == "" {
@@ -192,8 +219,15 @@ func (d searchDocument) find(terms []string) (searchHit, bool) {
 		// rank below every hit fully supported by authored fields.
 		if f.weight > 0 {
 			hit.score += n * f.weight
+		} else if hit.score > 0 && overlap == len(terms) && overlap > 0 {
+			// Keep the authored match's rank, but show the matching attachment.
+			if name := d.matchedImage(terms[0], f.weight == 0); name != "" {
+				hit.Hero, hit.Preview = name, false
+				break
+			}
 		} else if n > 0 {
 			hit.score = f.weight
+			hit.Hero = d.matchedImage(first, f.weight == 0)
 			best = 0
 		}
 		if n > best || (n == best && n > 0 && f.name == "Post") {

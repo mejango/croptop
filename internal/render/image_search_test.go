@@ -56,3 +56,40 @@ func TestImagePublication(t *testing.T) {
 	r.ImageCache = ""
 	check(false)
 }
+
+func TestImagePublicationAttribution(t *testing.T) {
+	dir, cache := t.TempDir(), t.TempDir()
+	for name, metadata := range map[string]string{
+		"cover.png":  `{"labels":["river"],"text":"first"}`,
+		"detail.jpg": `{"labels":["river","bridge"],"text":"second"}`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(name), 0600); err != nil {
+			t.Fatal(err)
+		}
+		key := fmt.Sprintf("vision2-%x", sha256.Sum256([]byte(name)))
+		if err := os.WriteFile(filepath.Join(cache, key), []byte(metadata), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hero := "cover.png"
+	for _, tc := range []struct {
+		files    []string
+		expected int
+	}{
+		{[]string{"cover.png"}, 0},
+		{[]string{"detail.jpg"}, 1},
+		{[]string{"cover.png", "detail.jpg"}, 2},
+	} {
+		p := PublicPost{Attachments: tc.files, HeroImageFilename: &hero}
+		imageCache(cache).add(&p, dir, dir)
+		if len(p.ImageMatches) != tc.expected {
+			t.Fatalf("%v: %+v", tc.files, p.ImageMatches)
+		}
+		if tc.expected > 0 {
+			m := p.ImageMatches[tc.expected-1]
+			if m.Filename != "detail.jpg" || m.Text != "second" || m.Topics[len(m.Topics)-1] != "bridge" {
+				t.Fatalf("%v: %+v", tc.files, m)
+			}
+		}
+	}
+}

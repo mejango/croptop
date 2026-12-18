@@ -12,7 +12,7 @@ final class ImageSearch: ObservableObject {
     private var topics: [String: [TopicSuggestion]] = [:]
     private var records: [ImageRecord] = []
     private var completed = false
-    var local: Bool { API.shared.base.host == "127.0.0.1" || API.shared.base.host == "localhost" }
+    var local: Bool { API.shared.isLocal }
 
     private func stop() {
         generation += 1
@@ -78,21 +78,6 @@ final class ImageSearch: ObservableObject {
         var seen = Set<String>()
         return selected.flatMap { topics[$0.item.id + "/" + $0.digest] ?? [] }
             .filter { seen.insert($0.name.lowercased()).inserted }
-    }
-
-    func popular(_ scope: SearchScope) -> [String] {
-        guard local, scope.includesOwned else { return [] }
-        var groups: [String: Set<String>] = [:]
-        for record in records {
-            if case .site(let id) = scope, id != record.item.siteID { continue }
-            for suggestion in topics[record.item.id + "/" + record.digest] ?? [] {
-                groups[suggestion.name, default: []].insert(record.item.id)
-            }
-        }
-        return groups.keys.sorted {
-            let a = groups[$0]!.count, b = groups[$1]!.count
-            return a == b ? $0 < $1 : a > b
-        }.prefix(12).map { $0 }
     }
 
     func results(_ query: PostQuery) async -> [FeedItem] {

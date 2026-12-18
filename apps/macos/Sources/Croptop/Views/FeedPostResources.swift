@@ -1,10 +1,18 @@
 import Foundation
 
+extension FeedItem {
+    var matchedImage: String? {
+        guard let match, ["Text in image", "Related image", "Suggested topic", "Image topic"].contains(match),
+              let hero, attachments?.contains(hero) == true, mediaKind(hero) == "image" else { return nil }
+        return hero
+    }
+}
+
 /// Feed metadata can originate on another site. Resource requests must stay inside
 /// that post's public tree, independently of URLs supplied by its author.
 enum FeedPostResources {
     static func widgetSource(for item: FeedItem, baseURL: URL) -> WidgetPreviewSource? {
-        guard item.preview, let scope = scope(for: item),
+        guard item.preview, item.matchedImage == nil, let scope = scope(for: item),
               let index = resourceURL("index.html", path: scope.site, baseURL: baseURL) else { return nil }
         return WidgetPreviewSource(siteRoot: index.deletingLastPathComponent(), postID: item.postID)
     }

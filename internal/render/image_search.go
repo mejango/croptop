@@ -13,6 +13,18 @@ import (
 	"github.com/mejango/croptop/internal/store"
 )
 
+// ImageMatch attributes a subset of a post's public search fields to an attachment.
+type ImageMatch struct {
+	Filename string   `json:"filename"`
+	Topics   []string `json:"topics,omitempty"`
+	Text     string   `json:"text,omitempty"`
+}
+
+func IsSearchImage(name string) bool {
+	ext := strings.ToLower(filepath.Ext(name))
+	return filepath.IsLocal(name) && !strings.ContainsAny(name, "/\\\x00") && (store.IsImage(name) || ext == ".heic" || ext == ".avif")
+}
+
 // ImageArchive.swift writes vision2 records keyed by the SHA-256 of the
 // original attachment. Never export its OCR-derived editor suggestions.
 type imageCache string
@@ -21,11 +33,12 @@ func (cache imageCache) add(post *PublicPost, src, pub string) {
 	if cache == "" {
 		return
 	}
+	var count int
 	for _, name := range post.Attachments {
-		ext := strings.ToLower(filepath.Ext(name))
-		if !filepath.IsLocal(name) || filepath.Base(name) != name || (!store.IsImage(name) && ext != ".heic" && ext != ".avif") {
+		if !IsSearchImage(name) {
 			continue
 		}
+		count++
 		info, err := os.Lstat(filepath.Join(src, name))
 		if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > 32<<20 {
 			continue
@@ -55,6 +68,7 @@ func (cache imageCache) add(post *PublicPost, src, pub string) {
 		if err != nil || json.Unmarshal(data, &record) != nil {
 			continue
 		}
+		firstLabel, firstByte := len(post.ImageTopics), len(post.ImageText)
 		for _, label := range record.Labels {
 			if len(post.ImageTopics) >= 16 {
 				break
@@ -70,5 +84,12 @@ func (cache imageCache) add(post *PublicPost, src, pub string) {
 				post.ImageText = strings.ToValidUTF8(post.ImageText[:4096], "")
 			}
 		}
+		match := ImageMatch{Filename: name, Topics: post.ImageTopics[firstLabel:], Text: strings.TrimSpace(post.ImageText[firstByte:])}
+		if len(match.Topics) > 0 || match.Text != "" {
+			post.ImageMatches = append(post.ImageMatches, match)
+		}
+	}
+	if count == 1 && len(post.ImageMatches) == 1 && post.HeroImageFilename != nil && *post.HeroImageFilename == post.ImageMatches[0].Filename {
+		post.ImageMatches = nil
 	}
 }

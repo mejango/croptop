@@ -95,10 +95,18 @@ func TestLibrarySearch(t *testing.T) {
 	}
 	query("scope=owned&q=moon", 0)
 	saveFeedFollowing(t, s, f, "Other",
-		render.PublicPost{ID: "one", Content: "The moon shines"},
-		render.PublicPost{ID: "two", Title: "Pier", ImageTopics: []string{"moon", "water"}, Created: 1},
-		render.PublicPost{ID: "three", ImageText: "Moon\nFestival", Created: 2})
+		render.PublicPost{ID: "one", Content: "The moon shines", Attachments: []string{"front.jpg", "lunar.jpg"}, ImageText: "moon", ImageMatches: []render.ImageMatch{{Filename: "lunar.jpg", Text: "moon"}}},
+		render.PublicPost{ID: "two", Title: "Pier", Attachments: []string{"cover.png", "detail.jpg", "../bad.png", "bad.js"}, ImageMatches: []render.ImageMatch{
+			{Filename: "../bad.png", Topics: []string{"moon"}},
+			{Filename: "bad.js", Topics: []string{"moon"}},
+			{Filename: "absent.png", Topics: []string{"moon"}},
+			{Filename: "detail.jpg", Topics: []string{"moon"}},
+		}, ImageTopics: []string{"moon", "water"}, Created: 1},
+		render.PublicPost{ID: "three", Attachments: []string{"clip.mov", "sign.jpg"}, ImageText: "Moon\nFestival", Created: 2})
 	hits := query("scope=following&site=k51test&q=moon", 3).Items
+	if hits[0].Hero != "lunar.jpg" || hits[1].Hero != "detail.jpg" || hits[2].Hero != "sign.jpg" {
+		t.Fatal(hits)
+	}
 	if hits[0].Match != "Post" || hits[1].Match != "Image topic" || hits[2].Match != "Text in image" || hits[2].Summary != "Moon Festival" {
 		t.Fatal(hits)
 	}

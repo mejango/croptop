@@ -7,8 +7,6 @@ final class SearchTests: XCTestCase {
         XCTAssertEqual(SearchScope(screen: .ownedFeed), .owned)
         XCTAssertEqual(SearchScope(screen: .followingSite("ipns")), .followed("ipns"))
         XCTAssertEqual(SearchScope(screen: .site("id")), .site("id"))
-        XCTAssertFalse(SearchScope.canOpen(from: .editor(site: "a", post: nil)))
-        XCTAssertFalse(SearchScope.canOpen(from: .settings("a")))
     }
 
     func testQueryEncodesPhraseAndLiteralPlusWithoutChangingScope() throws {
@@ -54,5 +52,44 @@ final class SearchTests: XCTestCase {
                             link: "", url: "", created: 0, preview: false, pinned: false)
         item.snapshot = "abc"
         XCTAssertTrue(PostQuery.readerPath(item).hasSuffix("&snapshot=abc"))
+    }
+}
+
+extension SearchTests {
+    private func post(_ id: String, hero: String? = nil) -> FeedItem {
+        FeedItem(ipns: "peer", site: "Site", postID: id, title: id, summary: "", link: "", url: "",
+                 created: 0, preview: false, pinned: false, hero: hero, siteID: "site")
+    }
+
+    @MainActor
+    func testPageSearchPreservesRankAndUsesMatchingImageOnce() {
+        let results = PageSearch.combine([post("a"), post("b", hero: "first.jpg")],
+                                         [post("b", hero: "second.jpg"), post("c"), post("c")])
+        XCTAssertEqual(results.map(\.postID), ["a", "b", "c"])
+        XCTAssertEqual(results[1].hero, "second.jpg")
+    }
+
+    @MainActor
+    func testPageSearchFiltersBeyondFirstPageAndDropsStaleResults() async {
+        let search = PageSearch()
+        search.open()
+        search.text = "  orange  "
+        let scope = SearchScope.site("site")
+        await search.load(search.query(scope)) { request in
+            XCTAssertEqual(request.text, "orange")
+            XCTAssertEqual(request.scope, scope)
+            let items = request.offset == 0 ? [self.post("a"), self.post("b")] : [self.post("c")]
+            return SearchPage(items: items, total: 3, incomplete: false)
+        }
+        XCTAssertEqual(search.hits.map(\.postID), ["a", "b", "c"])
+        search.text = "new"
+        XCTAssertTrue(search.hits.isEmpty)
+        await search.load(search.query(scope)) { _ in
+            search.close()
+            return SearchPage(items: [self.post("late")], total: 1, incomplete: false)
+        }
+        XCTAssertFalse(search.active)
+        XCTAssertFalse(search.loading)
+        XCTAssertTrue(search.hits.isEmpty)
     }
 }

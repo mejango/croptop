@@ -5,6 +5,7 @@ import AppKit
 struct SiteView: View {
     @EnvironmentObject var model: AppModel
     var siteID: String
+    @StateObject private var search = PageSearch()
     @State private var tags: Set<String> = []
     @State private var viewMode: SitePostViewMode = .tiles
     @State private var savedViewMode: SitePostViewMode = .tiles
@@ -54,7 +55,6 @@ struct SiteView: View {
             .sorted { ($0.element.navigationWeight ?? 1, $0.offset) < ($1.element.navigationWeight ?? 1, $1.offset) }.map(\.element)
     }
     var allTags: [String] { Array(Set(posts.flatMap { $0.tagList })).sorted() }
-    var shown: [Post] { tags.isEmpty ? posts : posts.filter { tags.isSubset(of: Set($0.tagList)) } }
     var unpublished: Bool {
         guard let s = site else { return false }
         guard let last = s.lastPublished else { return true }
@@ -124,6 +124,7 @@ struct SiteView: View {
                     }
                 }.padding(2)
             }
+            PageSearchControls(search: search, scope: .site(siteID), images: model.imageSearch)
             SitePostViewPicker(selection: $viewMode)
                 .fixedSize()
                 .onChange(of: viewMode) { mode in
@@ -135,16 +136,23 @@ struct SiteView: View {
         }.padding(.bottom, 20)
     }
 
-    @ViewBuilder private func postButton(_ post: Post, aspectFloor: CGFloat? = nil) -> some View {
+    @ViewBuilder private func postButton(_ entry: SitePostEntry, aspectFloor: CGFloat? = nil) -> some View {
+        let post = entry.post
         Button {
             if let original = post.originalURL { NSWorkspace.shared.open(original) }
             else { model.screen = .editor(site: siteID, post: post.id) }
         } label: {
-            if viewMode == .list {
-                PostRow(siteID: siteID, post: post, widgetRevision: site?.lastPublished, authorFallback: site?.isCollaborative == true ? site?.name : nil)
-            } else {
-                PostTile(siteID: siteID, post: post, widgetRevision: site?.lastPublished, authorFallback: site?.isCollaborative == true ? site?.name : nil,
-                         square: viewMode == .more, minimumAspectRatio: aspectFloor, accent: highlight, focused: focusedPost == post.id)
+            VStack(alignment: .leading, spacing: 8) {
+                if viewMode == .list {
+                    PostRow(siteID: siteID, post: post, matchedImage: entry.matchedImage, widgetRevision: site?.lastPublished, authorFallback: site?.isCollaborative == true ? site?.name : nil)
+                } else {
+                    PostTile(siteID: siteID, post: post, matchedImage: entry.matchedImage, widgetRevision: site?.lastPublished, authorFallback: site?.isCollaborative == true ? site?.name : nil,
+                             square: viewMode == .more, minimumAspectRatio: aspectFloor, accent: highlight, focused: focusedPost == post.id)
+                }
+                if search.active && search.asking, let passage = entry.hit?.summary {
+                    Text(passage).font(Theme.body(14)).multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
         .buttonStyle(.plain)
@@ -170,6 +178,10 @@ struct SiteView: View {
     }
 
     @ViewBuilder private func postContent(width: CGFloat, height: CGFloat) -> some View {
+        let shown = SitePostEntry.filtered(posts, siteID: siteID, tags: tags, hits: search.active ? search.hits : nil)
+        if search.active {
+            PageSearchStatus(search: search, visible: shown.compactMap(\.hit)).padding(.bottom, 12)
+        }
         // Single crops tall media to about a window height.
         let singleAspectFloor = width / max(1, height * 0.85)
         if viewMode == .list {
@@ -185,18 +197,18 @@ struct SiteView: View {
         } else {
             let count = viewMode.columnCount(for: width)
             // The template assigns posts left to right, then stacks each column independently.
-            let columns = SitePostColumns.distribute(shown.map { SitePostEntry(post: $0) }, count: count)
+            let columns = SitePostColumns.distribute(shown, count: count)
             HStack(alignment: .top, spacing: viewMode.spacing) {
                 ForEach(columns.indices, id: \.self) { column in
                     LazyVStack(spacing: viewMode.spacing) {
                         ForEach(columns[column]) { entry in
-                            if let post = entry.post { postButton(post, aspectFloor: viewMode == .single ? singleAspectFloor : nil) }
+                            postButton(entry, aspectFloor: viewMode == .single ? singleAspectFloor : nil)
                         }
                     }.frame(maxWidth: .infinity)
                 }
             }
         }
-        if !tags.isEmpty && shown.isEmpty {
+        if !search.active && !tags.isEmpty && shown.isEmpty {
             EmptyState(text: "No posts match these tags.")
         }
     }
@@ -286,15 +298,32 @@ struct SiteView: View {
     }
 }
 
-private struct SitePostEntry: Identifiable {
-    let post: Post?
-    var id: String { post?.id ?? "new-post" }
+struct SitePostEntry: Identifiable {
+    let post: Post
+    let hit: FeedItem?
+    var id: String { post.id }
+
+    var matchedImage: String? {
+        guard let file = hit?.matchedImage, post.attachments.contains(file) else { return nil }
+        return file
+    }
+
+    static func filtered(_ posts: [Post], siteID: String, tags: Set<String>, hits: [FeedItem]?) -> [Self] {
+        let eligible = tags.isEmpty ? posts : posts.filter { tags.isSubset(of: Set($0.tagList)) }
+        guard let hits else { return eligible.map { Self(post: $0, hit: nil) } }
+        let byID = Dictionary(eligible.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return hits.compactMap { hit in
+            guard hit.siteID == siteID, let post = byID[hit.postID] else { return nil }
+            return Self(post: post, hit: hit)
+        }
+    }
 }
 
 // Owned posts and feed posts share the same media, caption, and row presentation.
 struct PostTile: View {
     var siteID: String
     var post: Post
+    var matchedImage: String? = nil
     var widgetRevision: Double? = nil
     var authorFallback: String? = nil
     var square = false
@@ -304,11 +333,11 @@ struct PostTile: View {
 
     var body: some View {
         PostMediaTile(
-            imageURL: post.tileImage.map { API.shared.siteFile(siteID, "\(post.id)/\($0)") },
+            imageURL: (matchedImage ?? post.tileImage).map { API.shared.siteFile(siteID, "\(post.id)/\($0)") },
             revision: max(post.modified ?? post.created, widgetRevision ?? 0),
-            widgetSource: WidgetPreviewSource.owned(siteID: siteID, post: post, baseURL: API.shared.base),
+            widgetSource: matchedImage != nil ? nil : WidgetPreviewSource.owned(siteID: siteID, post: post, baseURL: API.shared.base),
             fallbackText: post.content.isEmpty ? (post.title.isEmpty ? "Untitled" : post.title) : post.content,
-            knownAspectRatio: post.hasWidgetPreview ? 4 / 3 : post.hasTileAspectRatio ? CGFloat(post.tileAspectRatio) : nil,
+            knownAspectRatio: matchedImage != nil ? nil : post.hasWidgetPreview ? 4 / 3 : post.hasTileAspectRatio ? CGFloat(post.tileAspectRatio) : nil,
             pinned: post.pinned != nil, square: square, minimumAspectRatio: minimumAspectRatio, accent: accent, focused: focused
         ) {
             PostCaption(post: post, authorFallback: authorFallback)
@@ -439,14 +468,15 @@ struct PostMediaCaption: View {
 struct PostRow: View {
     var siteID: String
     var post: Post
+    var matchedImage: String? = nil
     var widgetRevision: Double? = nil
     var authorFallback: String? = nil
 
     var body: some View {
         PostMediaRow(
-            imageURL: post.tileImage.map { API.shared.siteFile(siteID, "\(post.id)/\($0)") },
+            imageURL: (matchedImage ?? post.tileImage).map { API.shared.siteFile(siteID, "\(post.id)/\($0)") },
             revision: max(post.modified ?? post.created, widgetRevision ?? 0),
-            widgetSource: WidgetPreviewSource.owned(siteID: siteID, post: post, baseURL: API.shared.base),
+            widgetSource: matchedImage != nil ? nil : WidgetPreviewSource.owned(siteID: siteID, post: post, baseURL: API.shared.base),
             fallbackSymbol: post.audioFilename == nil ? "doc.text" : "waveform",
             pinned: post.pinned != nil
         ) {

@@ -178,6 +178,7 @@ struct APIError: LocalizedError {
 final class API {
     static let shared = API()
     let base = URL(string: ProcessInfo.processInfo.environment["CROPTOP_CONSOLE"] ?? "http://127.0.0.1:8086")!
+    var isLocal: Bool { base.host == "127.0.0.1" || base.host == "localhost" }
     private let session: URLSession = {
         let c = URLSessionConfiguration.default
         c.timeoutIntervalForRequest = 30

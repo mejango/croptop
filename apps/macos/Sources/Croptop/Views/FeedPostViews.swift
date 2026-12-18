@@ -63,7 +63,8 @@ struct FeedPostRow: View {
                     onImage: false
                 )
                 if !item.summary.isEmpty {
-                    Text(item.summary).font(Theme.body(13)).foregroundColor(Theme.muted).lineLimit(2)
+                    Text(item.summary).font(Theme.body(13)).foregroundColor(Theme.muted)
+                        .lineLimit(item.match == "Source passage" ? nil : 2)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

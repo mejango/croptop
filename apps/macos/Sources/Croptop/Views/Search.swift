@@ -12,13 +12,6 @@ enum SearchScope: Hashable {
         }
     }
 
-    static func canOpen(from screen: Screen) -> Bool {
-        switch screen {
-        case .editor, .settings, .storageSettings: return false
-        default: return true
-        }
-    }
-
     var params: [URLQueryItem] {
         let scope: String
         switch self {
@@ -72,190 +65,186 @@ struct SearchPage: Decodable {
     var incomplete: Bool
 }
 
-struct SearchView: View {
-    @EnvironmentObject private var model: AppModel
-    @Environment(\.dismiss) private var dismiss
-    @FocusState private var focused: Bool
-    private let initial: SearchScope
-    @State private var asking = false
-    @State private var scope: SearchScope
-    @State private var text = ""
-    @State private var offset = 0
-    @State private var page = SearchPage(items: [], total: 0, incomplete: false)
-    @State private var loading = false
-    @State private var error: String?
-    @State private var opening: FeedItem?
-    @State private var selected: FeedItem?
-    @State private var retry = 0
+@MainActor
+final class PageSearch: ObservableObject {
+    @Published private(set) var expanded = false
+    @Published var text = "" { didSet { if oldValue != text { reset() } } }
+    @Published var asking = false { didSet { if oldValue != asking { reset() } } }
+    @Published private(set) var hits: [FeedItem] = []
+    @Published private(set) var loading = false
+    @Published private(set) var checkingImages = false
+    @Published private(set) var incomplete = false
+    @Published private(set) var error: String?
+    @Published private var revision = 0
+    private var written: [FeedItem] = []
+    private var images: [FeedItem] = []
 
-    @ObservedObject var images: ImageSearch
-    @State private var imageHits: [FeedItem] = []
-    private var displayed: [FeedItem] {
-        let shown = Set(page.items.map(\.id))
-        return page.items + imageHits.filter { !shown.contains($0.id) }
+    var term: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+    var active: Bool { expanded && !term.isEmpty }
+
+    func open() { expanded = true }
+    func close() {
+        expanded = false
+        text = ""
+        asking = false
     }
 
-    init(screen: Screen, images: ImageSearch) {
-        self.images = images
-        initial = SearchScope(screen: screen)
-        _scope = State(initialValue: initial)
-    }
-
-    private var query: PostQuery {
-        PostQuery(scope: scope, text: text.trimmingCharacters(in: .whitespacesAndNewlines), offset: offset, retry: retry, asking: asking)
-    }
-
-    private var imageQuery: PostQuery {
-        PostQuery(scope: scope, text: query.text, retry: retry, imageRevision: images.revision, asking: asking)
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 14) {
-                TextField(asking ? "Ask a question" : "Search posts", text: $text)
-                    .font(Theme.body(18)).textFieldStyle(.plain).focused($focused)
-                    .onChange(of: query.text) { _ in reset() }
-                Picker("Search in", selection: $scope) {
-                    switch initial {
-                    case .site, .followed: Text("This site").tag(initial)
-                    default: EmptyView()
-                    }
-                    Text("Your sites").tag(SearchScope.owned)
-                    Text("Following").tag(SearchScope.following)
-                    Text("Everything").tag(SearchScope.all)
-                }
-                .labelsHidden().fixedSize().onChange(of: scope) { _ in reset() }
-
-                Button("Done") { dismiss() }.buttonStyle(TextActionButtonStyle()).keyboardShortcut(.cancelAction)
-            }
-            HStack(spacing: 14) {
-                Picker("Mode", selection: $asking) {
-                    Text("Search").tag(false)
-                    Text("Ask").tag(true)
-                }
-                .labelsHidden().pickerStyle(.segmented).frame(width: 165)
-                .onChange(of: asking) { _ in reset(); focused = true }
-                Spacer()
-                if asking, images.local, !loading, !page.items.isEmpty {
-                    SummarizePassages(question: query.text, sources: Array(page.items.prefix(4)))
-                        .id(query)
-                } else if !asking && scope.includesOwned && !images.status.isEmpty {
-                    Text(images.busy ? "Indexing \(images.status)" : images.status)
-                        .font(Theme.body(13)).foregroundColor(Theme.muted)
-                    if !images.busy { Button("Retry") { images.refresh() } }
-                }
-            }
-            Divider()
-            if let error {
-                HStack {
-                    Text(error)
-                    Button("Retry") { reset(); retry += 1 }
-                }
-            } else if query.text.isEmpty {
-                Text(asking ? "Ask about the text of saved posts to see quoted sources." : "Search titles, tags, text and images. Put a phrase in quotes to match it exactly.")
-            } else if loading || opening != nil {
-                LoadingTicker()
-            } else {
-                if page.incomplete { Text("Some saved posts are unavailable. Results may be incomplete.") }
-                if page.total == 0 && imageHits.isEmpty {
-                    Text(asking ? "No supporting passage found. Try different words or a wider scope." : "No matches. Try different words or a wider scope.")
-                } else {
-                    Text(asking ? "Passages from saved posts, ordered by relevance." : "\(displayed.count) shown" + (page.items.count < page.total ? " with more posts available" : ""))
-                }
-            }
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    if !asking && query.text.isEmpty && !images.popular(scope).isEmpty {
-                        Text("Suggested topics on this Mac").font(Theme.bold(16)).padding(.vertical, 10)
-                        ForEach(images.popular(scope), id: \.self) { topic in
-                            Button { text = topic } label: {
-                                Label(topic, systemImage: "tag").padding(8)
-                            }.buttonStyle(TextActionButtonStyle())
-                        }
-                    }
-                    ForEach(Array(displayed.enumerated()), id: \.element.id) { index, item in
-                        Button { opening = item } label: {
-                            VStack(alignment: .leading, spacing: 5) {
-                                HStack {
-                                    if asking { Text("[\(index + 1)]").font(Theme.bold(14)) }
-                                    Text(item.site).lineLimit(1)
-                                    if item.siteID != nil { Text("Local copy") }
-                                    Text(item.date.formatted(date: .abbreviated, time: .omitted))
-                                    Spacer()
-                                    Text(item.match ?? "")
-                                }.font(Theme.body(13)).foregroundColor(Theme.muted)
-                                Text(item.title.isEmpty ? "Untitled post" : item.title)
-                                    .font(Theme.bold(18)).lineLimit(1)
-                                Text(item.summary).font(Theme.body(15)).lineLimit(asking ? nil : 3)
-                            }
-                            .padding(12).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-                        }.buttonStyle(.hover).disabled(opening != nil)
-                        Divider()
-                    }
-                    if !loading && !page.items.isEmpty && page.items.count < page.total {
-                        Button("Load more") { offset = page.items.count }
-                            .buttonStyle(TextActionButtonStyle()).padding(12)
-                    }
-                }
-            }.id(PostQuery(scope: scope, text: query.text))
-        }
-        .font(Theme.body(14)).padding(Theme.content).frame(width: 680, height: 520).background(Theme.paper)
-        .onAppear { focused = true }
-        .task(id: imageQuery) { [imageQuery] in
-            guard images.local, !asking, !imageQuery.text.isEmpty else { imageHits = []; return }
-            try? await Task.sleep(for: .milliseconds(180))
-            guard !Task.isCancelled else { return }
-            let extra = await images.results(imageQuery)
-            if !Task.isCancelled { imageHits = extra }
-        }
-        .task(id: query) { [query] in await load(query) }
-        .task(id: opening) {
-            guard let opening else { return }
-            do {
-                var item = try await API.shared.searchPost(opening)
-                if imageHits.contains(where: { $0.id == opening.id && $0.match == opening.match }), let file = opening.hero, item.attachments?.contains(file) == true {
-                    item.match = "Text in image"
-                    item.hero = file
-                }
-                guard !Task.isCancelled else { return }
-                selected = item
-            } catch {
-                guard !Task.isCancelled else { return }
-                self.error = error.localizedDescription
-            }
-            self.opening = nil
-        }
-        .sheet(item: $selected) { item in FeedPostReader(item: item).environmentObject(model) }
-        .onChange(of: model.screen) { _ in dismiss() }
+    func reload() {
+        if active { reset() }
     }
 
     private func reset() {
-        imageHits = []
-        loading = false
-        opening = nil
-        offset = 0
-        page = SearchPage(items: [], total: 0, incomplete: false)
+        revision += 1
+        written = []
+        images = []
+        hits = []
+        incomplete = false
         error = nil
+        loading = active
+        checkingImages = false
     }
 
-    private func load(_ request: PostQuery) async {
-        guard !request.text.isEmpty else { return }
+    func query(_ scope: SearchScope) -> PostQuery {
+        PostQuery(scope: scope, text: term, retry: revision, asking: asking)
+    }
+
+    // Preserve text ranking while using the matched attachment when both searches find a post.
+    static func combine(_ posts: [FeedItem], _ images: [FeedItem]) -> [FeedItem] {
+        let byID = Dictionary(images.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var seen = Set<String>()
+        var result = posts.compactMap { item -> FeedItem? in
+            guard seen.insert(item.id).inserted else { return nil }
+            return byID[item.id] ?? item
+        }
+        result.append(contentsOf: images.filter { seen.insert($0.id).inserted })
+        return result
+    }
+
+    func load(_ request: PostQuery, fetch: (PostQuery) async throws -> SearchPage) async {
+        guard active else { return }
         loading = true
-        error = nil
         do {
-            if request.offset == 0 { try await Task.sleep(nanoseconds: 180_000_000) }
-            var next = try await API.shared.search(request)
-            guard !Task.isCancelled, query == request else { return }
-            if request.offset > 0 {
-                let previous = Array(page.items.prefix(request.offset))
-                let ids = Set(previous.map(\.id))
-                next.items = previous + next.items.filter { !ids.contains($0.id) }
+            var next = request
+            var posts = [FeedItem]()
+            var missing = false
+            while true {
+                try Task.checkCancellation()
+                let page = try await fetch(next)
+                guard !Task.isCancelled, request.retry == revision else { return }
+                missing = missing || page.incomplete
+                posts.append(contentsOf: page.items)
+                next.offset += page.items.count
+                if page.items.isEmpty || next.offset >= page.total { break }
             }
-            page = next
+            written = posts
+            incomplete = missing
+            hits = Self.combine(written, images)
         } catch {
-            guard !Task.isCancelled, query == request else { return }
+            guard !Task.isCancelled, request.retry == revision else { return }
             self.error = error.localizedDescription
         }
         loading = false
+    }
+
+    func loadImages(_ request: PostQuery, from archive: ImageSearch) async {
+        guard active, !asking, request.scope.includesOwned else { return }
+        checkingImages = true
+        let extra = await archive.results(request)
+        guard !Task.isCancelled, request.retry == revision else { return }
+        checkingImages = false
+        images = extra
+        hits = Self.combine(written, images)
+    }
+}
+
+struct PageSearchControls: View {
+    @ObservedObject var search: PageSearch
+    let scope: SearchScope
+    @ObservedObject var images: ImageSearch
+    @FocusState private var focused: Bool
+    @Environment(\.sitePalette) private var palette
+
+    var body: some View {
+        let request = search.query(scope)
+        let imageQuery = PostQuery(scope: scope, text: request.text, retry: request.retry,
+                                   imageRevision: images.revision, asking: request.asking)
+        HStack(spacing: 6) {
+            if search.expanded {
+                HStack(spacing: 0) {
+                    TextField(search.asking ? "Ask a question" : "Search posts", text: $search.text)
+                        .textFieldStyle(.plain).font(Theme.body(15)).focused($focused)
+                        .padding(.horizontal, 8).frame(minWidth: 90, idealWidth: 170, maxWidth: 220)
+                        .onAppear { focused = true }
+                        .onExitCommand { search.close() }
+                    Divider().frame(height: 18)
+                    Button(search.asking ? "Search" : "Ask") {
+                        search.asking.toggle()
+                        focused = true
+                    }
+                    .buttonStyle(.hover).font(Theme.body(14)).padding(.horizontal, 8)
+                    .fixedSize().help(search.asking ? "Switch to search" : "Ask about the posts on this page")
+                }
+                .frame(height: 30)
+                .overlay(Rectangle().strokeBorder(focused ? palette.ink : Theme.rule, lineWidth: 1).allowsHitTesting(false))
+            }
+            Button {
+                if search.expanded { search.close() } else { search.open() }
+            } label: {
+                Image(systemName: search.expanded ? "xmark" : "magnifyingglass")
+                    .font(.system(size: 14)).frame(width: 28, height: 28)
+                    .overlay(Rectangle().strokeBorder(Theme.rule))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.hover)
+            .accessibilityLabel(search.expanded ? "Close search" : "Search posts")
+            .help(search.expanded ? "Close search" : "Search posts (⌘F)")
+            .keyboardShortcut("f", modifiers: .command)
+        }
+        .foregroundColor(palette.ink)
+        .onChange(of: scope) { _ in search.close() }
+        .task(id: request) {
+            guard search.active else { return }
+            do { try await Task.sleep(for: .milliseconds(180)) } catch { return }
+            await search.load(request) { try await API.shared.search($0) }
+        }
+        .task(id: imageQuery) {
+            guard search.active, !request.asking, scope.includesOwned else { return }
+            do { try await Task.sleep(for: .milliseconds(180)) } catch { return }
+            await search.loadImages(imageQuery, from: images)
+        }
+        .overlay(alignment: .topTrailing) {
+            if search.expanded && !search.asking && scope.includesOwned && !images.status.isEmpty {
+                HStack {
+                    Text(images.busy ? "Indexing \(images.status)" : images.status)
+                    if !images.busy { Button("Retry") { images.refresh() } }
+                }.font(Theme.body(12)).foregroundColor(Theme.muted).fixedSize().offset(y: -18)
+            }
+        }
+    }
+}
+
+struct PageSearchStatus: View {
+    @ObservedObject var search: PageSearch
+    var visible: [FeedItem]? = nil
+
+    var body: some View {
+        let matches = visible ?? search.hits
+        HStack {
+            if let error = search.error {
+                Text(error)
+                Button("Retry") { search.reload() }
+            } else if search.loading || (matches.isEmpty && search.checkingImages) {
+                LoadingTicker()
+            } else if matches.isEmpty {
+                Text(search.asking ? "No supporting passage found." : "No matching posts.")
+            } else {
+                Text(matches.count == 1 ? "1 match" : "\(matches.count) matches")
+                if search.asking && API.shared.isLocal {
+                    SummarizePassages(question: search.term, sources: Array(matches.prefix(4)))
+                        .id(search.term)
+                }
+            }
+            if search.incomplete { Text("Some saved posts are unavailable.") }
+        }.font(Theme.body(14)).foregroundColor(Theme.muted)
     }
 }

@@ -181,7 +181,7 @@ func (p *Publisher) preparePost(ctx context.Context, eng postEngine, hostURL, ip
 	if err := rebuildSource(st, head.ID, published, func(_ *store.Site, articles []render.PublicPost) error {
 		for _, a := range articles {
 			if len(a.ImageTopics) > 0 || a.ImageText != "" {
-				images[a.ID] = render.PublicPost{ImageTopics: a.ImageTopics, ImageText: a.ImageText}
+				images[a.ID] = render.PublicPost{ImageTopics: a.ImageTopics, ImageText: a.ImageText, ImageMatches: a.ImageMatches}
 			}
 		}
 		return nil

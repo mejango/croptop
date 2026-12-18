@@ -112,7 +112,11 @@ func TestPostWithOnlyTheKey(t *testing.T) {
 	s.SaveSite(site)
 	photo := filepath.Join(t.TempDir(), "old.png")
 	os.WriteFile(photo, []byte("old photo bytes"), 0o644)
-	old, err := addPost(s, fixtureID, NewPost{Title: "Old post", Files: []string{photo}})
+	cover := filepath.Join(t.TempDir(), "cover.png")
+	if err := os.WriteFile(cover, []byte("cover photo"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	old, err := addPost(s, fixtureID, NewPost{Title: "Old post", Files: []string{cover, photo}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +167,7 @@ func TestPostWithOnlyTheKey(t *testing.T) {
 	}
 	v := "/ipfs/" + second.CID + "/"
 	_, planet := get(v + "planet.json")
-	for _, want := range []string{"Did another", "Did a thing", "Old post", "sunflower", "garden sign"} {
+	for _, want := range []string{"Did another", "Did a thing", "Old post", "sunflower", "garden sign", "imageMatches"} {
 		if !strings.Contains(planet, want) {
 			t.Errorf("planet.json lacks %q", want)
 		}

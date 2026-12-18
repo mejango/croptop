@@ -93,6 +93,12 @@ completed analysis by the published attachment’s SHA-256 digest. Only
 visual classification supplies public topics. Text-derived editor suggestions
 stay local unless the author adds a tag.
 
+For posts with multiple images or a match outside the cover, the optional
+`imageMatches` array identifies the source attachment by `filename`. Each
+entry carries its share of the public `topics` and `text`. Older feeds can
+fall back to the cover. Readers must check filenames against the article’s
+image attachments before displaying them.
+
 The Mac includes both fields automatically when results are available for
 published post attachments. A phone append carries forward existing fields
 for unchanged posts. The next full render rebuilds them from available

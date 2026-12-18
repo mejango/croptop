@@ -12,14 +12,18 @@ feed.articles = Array.from({length:32},(_,i)=>({
 }))
 feed.articles[0].content = askCases[0].content
 feed.articles[1].content = "Keep your own copy online."
-feed.articles[3].content = "Sunset at the pier."
+Object.assign(feed.articles[3], {content:"Sunset at the pier.", attachments:["cover.png","pier.jpg"],
+  heroImageFilename:"cover.png",imageText:"Sunset",imageMatches:[{filename:"pier.jpg",text:"Sunset"}]})
 feed.articles[4].imageTopics = ["Sunset", "blackbird"]
+Object.assign(feed.articles[4], {attachments:["first.png","red sky.png"], heroImageFilename:"first.png", heroThumbnailFilename:"small.png",
+  imageMatches:[{filename:"../private.png",topics:["Sunset"]},{filename:"missing.png",topics:["Sunset"]},{filename:"red sky.png",topics:["Sunset"]}]})
+feed.articles[5].attachments=["only.png"]
 feed.articles[5].imageText = "ticket ".repeat(50) + "Sunset   Express <b>blackbird</b>"
 feed.articles[6].imageText = ["Sunset"]
 feed.articles[6].imageTopics = "Sunset"
 const browser = await chromium.launch({args:["--use-mock-keychain","--password-store=basic"]})
 try {
-  for (const width of [375,1200]) {
+  for (const width of [320,375,601,1200]) {
     const page = await browser.newPage({viewport:{width,height:810}})
     page.setDefaultTimeout(5000)
     page.on("pageerror",e=>console.error(e))
@@ -45,47 +49,131 @@ try {
       if (row.expected) assert(snippets[0]?.includes(row.expected),row.query)
       else assert.deepEqual(snippets,[],row.query)
     }
+    const toggle=page.locator("#search-toggle")
+    const tags=page.locator("#tags-container")
+    const modes=page.locator("#post-mode-button")
+    const mobile=width<=600
+    const header=page.locator("#body-header")
+    assert(await input.isHidden())
+    for(const display of ["none","block"]) {
+      await tags.evaluate((el,d)=>el.style.display=d,display)
+      const button=await toggle.boundingBox(), views=await modes.boundingBox()
+      assert.equal(button.width,button.height)
+      assert.equal(button.height,views.height)
+      assert.equal(button.y,views.y)
+      assert(button.x+button.width<views.x && views.x-button.x-button.width<20)
+      const before=await header.boundingBox()
+      await toggle.click()
+      assert.deepEqual(await header.boundingBox(),before)
+      assert.equal(await toggle.getAttribute("aria-expanded"),"true")
+      assert(await input.evaluate(el=>el===document.activeElement))
+      assert(await page.evaluate(()=>document.body.scrollWidth<=innerWidth))
+      if(mobile) {
+        assert(await modes.isHidden())
+        assert(await tags.isHidden())
+        assert.equal((await input.boundingBox()).x,8)
+        assert.equal((await toggle.boundingBox()).x+button.width,width-8)
+      } else assert.deepEqual(await modes.boundingBox(),views)
+      await toggle.click()
+      assert.deepEqual(await toggle.boundingBox(),button)
+      assert.deepEqual(await modes.boundingBox(),views)
+      assert(await input.isHidden())
+    }
+    await tags.evaluate(el=>{
+      const row=el.firstElementChild
+      for(let i=0;i<35;i++) row.append(row.lastElementChild.cloneNode(true))
+    })
+    assert(await tags.evaluate(el=>el.scrollWidth>el.clientWidth && el.clientWidth>0))
+    await toggle.click()
+    const field=await input.boundingBox(), views=await modes.boundingBox()
+    const askBox=await page.locator("#ask-posts").boundingBox(), close=await toggle.boundingBox()
+    assert.equal(askBox.x+askBox.width,close.x)
+    assert.equal(askBox.width,close.width)
+    assert.equal(askBox.y,close.y)
+    assert(await page.getByRole("button",{name:"Ask this site"}).locator("use").isVisible())
+    assert.equal(askBox.height,close.height)
+    assert.equal(await toggle.evaluate(el=>getComputedStyle(el).borderLeftWidth),"0px")
+    assert(field.width>120)
+    assert(mobile ? field.y===(await header.boundingBox()).y : field.x+field.width<views.x)
+    assert(await page.evaluate(()=>document.body.scrollWidth<=innerWidth))
+    await tags.evaluate(el=>{
+      const row=el.firstElementChild
+      for(let i=0;i<35;i++) row.lastElementChild.remove()
+    })
+    await toggle.click()
+    await toggle.press("Enter")
     const initial=requests
     await input.fill("missing")
     await page.getByText("No matching posts.").waitFor()
+    const cards=page.locator("#post-frames-container .post-frame")
     const link=page.locator("#matches a")
+    assert.equal(await cards.count(),0)
+    assert.equal(await input.evaluate(el=>getComputedStyle(el).outlineOffset),"-2px")
     await input.fill("sunset")
     await page.getByText("3 matches", {exact:true}).waitFor()
-    assert.deepEqual(await link.locator("strong").allTextContents(),["Test 3","Test 4","Test 5"])
-    assert.match(await link.nth(1).innerText(),/Image topic/)
-    assert.match(await link.nth(2).innerText(),/Text in image[\s\S]*Sunset Express <b>blackbird<\/b>/)
+    assert.deepEqual(await cards.locator(".post-frame-title").allTextContents(),["Test 3","Test 4","Test 5"])
+    assert.equal(await cards.first().locator("img").getAttribute("src"),"./post-3/pier.jpg")
+    assert.match(await cards.nth(1).innerText(),/Image topic/)
+    assert.match(await cards.nth(2).innerText(),/Text in image[\s\S]*Sunset Express <b>blackbird<\/b>/)
+    assert.equal(await cards.nth(1).locator("img").getAttribute("src"),"./post-4/red%20sky.png")
+    assert.equal(await cards.nth(2).locator("img").getAttribute("src"),"./post-5/only.png")
+    if (!mobile) {
+      await page.click("#list-post-mode-button")
+      assert.equal(await page.locator("#row-post-4 img").getAttribute("src"),"./post-4/red%20sky.png")
+      await page.click("#grid-post-mode-button")
+    }
     await input.fill('"sunset express"')
     await page.getByText("1 match", {exact:true}).waitFor()
-    assert.equal(await link.locator("strong").textContent(),"Test 5")
+    assert.equal(await cards.locator(".post-frame-title").textContent(),"Test 5")
     await input.fill('"blue moon"')
-    await link.filter({hasText:"Test 31"}).waitFor()
-    assert.match(await link.innerText(),/Test 31/)
-    await page.locator("#custom-tag-logo").click()
-    await page.getByText(/No matches. Select all tags/).waitFor()
-    await page.locator("#default-tag").click()
-    await link.waitFor()
+    await page.locator("#frame-post-31").waitFor()
+    assert.match(await cards.innerText(),/Test 31/)
+    if (!mobile) {
+      await page.locator("#custom-tag-logo").click()
+      await page.getByText(/No matches. Select all tags/).waitFor()
+      await page.locator("#default-tag").click()
+    }
+    await cards.waitFor()
     assert.equal(requests,initial)
     assert(await page.evaluate(()=>document.body.scrollWidth<=innerWidth))
-    await link.click()
+    await cards.click()
     await page.waitForURL("**/post-31/")
     await page.goBack()
     assert.equal(await input.inputValue(),'"blue moon"')
     await input.fill("test")
     await page.getByText("32 matches").waitFor()
-    await page.getByText("Show more matches").click()
-    assert.equal(await link.count(),32)
+    assert.equal(await cards.count(),24)
+    await page.evaluate(()=>window.scrollTo(0,document.documentElement.scrollHeight))
+    await page.waitForFunction(()=>document.querySelectorAll("#post-frames-container .post-frame").length===32)
     await input.press("Escape")
     await page.locator("#search-results").waitFor({state:"hidden"})
+    assert(await input.isHidden())
+    assert(await toggle.evaluate(el=>el===document.activeElement))
+    await toggle.click()
     const ask=page.locator("#ask-posts")
+    for (const blank of ["", "   "]) {
+      await input.fill(blank)
+      await ask.click()
+      assert(await input.evaluate(el=>el===document.activeElement))
+      assert.equal(await ask.getAttribute("aria-pressed"),"false")
+      assert.equal(await input.getAttribute("placeholder"),"Search posts")
+    }
+    await input.fill("moon")
     await ask.click()
+    assert.equal(await ask.getAttribute("aria-pressed"),"true")
+    await input.fill("")
+    assert.equal(await ask.getAttribute("aria-pressed"),"false")
     await input.fill(askCases[0].query)
+    await ask.click()
     const first=link.first()
     assert.match(await first.innerText(),/A browser visit alone.*Following makes keeping/)
     assert.equal(await first.getAttribute("href"),"./post-0/")
     assert(await first.locator("small").innerText())
-    await page.locator("#custom-tag-logo").click()
-    await page.getByText(/No close passage/).waitFor()
-    await page.locator("#default-tag").click()
+    if (!mobile) {
+      await page.locator("#custom-tag-logo").click()
+      await page.getByText(/No close passage/).waitFor()
+      await page.locator("#default-tag").click()
+    }
     await first.click()
     await page.waitForURL("**/post-0/")
     await page.goBack()
@@ -95,6 +183,9 @@ try {
     await page.getByText(/No close passage/).waitFor()
     assert.equal(await link.count(),0)
     assert.equal(requests,beforeAsk)
+    await toggle.click()
+    await toggle.click()
+    assert.equal(await ask.getAttribute("aria-pressed"),"false")
     await page.close()
   }
 } finally {

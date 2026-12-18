@@ -3,6 +3,38 @@ import SwiftUI
 @testable import Croptop
 
 final class SitePostLayoutTests: XCTestCase {
+    func testSiteSearchCombinesTagsAndUsesOnlyCurrentMatchedAttachments() {
+        let photos = ["cover.jpg", "orange.png"]
+        let first = Post(id: "first", title: "", content: "", created: 1, articleType: 0, link: "", attachments: photos,
+                         tags: ["fruit": "Fruit"], heroImage: "cover.jpg")
+        var second = first
+        second.id = "second"
+        second.tags = ["fruit": "Fruit", "art": "Art"]
+        var hit = FeedItem(ipns: "", site: "", postID: first.id, title: "", summary: "", link: "", url: "",
+                           created: 1, preview: false, pinned: false, hero: "orange.png", siteID: "site",
+                           attachments: photos, match: "Related image")
+        var other = hit
+        other.siteID = "elsewhere"
+        var best = hit
+        best.postID = second.id
+        func shown(_ tags: Set<String>, _ hits: [FeedItem]?) -> [SitePostEntry] {
+            SitePostEntry.filtered([first, second], siteID: "site", tags: tags, hits: hits)
+        }
+        XCTAssertEqual(shown([], nil).map(\.id), ["first", "second"])
+        XCTAssertTrue(shown([], []).isEmpty)
+        XCTAssertEqual(shown([], [other, best, hit]).map(\.id), ["second", "first"])
+        let result = shown(["fruit", "art"], [best, hit])
+        XCTAssertEqual(result.map(\.id), ["second"])
+        XCTAssertEqual(result.first?.matchedImage, "orange.png")
+        XCTAssertEqual(result.first?.post.tileImage, "cover.jpg")
+        hit.match = "Title"
+        XCTAssertNil(shown([], [hit]).first?.matchedImage)
+        hit.match = "Text in image"
+        hit.hero = "removed.png"
+        hit.attachments?.append("removed.png")
+        XCTAssertNil(shown([], [hit]).first?.matchedImage)
+    }
+
     func testColumnCountsAdaptToAvailableWidth() {
         XCTAssertEqual(SitePostViewMode.tiles.columnCount(for: 259), 1)
         XCTAssertEqual(SitePostViewMode.tiles.columnCount(for: 539), 1)

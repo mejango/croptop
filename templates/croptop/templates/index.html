@@ -11,28 +11,40 @@
 
 {% block main %}
 <style>
-  #search-controls { display: flex; margin-left: var(--spacing-4); min-width: 0; width: min(21em, 45%); }
-  #ask-posts { color: inherit; background: transparent; font: inherit; padding: 0 10px; border: var(--border-width) solid var(--control-border-color); border-left: 0; cursor: pointer; }
+  #tags-container { min-width: 0; }
+  #post-mode-button { margin-left: 0; }
+  #search-toggle { margin-right: 0; background: transparent; justify-content: center; width: 28px; height: 28px; box-sizing: content-box; }
+  #search-group svg { width: 16px; height: 16px; }
+  #search-toggle:hover, #search-toggle[aria-expanded="true"] { color: var(--foreground-color); }
+  #search-toggle[aria-expanded="false"] .close-icon, #search-toggle[aria-expanded="true"] .search-icon { display: none; }
+  #search-group { display: flex; flex-shrink: 0; margin-left: auto; }
+  #search-group:has(#search-toggle[aria-expanded="true"]) { width: min(24em, 50%); }
+  #search-controls:not([hidden]) { display: flex; flex: 1; min-width: 0; }
+  #search-controls:not([hidden]) + #search-toggle { margin-left: 0; border-left: 0; padding-left: calc(var(--spacing-1) + var(--border-width)); }
+  #ask-posts { display: grid; place-items: center; aspect-ratio: 1; padding: 0; color: inherit; background: transparent; border: var(--border-width) solid var(--control-border-color); border-left: 0; cursor: pointer; }
   #ask-posts[aria-pressed="true"] { color: var(--link-color); box-shadow: inset 0 -2px currentColor; }
+  #post-search { flex: 1; min-width: 0; font: inherit; font-size: 16px; color: inherit; background: transparent; border: var(--border-width) solid var(--control-border-color); padding: 0 8px; }
+  #search-toggle:focus-visible, #ask-posts:focus-visible, #post-search:focus-visible { outline: 2px solid var(--link-color); outline-offset: -2px; }
   @media (max-width: 600px) {
-    #body-header { flex-wrap: wrap; }
-    #search-controls { width: 100%; margin-right: var(--spacing-4); }
-    #tags-container { flex: 1; min-width: 0; }
+    #tags-container { flex: 1; }
+    #body-header:has(#search-toggle[aria-expanded="true"]) :is(#tags-container, #post-mode-button) {
+      /* The tag loader sets display inline. */
+      display: none !important;
+    }
+    #search-group:has(#search-toggle[aria-expanded="true"]) {
+      flex: 1;
+      min-width: 0;
+      margin: 0 var(--spacing-2);
+    }
   }
-  #post-search { flex: 1; min-width: 0; align-self: center; font: inherit; font-size: 16px; color: inherit; background: transparent; border: var(--border-width) solid var(--control-border-color); padding: 8px; }
-  #ask-posts:focus-visible, #post-search:focus-visible { outline: 2px solid var(--link-color); }
   #search-results { margin: 0 var(--spacing-4); overflow-wrap: anywhere; }
   #search-results a { display: block; padding: 1em 0; border-bottom: var(--border-width) solid var(--control-border-color); color: inherit; }
   #search-results a:hover strong { color: var(--link-color); }
   #search-results small { display: block; color: var(--foreground-secondary-color); }
-  #search-results:not([hidden]) ~ #post-frames-container, #search-results:not([hidden]) ~ #post-list-container { display: none !important; }
+  #match-count { color: var(--foreground-secondary-color); margin-bottom: var(--spacing-3); }
 </style>
 <div id="body-dom">
   <div id="body-header">
-    <div id="search-controls">
-      <input id="post-search" type="search" placeholder="Search posts" aria-label="Search posts" aria-controls="search-results" maxlength="256" autocomplete="off">
-      <button id="ask-posts" type="button" aria-pressed="false" aria-controls="search-results">Ask</button>
-    </div>
     <div id="tags-container">
       <div id="tags">
         <div id="default-tag" class="tag"><span class="tag-text">all</span></div>
@@ -40,6 +52,20 @@
         <div id="custom-tag-{{ tag }}" class="tag custom-tag"><span class="tag-text">{{ tag }}</span><span class="remove">×</span></div>
         {% endfor %}
       </div>
+    </div>
+    <div id="search-group">
+      <div id="search-controls" hidden>
+        <input id="post-search" type="search" placeholder="Search posts" aria-label="Search posts" aria-controls="search-results" maxlength="256" autocomplete="off">
+        <button id="ask-posts" type="button" aria-pressed="false" aria-controls="search-results" aria-label="Ask this site" title="Ask this site">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><use href="#magnifier"/></svg>
+        </button>
+      </div>
+      <button type="button" id="search-toggle" class="post-mode-button" aria-label="Search posts" aria-controls="search-controls" aria-expanded="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+          <g id="magnifier" class="search-icon"><circle cx="10" cy="10" r="7.5"/><path d="m16 16 5 5"/></g>
+          <path class="close-icon" d="m5 5 14 14M19 5 5 19"/>
+        </svg>
+      </button>
     </div>
     <div id="post-mode-button" class="post-mode-button" role="group" aria-label="Post view">
       <button type="button" id="single-post-mode-button" class="post-mode-button-icon" aria-label="Single" aria-pressed="false" title="Single"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 3h18v18H3z"/></svg></button>
@@ -207,6 +233,15 @@
     el.appendChild(excerpt.content);
   };
 
+  // Change the preview only. Opening the card still opens the original post.
+  const imageHits = new WeakMap();
+  const decorateImageHit = (post, subtitle) => {
+    const hit = imageHits.get(post);
+    if (!hit) return;
+    subtitle.append(", " + hit.label + ", " + hit.snippet);
+    if (hit.name) return './' + post.id + '/' + encodeURIComponent(hit.name);
+  };
+
   const decoratePostFrame = async (postFrame, post, postId, date, name, link, tags, content, coverImageSrc, coverVideoSrc, coverAudioSrc, coverAutogenerated, eager = false, feedImageSrc = coverImageSrc) => {
     const collectionAddress = IndexDOM.postFormStateCollectionAddressInput.value;
 
@@ -247,9 +282,12 @@
 
     if (name == "✃") title.classList.add("bigger-font");
 
-    if (coverVideoSrc) {
+    const imageHit = decorateImageHit(post, subtitle);
+    if (imageHit) feedImageSrc = imageHit;
+
+    if (!imageHit && coverVideoSrc) {
       appendVideoPreview(postFrame, post, name, feedImageSrc, coverVideoSrc, "post-frame-video", eager);
-    } else if (coverAudioSrc) {
+    } else if (!imageHit && coverAudioSrc) {
       const frameAudioContainer = document.createElement("div");
       const frameAudio = document.createElement("audio");
       const frameAudioSource = document.createElement("source");
@@ -297,7 +335,7 @@
       overlay.classList.add("overlay-play-icon");
       postFrame.appendChild(overlay);
 
-    } else if (coverImageSrc && !coverAutogenerated) {
+    } else if (imageHit || (coverImageSrc && !coverAutogenerated)) {
       const frameImage = document.createElement("img");
       frameImage.classList.add("post-frame-image");
       frameImage.style.display = "block";
@@ -363,9 +401,12 @@
 
     if (name == "✃") title.classList.add("bigger-font");
 
-    if (thumbnailVideoSrc) {
+    const imageHit = decorateImageHit(post, subtitle);
+    if (imageHit) feedImageSrc = imageHit;
+
+    if (!imageHit && thumbnailVideoSrc) {
       appendVideoPreview(thumbnail, post, name, feedImageSrc, thumbnailVideoSrc, "row-thumbnail-video", eager);
-    } else if (thumbnailAudioSrc) {
+    } else if (!imageHit && thumbnailAudioSrc) {
       const rowAudioContainer = document.createElement("div");
       const rowAudio = document.createElement("audio");
       const rowAudioSource = document.createElement("source");
@@ -407,7 +448,7 @@
         rowAudio.pause();
         stopAudioAnimation(rowAudioAnimation.id);
       });
-    } else if (thumbnailImageSrc && !thumbnailAutogenerated) {
+    } else if (imageHit || (thumbnailImageSrc && !thumbnailAutogenerated)) {
       const thumbnailImage = document.createElement("img");
       thumbnailImage.classList.add("row-thumbnail-image");
       thumbnailImage.style.display = "block";
@@ -565,6 +606,7 @@
       postFrame.classList.add("post-frame-fade-in");
       return;
     }
+    if (!postFrame.isConnected) return;
     if (!IndexDOM.postFramesContainer.classList.contains("post-frames-relayout")) await loadMedia(postFrame);
     if (postMode !== "frames") {
       postFrame.style.marginTop = "";
@@ -572,6 +614,7 @@
       return;
     }
 
+    if (!postFrame.isConnected) return;
     const rect = postFrame.getBoundingClientRect();
     if (rect.left < greatestRightInRow) currentRow++;
 
@@ -752,6 +795,7 @@
   const normalizeSearch = text => text.toLowerCase().replace(/\s+/g, " ").trim();
   const searchText = new WeakMap();
   let searchablePosts;
+  let visiblePosts;
   let feedData;
   let searchDelay;
 
@@ -776,21 +820,45 @@
     return record;
   };
 
+  // Earlier publishers only supplied the combined fields. A single image
+  // is unambiguous, otherwise keep the original cover unless attributed.
+  const matchedImage = (post, term, rank) => {
+    const names = (Array.isArray(post.attachments) ? post.attachments : []).filter(name => typeof name === "string" &&
+      /\.(png|jpe?g|gif|webp|heic|avif)$/i.test(name) && !/[\\/\x00-\x1f]/.test(name));
+    if (names.length === 1) return names[0];
+    if (!Array.isArray(post.imageMatches)) return;
+    return post.imageMatches.find(entry => {
+      if (!names.includes(entry?.filename)) return false;
+      const values = rank === 3 ? entry.topics : [entry.text];
+      return Array.isArray(values) && values.some(v => typeof v === "string" && normalizeSearch(v).includes(term));
+    })?.filename;
+  };
+
   const findPosts = (articles, query) => {
     const terms = normalizeSearch(query).match(/"[^"]+"|[^\s"]+/g)?.map(t => t.replaceAll('"', "")) || [];
     const hits = [];
     if (!terms.length) return hits;
     for (const post of articles) {
-      const {body, topics, imageText, fields} = postText(post);
+      const {topics, imageText, fields} = postText(post);
       const ranks = terms.map(term => fields.findIndex(text => text.includes(term)));
       if (ranks.includes(-1)) continue;
       const rank = fields[0] === terms.join(" ") ? -1 : Math.max(...ranks);
-      const source = rank === 4 ? imageText : rank === 3 ? topics : body;
-      const at = rank >= 2 ? fields[rank].indexOf(terms[ranks.indexOf(rank)]) : 0;
-      const start = Math.max(0, at - 70);
-      const snippet = rank === 1 ? Object.values(post.tags).join(", ") :
-        (start ? "…" : "") + source.slice(start, start + 200) + (source.length > start + 200 ? "…" : "");
-      hits.push({post, rank, snippet});
+      // A title or caption can win the ranking while a different attachment matches too.
+      const imageRank = rank >= 3 ? rank : fields.findIndex((field, i) => i >= 3 && terms.every(t => field.includes(t)));
+      if (imageRank >= 3) {
+        const term = rank >= 3 ? terms[ranks.indexOf(rank)] : terms[0];
+        const name = matchedImage(post, term, imageRank);
+        const source = imageRank === 4 ? imageText : topics;
+        const start = Math.max(0, fields[imageRank].indexOf(term) - 70);
+        const snippet = (start ? "…" : "") + source.slice(start, start + 200) + (source.length > start + 200 ? "…" : "");
+        const card = {...post};
+        if (name && name !== post.heroImageFilename) {
+          delete card.heroImageWidth;
+          delete card.heroImageHeight;
+        }
+        imageHits.set(card, {name, label: imageRank === 3 ? "Image topic" : "Text in image", snippet});
+        hits.push({post:card, rank});
+      } else hits.push({post, rank});
     }
     return hits.sort((a,b) => a.rank - b.rank || b.post.created - a.post.created || a.post.id.localeCompare(b.post.id));
   };
@@ -830,18 +898,11 @@
     return hits.sort((a,b) => b.score - a.score || b.coverage - a.coverage || b.post.created - a.post.created).slice(0, 5);
   };
 
-  const searchPosts = () => {
+  const filterSearch = () => {
     const query = searchInput.value.trim();
     matches.replaceChildren();
     results.hidden = !query;
-    if (!query) {
-      scheduleFramesRelayout();
-      return;
-    }
-    if (!searchablePosts) {
-      matchCount.textContent = document.getElementById("posts-retry") ? "Posts unavailable." : "Loading posts…";
-      return;
-    }
+    if (!query) return searchablePosts;
     const asking = askPosts.getAttribute("aria-pressed") === "true";
     const hits = asking ? findPassages(searchablePosts, query) : findPosts(searchablePosts, query);
     if (asking) {
@@ -849,49 +910,67 @@
         activeTags.length ? "No close passage. Select all tags to broaden the search." : "No close passage. Try a different question.";
     } else matchCount.textContent = hits.length ? hits.length + (hits.length === 1 ? " match" : " matches") :
       activeTags.length ? "No matches. Select all tags to broaden the search." : "No matching posts.";
-    let offset = 0;
-    const more = document.createElement("button");
-    more.textContent = "Show more matches";
-    more.onclick = () => {
-      more.remove();
-      for (const {post, rank, snippet} of hits.slice(offset, offset + IndexCONFIG.defaultPageSize)) {
-        const link = document.createElement("a");
-        link.href = "./" + encodeURIComponent(post.id) + "/";
-        link.onclick = event => {
-          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-          event.preventDefault();
-          openFrame(post, frameMedia(post));
-        };
-        const title = document.createElement("strong");
-        title.textContent = post.title || "Untitled post";
-        const date = document.createElement("small");
-        date.textContent = formatTimestamp(post.created);
-        if (rank === 3) date.textContent += ", Image topic";
-        if (rank === 4) date.textContent += ", Text in image";
-        link.append(title, date, asking ? "“" + snippet + "”" : snippet);
-        matches.append(link);
-      }
-      offset += IndexCONFIG.defaultPageSize;
-      if (offset < hits.length) matches.append(more);
-    };
-    more.onclick();
+    if (!asking) return hits.map(hit => hit.post);
+    for (const {post, snippet} of hits) {
+      const link = document.createElement("a");
+      link.href = "./" + encodeURIComponent(post.id) + "/";
+      link.onclick = event => {
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        openFrame(post, frameMedia(post));
+      };
+      const title = document.createElement("strong");
+      title.textContent = post.title || "Untitled post";
+      const date = document.createElement("small");
+      date.textContent = formatTimestamp(post.created);
+      link.append(title, date, "“" + snippet + "”");
+      matches.append(link);
+    }
+    return [];
   };
-  askPosts.addEventListener("click", () => {
-    const asking = askPosts.getAttribute("aria-pressed") !== "true";
+  const searchPosts = () => {
+    clearTimeout(searchDelay);
+    if (feedData) return resetPage();
+    results.hidden = !searchInput.value.trim();
+    matchCount.textContent = document.getElementById("posts-retry") ? "Posts unavailable." : "Loading posts…";
+  };
+  const setAsking = asking => {
     askPosts.setAttribute("aria-pressed", String(asking));
     searchInput.placeholder = asking ? "Ask this site" : "Search posts";
     searchInput.setAttribute("aria-label", searchInput.placeholder);
+  };
+  askPosts.addEventListener("click", () => {
     searchInput.focus();
+    if (!searchInput.value.trim()) return;
+    setAsking(askPosts.getAttribute("aria-pressed") !== "true");
     searchPosts();
   });
   searchInput.addEventListener("input", () => {
+    if (!searchInput.value.trim()) setAsking(false);
     clearTimeout(searchDelay);
     searchDelay = setTimeout(searchPosts, 120);
   });
-  searchInput.addEventListener("keydown", event => {
-    if (event.key === "Escape") {
+  const searchToggle = document.getElementById("search-toggle");
+  const searchControls = document.getElementById("search-controls");
+  const setSearchOpen = open => {
+    searchControls.hidden = !open;
+    searchToggle.setAttribute("aria-expanded", String(open));
+    searchToggle.setAttribute("aria-label", open ? "Close search" : "Search posts");
+    if (open) {
+      searchInput.focus();
+    } else {
+      clearTimeout(searchDelay);
       searchInput.value = "";
+      setAsking(false);
       searchPosts();
+      searchToggle.focus();
+    }
+  };
+  searchToggle.addEventListener("click", () => setSearchOpen(searchControls.hidden));
+  searchControls.addEventListener("keydown", event => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      setSearchOpen(false);
     }
   });
 
@@ -924,13 +1003,12 @@
       {% else %}
         const articles = data.articles || [];
       {% endif %}
-      const filteredPosts = !activeTags.length ? articles : articles.filter(article => activeTags.every(tag => article.tags?.[tag]));
       if (!nextPageOffset) {
-        searchablePosts = filteredPosts;
-        if (searchInput.value.trim()) searchPosts();
+        searchablePosts = !activeTags.length ? articles : articles.filter(article => activeTags.every(tag => article.tags?.[tag]));
+        visiblePosts = filterSearch();
       }
-      const newPosts = filteredPosts.slice(nextPageOffset, nextPageOffset + pageSize);
-      more = nextPageOffset + newPosts.length < filteredPosts.length;
+      const newPosts = visiblePosts.slice(nextPageOffset, nextPageOffset + pageSize);
+      more = nextPageOffset + newPosts.length < visiblePosts.length;
       if (!newPosts.length) return;
       posts = posts.concat(newPosts);
       nextPageOffset += newPosts.length;
@@ -1011,7 +1089,7 @@
     const currentScrollTop = window.pageYOffset || document.documentElement.scrollTop;
     const maxScrollTop = document.documentElement.scrollHeight - document.documentElement.clientHeight;
 
-    if (results.hidden && maxScrollTop - currentScrollTop < IndexCONFIG.pagingMargingBottom) loadPosts(IndexCONFIG.defaultPageSize);
+    if (maxScrollTop - currentScrollTop < IndexCONFIG.pagingMargingBottom) loadPosts(IndexCONFIG.defaultPageSize);
   }
 
   const didScroll = () => {

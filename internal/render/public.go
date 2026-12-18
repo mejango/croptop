@@ -46,6 +46,7 @@ func escapePath(name string) string {
 // PublicPost is what Planet writes to <post>/article.json and inlines into
 // planet.json (PublicArticleModel). Key set matches the Mac app's output.
 type PublicPost struct {
+	ImageMatches          []ImageMatch      `json:"imageMatches,omitempty"`
 	ImageTopics           []string          `json:"imageTopics,omitempty"`
 	ImageText             string            `json:"imageText,omitempty"`
 	OriginalSiteName      string            `json:"originalSiteName,omitempty"`
