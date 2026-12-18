@@ -72,6 +72,19 @@ try {
     assert.equal((await follow.boundingBox()).width,(await page.locator("#rss-button").boundingBox()).width)
     await follow.click()
     const dialog = page.locator("#follow-dialog")
+    const dismiss = dialog.getByRole("button",{name:"Close"})
+    const appearance = () => dismiss.evaluate(button => {
+      const {borderWidth,width,height,backgroundColor} = getComputedStyle(button)
+      return [borderWidth,width,height,backgroundColor]
+    })
+    await page.mouse.move(0,0)
+    const rest = await appearance()
+    assert.deepEqual(rest.slice(0,3),["0px","36px","36px"])
+    await dismiss.hover()
+    assert.notEqual((await appearance())[3],rest[3])
+    await dismiss.click()
+    assert.equal(await dialog.isVisible(),false)
+    await follow.click()
     const key = feed.ipns
     assert.match(key,/^k51[a-z0-9]{59}$/)
     assert.equal(await dialog.locator("input").inputValue(),key)

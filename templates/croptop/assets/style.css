@@ -1932,7 +1932,7 @@ h6:hover .header-anchor {
 }
 #follow-dialog::backdrop { background: rgb(0 0 0 / 40%); }
 #follow-dialog form { display: flex; align-items: center; gap: 1rem; }
-#follow-dialog form button { order: 1; margin-left: auto; font-size: 1.25rem; }
+#follow-dialog form button { order: 1; margin-left: auto; flex-shrink: 0; }
 #follow-dialog h2 { margin: 0; }
 #follow-dialog p { margin: 1rem 0; }
 #follow-dialog .follow-actions { display: flex; flex-wrap: wrap; gap: var(--spacing-2); margin-bottom: 1rem; }
