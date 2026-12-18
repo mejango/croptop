@@ -100,6 +100,31 @@
         };
       }
 
+      // The widget can request a link. Only a reader can follow it.
+      function signInClient(token) {
+        window.croptopExtension.requestSignIn = request => {
+          parent.postMessage({type:"croptop:sign-in", token, request}, "*");
+        };
+      }
+      const signIns = new WeakMap();
+      window.addEventListener("message", event => {
+        if (event.origin !== "null" || event.data?.type !== "croptop:sign-in") return;
+        const grant = signIns.get(event.source);
+        if (!grant || !grant.el.isConnected || grant.token !== event.data.token) return;
+        const {request} = event.data;
+        if (request === null) {
+          grant.link.remove();
+          return;
+        }
+        if (grant.link.isConnected || typeof request !== "string" || !/^[a-zA-Z0-9_-]{16,128}$/.test(request)) return;
+        const target = new URL("/croptop/sign-in", grant.origin);
+        target.searchParams.set("request", request);
+        target.searchParams.set("site", grant.site);
+        target.searchParams.set("extension", grant.id);
+        grant.link.href = target.href;
+        grant.el.after(grant.link);
+      });
+
       const memory = new Map();
       const grants = new WeakMap();
       const limit = 64 * 1024;
@@ -166,11 +191,24 @@
           grant = {el, token, name, mode:pkg.storage};
           bootstrap = ';(' + storageClient.toString() + ')("' + token + '","' + pkg.storage + '");';
         }
+        let signIn;
+        if (identity && true === pkg.signInEnabled && origins.includes(pkg.signInOrigin)) {
+          const token = crypto.getRandomValues(new Uint32Array(4)).join("-");
+          const link = document.createElement("a");
+          link.className = "square-button";
+          link.style.overflowWrap = "anywhere";
+          link.textContent = "Sign in at " + pkg.signInOrigin + " for " + pkg.name;
+          link.target = "_blank";
+          link.rel = "noopener noreferrer";
+          signIn = {el, token, link, origin:pkg.signInOrigin, site:identity, id:pkg.id};
+          bootstrap += ';(' + signInClient.toString() + ')("' + token + '");';
+        }
         el.srcdoc = '<!doctype html><meta http-equiv="Content-Security-Policy" content="' + policy + '">' +
           '<meta name="referrer" content="no-referrer"><style>body{margin:0;font:16px/1.4 system-ui;overflow-wrap:anywhere}</style>' +
           '<body><script>window.croptopExtension=' + context + bootstrap + '<\/script>' + pkg.html;
         slots[pkg.slot].append(el);
         if (grant) grants.set(el.contentWindow, grant);
+        if (signIn) signIns.set(el.contentWindow, signIn);
       }
 
       let site, postId = null;

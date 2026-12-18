@@ -22,6 +22,20 @@ final class ExtensionSettingsTests: XCTestCase {
         }
     }
 
+    func testSignInApprovalStaysWithTheSite() throws {
+        var item = try SiteExtension.importing(Data(example.utf8), into: [])
+        item.signInOrigin = item.origins[0]
+        item.signInEnabled = true
+        let installed = try JSONEncoder().encode(item)
+        XCTAssertThrowsError(try SiteExtension.importing(installed, into: []))
+        XCTAssertEqual(try JSONDecoder().decode(SiteExtension.self, from: installed).signInEnabled, true)
+        let imported = try SiteExtension.importing(item.exportData(), into: [])
+        XCTAssertNil(imported.signInEnabled)
+        XCTAssertEqual(imported.signInOrigin, item.signInOrigin)
+        item.signInOrigin = "https://other.example.org"
+        XCTAssertThrowsError(try SiteExtension.importing(item.exportData(), into: []))
+    }
+
     func testImportAndSettingsRoundTrip() throws {
         let item = try SiteExtension.importing(Data(example.utf8), into: [])
         var stored = item

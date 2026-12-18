@@ -671,7 +671,8 @@
     const list = h("div", { class: "extension-list" });
     const maxBytes = 128 * 1024;
     function exportPackage(item) {
-      const file = new Blob([JSON.stringify(item)], { type: "application/json" });
+      const { signInEnabled, ...portable } = item;
+      const file = new Blob([JSON.stringify(portable)], { type: "application/json" });
       if (file.size > maxBytes) return toast("Reduce the extension to 128 KB before exporting.", true);
       downloadBlob(file, item.id.replace(/[^a-zA-Z0-9_.-]/g, "_") + ".croptop.json");
     }
@@ -686,6 +687,10 @@
           h("legend", {}, item.name + " " + item.version),
           h("span", {}, slots.get(item.slot)),
           h("span", { class: "help" }, item.origins.length ? "Declared connections to " + item.origins.join(", ") : "No external connections declared"),
+          item.signInOrigin ? h("label", {}, h("input", {type: "checkbox", checked: item.signInEnabled ? "" : null,
+            onchange: e => { if (e.target.checked) item.signInEnabled = true; else delete item.signInEnabled; }}),
+            "Allow sign-in on this site via " + item.signInOrigin,
+            h("span", {class:"help"}, "Visitors choose whether to open the provider in a new tab. Publish to apply changes.")) : null,
           item.storage ? h("span", { class: "help" }, item.storage === "local" ? "Saves data in visitors’ browsers across visits. Site scripts can read it." : "Remembers data until the page reloads.") : null,
           item.fields.map(field => h("label", {}, field.label, h("textarea", { rows: 2, oninput: e => { field.value = e.target.value; } }, field.value))),
           h("div", { class: "row" },
@@ -707,6 +712,8 @@
         if (!item || ![item.id, item.name, item.version, item.html].every(text) ||
             (item.storage !== undefined && !["memory", "local"].includes(item.storage)) || !slots.has(item.slot) || !Number.isInteger(item.height) ||
             !Array.isArray(item.origins) || !item.origins.every(text) ||
+            Object.keys(item).some(key => !["id", "name", "version", "slot", "height", "html", "origins", "storage", "fields", "signInOrigin"].includes(key)) ||
+            (item.signInOrigin !== undefined && (!text(item.signInOrigin) || !item.signInOrigin.startsWith("https://") || !item.origins.includes(item.signInOrigin))) ||
             !Array.isArray(item.fields) || !item.fields.every(f => f && [f.key, f.label, f.value].every(text)))
           throw new Error("Choose a Croptop extension JSON file.");
         if (items.some(other => other.id === item.id)) throw new Error("Remove the existing extension before adding it again.");

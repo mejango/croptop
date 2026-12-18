@@ -25,16 +25,23 @@ func TestExtensionSettingsLimits(t *testing.T) {
 		}
 	}
 	check(t, true, valid())
+	withProvider := valid()
+	withProvider.SignInOrigin = withProvider.Origins[0]
+	check(t, true, withProvider)
+	withProvider.SignInEnabled = true
+	check(t, true, withProvider)
 	for name, change := range map[string]func(*Extension){
-		"storage":     func(x *Extension) { x.Storage = "global" },
-		"height":      func(x *Extension) { x.Height = 1201 },
-		"slot":        func(x *Extension) { x.Slot = "body" },
-		"size":        func(x *Extension) { x.HTML = strings.Repeat("a", 80*1024+1) },
-		"field":       func(x *Extension) { x.Fields = append(x.Fields, x.Fields[0]) },
-		"value":       func(x *Extension) { x.Fields[0].Value = strings.Repeat("a", 4097) },
-		"origins":     func(x *Extension) { x.Origins = nil },
-		"unencrypted": func(x *Extension) { x.Origins[0] = "http://comments.example.org" },
-		"wildcard":    func(x *Extension) { x.Origins[0] = "https://*.example.org" },
+		"missing provider":    func(x *Extension) { x.SignInEnabled = true },
+		"undeclared provider": func(x *Extension) { x.SignInOrigin = "https://other.example.org" },
+		"storage":             func(x *Extension) { x.Storage = "global" },
+		"height":              func(x *Extension) { x.Height = 1201 },
+		"slot":                func(x *Extension) { x.Slot = "body" },
+		"size":                func(x *Extension) { x.HTML = strings.Repeat("a", 80*1024+1) },
+		"field":               func(x *Extension) { x.Fields = append(x.Fields, x.Fields[0]) },
+		"value":               func(x *Extension) { x.Fields[0].Value = strings.Repeat("a", 4097) },
+		"origins":             func(x *Extension) { x.Origins = nil },
+		"unencrypted":         func(x *Extension) { x.Origins[0] = "http://comments.example.org" },
+		"wildcard":            func(x *Extension) { x.Origins[0] = "https://*.example.org" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			x := valid()

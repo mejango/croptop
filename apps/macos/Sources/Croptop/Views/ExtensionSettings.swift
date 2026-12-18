@@ -13,6 +13,8 @@ struct SiteExtension: Codable, Hashable, Identifiable {
     let origins: [String]
     var fields: [Field]
     var storage: String?
+    var signInOrigin: String?
+    var signInEnabled: Bool?
 
     static let maxFileBytes = 128 * 1024
 
@@ -24,7 +26,9 @@ struct SiteExtension: Codable, Hashable, Identifiable {
     func exportData() throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        let data = try encoder.encode(self)
+        var portable = self
+        portable.signInEnabled = nil
+        let data = try encoder.encode(portable)
         guard data.count <= Self.maxFileBytes else {
             throw APIError(message: "Shorten the settings to keep the extension under 128 KB.")
         }
@@ -35,6 +39,8 @@ struct SiteExtension: Codable, Hashable, Identifiable {
         guard let item = try? JSONDecoder().decode(Self.self, from: data),
               let source = try JSONSerialization.jsonObject(with: data) as? NSDictionary,
               source.isEqual(try JSONSerialization.jsonObject(with: JSONEncoder().encode(item))),
+              item.signInEnabled == nil,
+              item.signInOrigin.map({ $0.hasPrefix("https://") && item.origins.contains($0) }) ?? true,
               item.storage.map({ ["memory", "local"].contains($0) }) ?? true,
               Set(item.fields.map(\.key)).count == item.fields.count else {
             throw APIError(message: "Choose a valid Croptop extension JSON file.")
@@ -72,6 +78,14 @@ struct ExtensionSettings: View {
                     Text(item.slot.replacingOccurrences(of: "-", with: " ").capitalized).font(Theme.formHelp)
                     Text(item.origins.isEmpty ? "No external connections requested" : "External connections\n" + item.origins.joined(separator: "\n"))
                         .font(Theme.formHelp).textSelection(.enabled)
+                    if let provider = item.signInOrigin {
+                        Toggle("Allow sign-in on this site via " + provider, isOn: Binding(
+                            get: { item.signInEnabled == true },
+                            set: { item.signInEnabled = $0 ? true : nil }
+                        ))
+                        Text("Visitors choose whether to open the provider in a new tab. Publish to apply changes.")
+                            .font(Theme.formHelp).foregroundColor(Theme.muted)
+                    }
                     if let storage = item.storage {
                         Text(storage == "local" ? "Saves data in visitors’ browsers across visits. Site scripts can read it." : "Remembers data until the page reloads.")
                             .font(Theme.formHelp)

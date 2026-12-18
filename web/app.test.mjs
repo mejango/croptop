@@ -157,8 +157,11 @@ test('Storage requires saved opt-in and preserves settings across tabs and P2P s
         });
         const first = {id: 'notice', name: 'Notice', version: '1', slot: 'site-header', height: 80,
           html: '<script>window.ranPackage = true</script>', origins: [], fields: []};
-        const second = {...first, id: 'links', name: 'Links', storage: 'local', origins: ['https://example.org'],
+        const second = {...first, id: 'links', name: 'Links', signInOrigin: 'https://example.org', storage: 'local', origins: ['https://example.org'],
           fields: [{key: 'message', label: 'Message', value: 'Original'}]};
+        await add({...second, signInEnabled: true});
+        await page.getByText('Choose a Croptop extension JSON file.').waitFor();
+        assert.equal(await panel.getByText('Links 1').count(), 0);
         await add({id: 'broken'});
         await page.getByText('Choose a Croptop extension JSON file.').waitFor();
         await add(first);
@@ -168,6 +171,9 @@ test('Storage requires saved opt-in and preserves settings across tabs and P2P s
         await add(second);
         await panel.getByText(/Saves data in visitors/).waitFor();
         await panel.getByText('Declared connections to https://example.org').waitFor();
+        const permission = panel.getByRole('checkbox', {name: /Allow sign-in on this site/});
+        assert.equal(await permission.isChecked(), false);
+        await permission.check();
         await panel.getByLabel('Message').fill('Edited');
         await panel.getByRole('button', {name: 'Up'}).last().click();
         assert.equal(await panel.locator('legend').nth(1).innerText(), 'Links 1');
@@ -194,6 +200,11 @@ test('Storage requires saved opt-in and preserves settings across tabs and P2P s
         await panel.getByRole('button', {name: 'Up'}).last().click();
         assert.equal(await panel.getByLabel('Message').inputValue(), 'Edited');
         assert.equal(await page.evaluate(() => window.ranPackage), undefined);
+        assert.equal(await permission.isChecked(), false);
+        await permission.check();
+        assert.deepEqual((await save()).croptopExtensions, [{...second, signInEnabled:true}, first]);
+        assert.equal(await permission.isChecked(), true);
+        await permission.uncheck();
         assert.deepEqual((await save()).croptopExtensions, [second, first]);
         assert.equal(await panel.getByLabel('Message').inputValue(), 'Edited');
         assert.ok(!('croptopExtensions' in await save()));

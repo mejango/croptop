@@ -28,6 +28,20 @@ The bundled template mounts site widgets in the page flow below the site masthea
 
 The host supplies `window.croptopExtension` before your script runs. It contains `siteId`, `ipns`, `postId` (null for site and feed widgets), `settings` keyed by field key, and `origins`. Render user text with `textContent`. Each package runs in its own sandboxed iframe with scripts enabled, without same-origin access, forms or popups. The host supplies no signing keys. The frame policy limits fetch requests to declared origins. This does not make arbitrary third-party code trustworthy.
 
+## Offer sign-in on one site
+
+Template 619 can show a link to a compatible provider. Add an optional `"signInOrigin": "https://identity.example.org"` to your package and include that exact origin in `origins`. Under the site's **Advanced** settings, enable **Allow sign-in** for this extension, save and publish. Each installation starts with sign-in off. Export omits the site's approval. Import rejects packages containing the reserved `signInEnabled` field.
+
+Check for `window.croptopExtension.requestSignIn` before offering sign-in. After a reader asks to connect, obtain a short-lived, single-use public request ID from your provider. Use 16–128 ASCII letters, digits, underscores or hyphens.
+
+```js
+window.croptopExtension.requestSignIn?.(requestId)
+```
+
+Croptop displays the provider and extension name below the widget. Only a reader clicking the link opens a separate tab. The provider must serve `/croptop/sign-in` and accept the query parameters `request`, `site` (IPNS name or site ID) and `extension` (package ID). Treat all three as public, untrusted input. Never put credentials in the link.
+
+The provider must verify the pending request, show the requested actions and handle consent. The new tab has no opener. Check completion through the provider's API using a separate proof held in memory by the requesting widget. A public request ID alone must never grant access. Call `requestSignIn(null)` on the extension object to remove the link when done or on expiry. Disabling sign-in and republishing removes the host feature for new page loads. Revoke existing sessions with the provider.
+
 ## Remember a preference
 
 Storage API v1 requires template 617. Install [Text size](preferences.json), publish a test site, open a post and choose **Larger text**. Close and reopen it, then reload its direct link. The sample text stays large. **Reset** removes the preference.

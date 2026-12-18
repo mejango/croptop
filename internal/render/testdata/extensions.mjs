@@ -12,6 +12,10 @@ announcement.fields[0].value = message
 for (const slot of ["site-header","above-feed","post-header","site-footer"]) {
   feed.croptopExtensions.push({...announcement,id:slot,slot})
 }
+const provider = "https://identity.test"
+const login = feed.croptopExtensions.find(x=>x.id==="post-header")
+Object.assign(login,{origins:[provider],signInOrigin:provider,signInEnabled:true})
+Object.assign(preferences,{origins:[provider],signInOrigin:provider})
 const filename = "hello #1.croptop.json"
 const file = JSON.stringify({...announcement,html:"<strong>never render me</strong>"})
 const attachments = [filename,filename,"ordinary.json"]
@@ -31,6 +35,11 @@ try {
     const page = await browser.newPage({viewport:{width,height:850}})
     page.setDefaultTimeout(5000)
     const requests = []
+    const providerVisits = []
+    await page.context().route(provider+"/**", route=>{
+      providerVisits.push(route.request().url())
+      return route.fulfill({contentType:"text/html",body:"Provider"})
+    })
     let offline = false
     reads = 0
     await page.route("**/*", async route=>{
@@ -91,6 +100,24 @@ try {
     const pref = page.frameLocator('[data-extension="croptop.preferences"]')
     const store = id => page.frameLocator('[data-extension="'+id+'"]').locator('body')
     assert.equal(await banner.locator("body").evaluate(()=>window.croptopExtension.storage),undefined)
+    assert.equal(await store("croptop.preferences").evaluate(()=>typeof croptopExtension.requestSignIn),"undefined")
+    assert.equal(await page.locator('[data-extension="post-header"]').getAttribute("sandbox"),"allow-scripts")
+    const signIn = page.getByRole("link",{name:/Sign in at https:\/\/identity.test/})
+    await store("post-header").evaluate(()=>croptopExtension.requestSignIn("https://other.test"))
+    await store("post-header").evaluate(()=>croptopExtension.requestSignIn("test-provider-request"))
+    await signIn.waitFor()
+    assert.equal(providerVisits.length,0)
+    const target = new URL(await signIn.getAttribute("href"))
+    assert.equal(target.origin,provider)
+    assert.equal(target.pathname,"/croptop/sign-in")
+    assert.deepEqual(Object.fromEntries(target.searchParams),{request:"test-provider-request",site:feed.ipns,extension:"post-header"})
+    const opened = page.waitForEvent("popup")
+    await signIn.click()
+    const popup = await opened
+    await popup.waitForLoadState()
+    assert.deepEqual(providerVisits,[target.href])
+    assert.ok(await popup.evaluate(()=>!window.opener && !document.referrer))
+    await popup.close()
     await pref.getByRole("button",{name:"Larger text"}).click()
     await pref.getByText("Saved in this browser.",{exact:true}).waitFor()
     assert.equal(await store("independent").evaluate(()=>croptopExtension.storage.get("size")),null)
@@ -116,6 +143,7 @@ try {
     await widget.getByText("Test message",{exact:true}).waitFor()
     await page.goBack()
     await page.locator('[data-extension="croptop.comments"]').waitFor({state:"detached"})
+    assert.equal(await signIn.count(),0)
     await card.click()
     await widget.getByRole("button",{name:"Try"}).waitFor()
     assert.equal(await widget.locator("#messages").innerText(),"")

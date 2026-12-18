@@ -5,21 +5,24 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 )
 
 const ExtensionsKey = "croptopExtensions"
 
 type Extension struct {
-	ID      string           `json:"id"`
-	Name    string           `json:"name"`
-	Version string           `json:"version"`
-	Slot    string           `json:"slot"`
-	Height  int              `json:"height"`
-	HTML    string           `json:"html"`
-	Origins []string         `json:"origins"`
-	Storage string           `json:"storage,omitempty"`
-	Fields  []ExtensionField `json:"fields"`
+	SignInOrigin  string           `json:"signInOrigin,omitempty"`
+	SignInEnabled bool             `json:"signInEnabled,omitempty"`
+	ID            string           `json:"id"`
+	Name          string           `json:"name"`
+	Version       string           `json:"version"`
+	Slot          string           `json:"slot"`
+	Height        int              `json:"height"`
+	HTML          string           `json:"html"`
+	Origins       []string         `json:"origins"`
+	Storage       string           `json:"storage,omitempty"`
+	Fields        []ExtensionField `json:"fields"`
 }
 
 type ExtensionField struct {
@@ -64,6 +67,9 @@ func ExtensionSettings(raw json.RawMessage) (json.RawMessage, error) {
 			if len(origin) > 261 || !extensionOrigin.MatchString(origin) {
 				return nil, fmt.Errorf("%s requires HTTPS origins like https://example.org", x.ID)
 			}
+		}
+		if (x.SignInEnabled || x.SignInOrigin != "") && !slices.Contains(x.Origins, x.SignInOrigin) {
+			return nil, fmt.Errorf("%s needs a declared HTTPS connection for sign-in", x.ID)
 		}
 		keys := map[string]bool{}
 		for _, f := range x.Fields {
