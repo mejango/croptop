@@ -1,0 +1,43 @@
+import XCTest
+@testable import Croptop
+
+final class ExtensionSettingsTests: XCTestCase {
+    private let example = #"{"id":"news","name":"News","version":"1","slot":"above-feed","height":80,"html":"<p></p>","origins":["https://example.org"],"fields":[{"key":"headline","label":"Title","value":"Hi"}]}"#
+
+    func testExportCurrentSettingsAndImport() throws {
+        var item = try SiteExtension.importing(Data(example.utf8), into: [])
+        item.fields[0].value = "A new headline 🪴\nWelcome!"
+        XCTAssertEqual(item.exportFilename, "news.croptop.json")
+        XCTAssertEqual(try SiteExtension.importing(item.exportData(), into: []), item)
+        item.fields[0].value = String(repeating: "x", count: SiteExtension.maxFileBytes)
+        XCTAssertThrowsError(try item.exportData())
+    }
+
+    func testExportFilenameDoesNotUseUnsafeImportedPaths() throws {
+        for id in ["../secret", "sub:file", ".hidden", "unsafe\n"] {
+            let encoded = try JSONEncoder().encode(id)
+            let json = example.replacingOccurrences(of: #""news""#, with: String(decoding: encoded, as: UTF8.self))
+            let item = try SiteExtension.importing(Data(json.utf8), into: [])
+            XCTAssertEqual(item.exportFilename, "extension.croptop.json")
+        }
+    }
+
+    func testImportAndSettingsRoundTrip() throws {
+        let item = try SiteExtension.importing(Data(example.utf8), into: [])
+        XCTAssertThrowsError(try SiteExtension.importing(Data(example.utf8), into: [item]))
+        XCTAssertThrowsError(try SiteExtension.importing(Data("{}".utf8), into: []))
+        XCTAssertThrowsError(try SiteExtension.importing(Data(example.replacingOccurrences(of: "\"name\":", with: "\"extra\":1,\"name\":").utf8), into: []))
+        var site = Site(id: "test", name: "Test", ipns: "key")
+        XCTAssertNil(try site.extensionChange([]))
+        site.croptopExtensions = [item]
+        XCTAssertNil(try site.extensionChange([item]))
+        XCTAssertEqual(try site.extensionChange([]) as? NSArray, [])
+        var edited = item
+        edited.fields[0].value = "New title"
+        let other = try SiteExtension.importing(Data(example.replacingOccurrences(of: "news", with: "other").utf8), into: [item])
+        site.croptopExtensions = [item, other]
+        let changed = try XCTUnwrap(site.extensionChange([other, edited]))
+        let data = try JSONSerialization.data(withJSONObject: changed)
+        XCTAssertEqual(try JSONDecoder().decode([SiteExtension].self, from: data), [other, edited])
+    }
+}

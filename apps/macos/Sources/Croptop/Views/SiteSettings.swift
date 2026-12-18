@@ -66,6 +66,7 @@ struct SiteSettingsView: View {
     @State private var storage = SiteStorage.p2p
     @State private var storageChoiceChanged = false
     @State private var freeName = ""
+    @State private var extensions: [SiteExtension] = []
     @State private var headCode = ""
     @State private var bodyCode = ""
     @State private var privateSearch = false
@@ -589,6 +590,7 @@ struct SiteSettingsView: View {
                 Toggle("Ask search engines not to list this site", isOn: $privateSearch).toggleStyle(.checkbox).font(Theme.formLabel)
                 Text("This is a request to search engines. It does not make the site private.").font(Theme.body(13)).foregroundColor(Theme.muted).padding(.leading, 20)
             }
+            ExtensionSettings(packages: $extensions).disabled(busy)
             DisclosureGroup("Custom website code") {
                 VStack(alignment: .leading, spacing: 16) {
                     Labeled(title: "Page head") { codeEditor($headCode) }
@@ -683,6 +685,7 @@ struct SiteSettingsView: View {
             storageChoiceChanged = false
             customDomain = s.croptopCustomDomain ?? ""
             freeName = SiteStorage.isCroptopHost(s.croptopHost) ? (s.croptopName ?? "") : ""
+            extensions = s.croptopExtensions ?? []
             headCode = s.customCodeHead ?? ""; bodyCode = s.customCodeBodyEnd ?? ""; privateSearch = s.doNotIndex ?? false
             // A previously disabled site may retain a saved domain; keep its opt-out.
             analyticsDomain = s.plausibleEnabled == true ? (s.plausibleDomain ?? "") : ""
@@ -740,6 +743,7 @@ struct SiteSettingsView: View {
                 }
                 if normalizedCustomDomain != (original.croptopCustomDomain ?? "") { changes["customDomain"] = normalizedCustomDomain }
                 var custom: [String: Any] = [:]
+                custom["croptopExtensions"] = try original.extensionChange(extensions)
                 if headCode != (original.customCodeHead ?? "") { custom["customCodeHead"] = headCode; custom["customCodeHeadEnabled"] = !headCode.isEmpty }
                 if bodyCode != (original.customCodeBodyEnd ?? "") { custom["customCodeBodyEnd"] = bodyCode; custom["customCodeBodyEndEnabled"] = !bodyCode.isEmpty }
                 if privateSearch != (original.doNotIndex ?? false) { custom["doNotIndex"] = privateSearch }
@@ -764,6 +768,9 @@ struct SiteSettingsView: View {
                     guard (saved.croptopCustomDomain ?? "") == normalizedCustomDomain else {
                         throw APIError(message: "The connected background service needs updating to save your custom domain. Your domain has not been saved.")
                     }
+                }
+                if custom["croptopExtensions"] != nil && (saved.croptopExtensions ?? []) != extensions {
+                    throw APIError(message: "Website extensions weren’t saved. Check that the background service is up to date.")
                 }
                 if custom.keys.contains(where: { $0.hasPrefix("plausible") }) {
                     guard (custom["plausibleEnabled"] == nil || saved.plausibleEnabled == analyticsEnabled), (custom["plausibleDomain"] == nil || saved.plausibleDomain == analyticsDomain), (custom["plausibleAPIServer"] == nil || saved.plausibleAPIServer == analyticsServer) else {

@@ -1,0 +1,16 @@
+{
+  "id": "croptop.announcement",
+  "name": "Announcement",
+  "version": "1.0.0",
+  "slot": "above-feed",
+  "height": 68,
+  "origins": [],
+  "fields": [
+    {
+      "key": "message",
+      "label": "Message",
+      "value": "Welcome to my site."
+    }
+  ],
+  "html": "<style>p{overflow-wrap:anywhere;background:#f7e5ef;color:#171717;margin:0;padding:12px 16px}</style><p></p><script>document.querySelector('p').textContent=window.croptopExtension.settings.message</script>"
+}

@@ -1,6 +1,6 @@
 # Croptop welcome posts
 
-Twelve editable posts for croptop.eth. `manifest.json` maps their stable post IDs and display order. `apply.py` preserves the site's pins and settings.
+Thirteen editable posts for croptop.eth. `manifest.json` maps their stable post IDs and display order. `apply.py` preserves the site's pins and settings.
 
 `build.py` generates each `posts/<name>/post.html` and `preview.js`. `welcome.js` is a classic script so it can mount again when a feed modal reopens. CSS is scoped to `.ct-welcome`. Every post attaches its HTML, the script, and a feed preview. The playgrounds have no dependencies. Embeds reads a remote manifest and loads the approved external website; the other examples run locally.
 
@@ -16,7 +16,7 @@ Each post ends with one Source download. `source.html` includes the post markup,
 
 Every card and post shows one 19th-century photograph from the Cleveland Museum of Art Open Access collection (CC0), cropped by the card's top edge and credited on the post. `photo/picked.json` lists them; `python3 photos.py photo/picked.json <print-size dir>` tones them alike into `photo/` and makes the Video (Muybridge, "Dread" trotting) and Film (Marey, herons) clips in `media/`. The photograph is the interaction where a card has one: Custom's beat steps are tiles of it, Bots turns it into a kaleidoscope whose petal count the slider sets, and Peers draws every peer as a copy of it. `drawing.js` draws the peer network.
 
-`rhythm.js` provides the shared Web Audio sequencer for the Custom preview and full post: 40–200 BPM, paired-step swing, and three tracks with drum, percussion, and melodic instrument choices. Bots offers seven copyable journey prompts through `bots.js`. Embeds' full post checks the remote opt-in before replacing a link preview with a live iframe. `download/build.py` builds the separate Get Croptop download cards. `branding/scissors.png` is the original Croptop site logo.
+`rhythm.js` provides the shared Web Audio sequencer for the Custom preview and full post: 40–200 BPM, paired-step swing, and three tracks with drum, percussion, and melodic instrument choices. Bots offers eight copyable journey prompts through `bots.js`. Embeds' full post checks the remote opt-in before replacing a link preview with a live iframe. `download/build.py` builds the separate Get Croptop download cards. `branding/scissors.png` is the original Croptop site logo.
 
 `content/technical.html` holds the Documents writing sample. `content/embeds.html` holds the external website example.
 
@@ -25,3 +25,5 @@ Every card and post shows one 19th-century photograph from the Cleveland Museum 
 `apply.py <data-dir>` writes the built posts into a Croptop data folder, including Start's download section and Get Croptop. It does not render or publish. Run it on a copy first.
 
 The original commerce code and copy remain [commented out](commerce-disabled.md) outside the build.
+
+Extensions uses the archived Seven Dials photograph and runs both bundled offline examples in sandboxed frames. Visitors can toggle each widget or swap their positions without changing the site. Bots and Extensions share the guide and package files in `../extensions`. Building the guide uses Node and the bundled Markdown renderer. The first application adds the Extensions post between Embeds and Bots without changing existing pins.

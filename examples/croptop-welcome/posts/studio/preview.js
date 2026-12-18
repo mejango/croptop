@@ -355,7 +355,19 @@ function rotatePeers(canvas,view,draw){
  if(cfg.key==='studio'){const instrument=document.createElement('div');instrument.className='ct-preview-instrument';const inner=document.createElement('div');instrument.appendChild(inner);box.appendChild(instrument);mountCroptopRhythm(inner,true);if(small)instrument.style.display='none';else if(photo){box.classList.add('ct-preview-photo-steps');const controls=inner.querySelector('.ct-rhythm-controls');if(controls){choices.classList.add('ct-rhythm','ct-rhythm-compact');choices.style.width='auto';choices.appendChild(controls);}}}
  if(!small){
   footer.appendChild(choices);
-  if(cfg.key==='bots'){
+  if(cfg.key==='extensions'){
+   icons.notice='<path d="M2 6h4l9-4v14l-9-4H2zM6 6v6l2 4H5l-2-4"/>';
+   icons.reply='<path d="M2 3h14v10H8l-4 3v-3H2zM5 7h8M5 10h5"/>';
+   const overlay=(name,icon,text,position,visible)=>{
+    const strip=document.createElement('div');
+    strip.style.cssText='position:absolute;pointer-events:none;font:600 14px/1.4 var(--font-family,system-ui);color:#171717;padding:9px 13px;'+position;
+    strip.textContent=text;box.appendChild(strip);
+    const toggle=button(name,icon,()=>{strip.hidden=!strip.hidden;toggle.setAttribute('aria-pressed',String(!strip.hidden))});
+    strip.hidden=!visible;toggle.setAttribute('aria-pressed',String(visible));
+   };
+   overlay('Announcement','notice','Seven Dials, London, 1877','top:0;left:0;right:0;background:#f7e5ef',true);
+   overlay('Comments','reply','Where was this taken?','bottom:78px;left:12px;background:white',false);
+  }else if(cfg.key==='bots'){
    const slider=document.createElement('input');slider.type='range';slider.min=8;slider.max=18;slider.step=1;slider.value=density;slider.setAttribute('aria-label','Petals');slider.oninput=()=>{density=+slider.value;draw()};choices.appendChild(slider);
    const pause=button(running?'Pause animation':'Play animation',running?'pause':'play',()=>{running=!running;setIcon(pause,running?'pause':'play');pause.title=running?'Pause animation':'Play animation';pause.setAttribute('aria-label',pause.title)});
   }else if(cfg.key==='network'){

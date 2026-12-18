@@ -688,13 +688,57 @@
 {% endcomment %}
   }
 
+  // A random attachment used to stand in for a cover; scripts and data files are not pictures.
+  const isImageName = name => /\.(png|jpe?g|gif|webp|svg|avif)$/i.test(name);
+  const pickImageAttachment = (attachments) => {
+    const images = (attachments || []).filter(isImageName);
+    return images.length ? images[Math.floor(Math.random() * images.length)] : null;
+  };
+
+  const extensionAttachment = (name, url) => {
+    const box = document.createElement("section");
+    box.className = "extension-attachment";
+    box.innerHTML = '<strong>Croptop extension</strong><a class="attachment-link"></a>' +
+      '<details><summary>Inspect JSON</summary><pre tabindex="0"></pre></details>' +
+      '<small>Only install code you trust. In Site settings, choose Advanced → Add extension and select the downloaded file.</small>';
+    const link = box.querySelector("a");
+    link.href = url;
+    link.download = name;
+    link.textContent = name;
+
+    const details = box.querySelector("details");
+    const source = box.querySelector("pre");
+    // Only read the file on request. Its contents never become markup.
+    let busy = false;
+    details.ontoggle = async () => {
+      if (!details.open || busy) return;
+      busy = true;
+      source.textContent = "Loading…";
+      try {
+        const response = await fetch(link.href, { credentials: "omit" });
+        if (!response.ok) throw Error();
+        source.textContent = await response.text();
+        details.ontoggle = null;
+      } catch {
+        source.textContent = "Could not load the file. Reopen to retry.";
+        busy = false;
+      }
+    };
+    return box;
+  };
+
   const decorateAttachments = async (post) => {
     PostDOM.postAttachments.innerHTML = '';
     const previousPreview = document.getElementById("preview-pdf");
     if (previousPreview) {
       previousPreview.remove();
     }
-    for (const attachment of post.attachments) {
+    for (const attachment of new Set(post.attachments)) {
+      if (/^[^/\\]+\.croptop\.json$/i.test(attachment)) {
+        const url = "{{ assets_prefix }}" + post.id + "/" + encodeURIComponent(attachment);
+        PostDOM.postAttachments.appendChild(extensionAttachment(attachment, url));
+        continue;
+      }
       const attachmentFullURL = "{{ assets_prefix }}" + post.id + "/" + attachment;
       if (attachment.endsWith(".pdf")) {
         const preview = document.createElement("embed");

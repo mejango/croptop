@@ -19,11 +19,29 @@ def save(id,content,files,summary=None):
   (post.get('cids') or {}).pop(f.name,None)
  path.write_text(json.dumps(post,ensure_ascii=False,indent=2));print('updated',post['title'])
 manifest=json.loads((root/'manifest.json').read_text())
+def ensure_extensions(p):
+ id=p['id']
+ path=articles/f'{id}.json'
+ if path.exists():return
+ deleted=articles.parent/'deleted.json'
+ if deleted.exists() and id in json.loads(deleted.read_text()):
+  raise ValueError('Extensions was deleted. Restore the post before updating it.')
+ def pin(key):
+  item=next(m for m in manifest if m['key']==key)
+  return json.loads((articles/(item['id']+'.json')).read_text())['pinned']
+ (articles/id).mkdir(exist_ok=True)
+ now=time.time()-978307200
+ post=dict(id=id,title=p['title'],created=now,modified=now,pinned=(pin('art')+pin('bots'))/2,
+           articleType=0,link=f'/{id}/',tags={p['tag']:p['tag']},attachments=[],content='')
+ path.write_text(json.dumps(post,indent=2))
 for p in manifest:
+ if p['key']=='extensions':ensure_extensions(p)
  d=root/'posts'/p['key'];content=(d/'post.html').read_text();files=[d/'post.html',d/'preview.js',d/'source.html',root/'welcome.js',*sorted(d.glob('*.jpg'))]
+ if p['key'] in ('bots','extensions'):
+  files.extend(root.parent/'extensions'/name for name in ('README.md','announcement.json','comments.json'))
  if p['key']=='start':
   # Start carries the downloads too; its own Source link already covers them.
   content+='\n\n<div id="get-croptop"></div>\n\n'+download[:download.index('<div class="ct-download-source">')].rstrip();files.extend(download_files)
- summary={'documents':'How Croptop publishes and shares your site.', 'art':'A website inside a post.'}.get(p['key'])
+ summary={'extensions':'Try announcements and comments, then build your own website extension.', 'bots':'Copy a prompt for your assistant to get started with Croptop.', 'documents':'How Croptop publishes and shares your site.', 'art':'A website inside a post.'}.get(p['key'])
  save(p['id'],content,files,summary)
 save('9E6717AF-A8EF-4475-8FC8-CB3BC64E7846',download,[*download_files,root/'download/source.html'])

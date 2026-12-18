@@ -116,9 +116,112 @@ function stage() {
     assert.equal(await card('allowances').count(), 0);
     for (const width of [1200, 375]) {
       await p.setViewportSize({ width, height: 1550 });
+      await p.context().grantPermissions(['clipboard-read','clipboard-write'], {origin:'https://crop.top'});
+      for (const [key, [heading, text]] of Object.entries(require('../content/prompts.json'))) {
+        await card(key).locator('.ct-preview-label').click();
+        const block = modal.locator('.ct-inline-prompt');
+        assert.equal(await block.locator('h3').innerText(), heading);
+        assert.equal(await block.locator('textarea').inputValue(), text);
+        await block.locator('[data-copy-prompt]').click();
+        await block.getByRole('button', {name:'Copied'}).waitFor();
+        assert.equal(await p.evaluate(() => navigator.clipboard.readText()), text);
+        await close();
+      }
+      const extensions = card('extensions');
+      const previewComments = extensions.getByRole('button', {name:'Comments'});
+      await previewComments.click();
+      await extensions.getByText('Where was this taken?').waitFor();
+      await extensions.getByRole('button', {name:'Announcement'}).click();
+      assert(!(await extensions.getByText('Seven Dials, London, 1877').isVisible()));
+      assert(!(await modal.isVisible()));
+      await extensions.screenshot({path:out+'/extension-card'+width+'.png'});
+      await previewComments.click();
+      await extensions.getByRole('button', {name:'Announcement'}).click();
+      await extensions.locator('.ct-preview-label').click();
+      const demo = modal.locator('[data-demo="extensions"]');
+      const site = demo.locator('.ct-sample-site');
+      const comments = site.frameLocator('[data-sample="comments"]');
+      const announcement = site.frameLocator('[data-sample="announcement"]');
+      await announcement.getByText('Welcome to my site.').waitFor();
+      const checkPairing = async () => {
+        for (const key of ['announcement','comments']) {
+          const frame = await site.locator('[data-sample="'+key+'"]').boundingBox();
+          const button = await site.locator('[data-file="'+key+'"] button').boundingBox();
+          const gap = button.y - frame.y - frame.height;
+          assert(gap >= 0 && gap < 60, key + ' download directly below its widget');
+        }
+      };
+      await checkPairing();
+      const reply = comments.getByRole('textbox');
+      await reply.fill('Still here');
+      await demo.getByRole('button',{name:'Swap positions'}).click();
+      const message = 'Open <studio> & "friends" </script> 🌱';
+      const historyLength = await p.evaluate(()=>history.length);
+      const input = demo.getByLabel('Announcement text');
+      await input.fill('');
+      await input.pressSequentially(message);
+      await announcement.getByText(message,{exact:true}).waitFor();
+      assert.equal(await p.evaluate(()=>history.length),historyLength);
+      const downloadPackage = async (key,slot) => {
+        const pending = p.waitForEvent('download');
+        await demo.locator('[data-file="'+key+'"] button').click();
+        const file = await pending;
+        const expected = structuredClone(require('../../extensions/'+key+'.json'));
+        expected.slot = slot;
+        if(key==='announcement') expected.fields[0].value=message;
+        assert.equal(file.suggestedFilename(),expected.id+'.croptop.json');
+        assert.deepEqual(JSON.parse(fs.readFileSync(await file.path(),'utf8')),expected);
+      };
+      await checkPairing();
+      await downloadPackage('announcement','post-footer');
+      const position = key => site.locator('[data-sample="'+key+'"]').evaluate(el=>el.offsetTop);
+      assert(await position('comments') < await position('announcement'));
+      assert.equal(await reply.inputValue(),'Still here');
+      await comments.getByRole('button',{name:'Try'}).click();
+      await comments.getByText('Still here').waitFor();
+      await demo.locator('[data-widget="comments"]').click();
+      assert(!(await site.locator('[data-sample="comments"]').isVisible()));
+      assert(!(await demo.locator('[data-file="comments"]').isVisible()));
+      await demo.locator('[data-widget="comments"]').click();
+      await downloadPackage('comments','post-header');
+      await demo.getByRole('button',{name:'Swap positions'}).click();
+      await downloadPackage('announcement','above-feed');
+      await downloadPackage('comments','post-footer');
+      assert(await demo.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+      assert(await site.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+      await demo.locator('.ct-extension-demo').screenshot({path:out+'/extension-demo'+width+'.png'});
+      const extensionPrompt=await demo.locator('[data-bot-prompt]').inputValue();
+      assert(extensionPrompt.includes('4423501F-DB64-4D0D-9153-236079449489/README.md'));
+      await close();
+      await card('bots').locator('.ct-preview-label').click();
+      const bots = modal.locator('[data-demo="bots"]');
+      const menu = bots.locator('[data-journey]');
+      await menu.selectOption({label:'Build an extension'});
+      const guide = bots.locator('[data-extension-guide]');
+      assert(await guide.evaluate(el => el.open && el.scrollWidth <= el.clientWidth + 1));
+      const prompt = await bots.locator('[data-bot-prompt]').inputValue();
+      const base = 'https://crop.top/' + require('../manifest.json').find(post=>post.key==='bots').id + '/';
+      assert(prompt.includes(base + 'README.md'));
+      assert(!prompt.includes('permission to create and publish'));
+      const links = await guide.locator('a').evaluateAll(as=>as.map(a=>a.href));
+      assert.deepEqual(links,['README.md','announcement.json','comments.json'].map(name=>base+name));
+      for (const link of links) {
+        const name = new URL(link).pathname.split('/').pop();
+        assert.equal(await p.evaluate(url=>fetch(url).then(r=>r.text()),link),fs.readFileSync('../extensions/'+name,'utf8'));
+      }
+      await menu.selectOption('own');
+      assert(!(await guide.evaluate(el => el.open)));
+      await close();
       await card('studio').locator('.ct-preview-label').click();
       const grid = modal.locator('.ct-rhythm-grid');
       await grid.waitFor();
+      const steps = grid.locator('.ct-rhythm-step');
+      assert.equal(await steps.count(), 24);
+      // Photo offsets are measured from the outer edges of the buttons.
+      assert(await steps.evaluateAll(buttons => buttons.every(b => {
+        const style = getComputedStyle(b);
+        return style.backgroundOrigin === 'border-box' && style.backgroundClip === 'padding-box';
+      })));
       const instruments = grid.locator('select');
       assert.equal(await instruments.count(), 3);
       for (const select of await instruments.all()) {
@@ -138,6 +241,11 @@ function stage() {
       const doc = modal.locator('.ct-document');
       const flow = doc.locator('.ct-spec-flow');
       await flow.waitFor();
+      const article = await doc.textContent();
+      assert.match(article, /IPNS site update with Ed25519 and ML-DSA-65/);
+      assert.match(article, /Ordinary IPNS readers check Ed25519 alone/);
+      assert.match(article, /separate release keys/);
+      assert.match(article, /Sparkle’s own key/);
       await p.waitForTimeout(350);
       const center = async (item) => {
         await item.evaluate(n=>n.scrollIntoView({block:'center',behavior:'instant'}));
@@ -202,6 +310,10 @@ function stage() {
             if (images.length !== 3) throw Error('expected three platform photos');
             await Promise.all(images.map((img) => img.decode()));
           });
+          assert(await modal.evaluate(el => {
+            const css = getComputedStyle(el);
+            return parseFloat(css.scrollPaddingTop) === parseFloat(css.paddingTop) + parseFloat(css.getPropertyValue('--spacing-3'));
+          }), 'scroll padding counts the header once across repeated opens');
           await center(grid);
           await grid.screenshot({ path: out + '/downloads' + width + '.png' });
           assert(await grid.evaluate((n) => n.scrollWidth <= n.clientWidth + 1));

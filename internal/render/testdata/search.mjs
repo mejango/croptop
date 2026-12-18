@@ -39,6 +39,28 @@ try {
       try {await route.fulfill({path:root+path})}catch{await route.fulfill({status:404})}
     })
     await page.goto("http://fixture.test/")
+    if (width === 1200) {
+      const attempts = {recover:0, persistent:0, removed:0}
+      await page.route("**/probe/*.svg", route=>{
+        const key = new URL(route.request().url()).pathname.split("/").pop().split(".")[0]
+        attempts[key]++
+        if (key === "recover" && attempts[key] === 2)
+          return route.fulfill({contentType:"image/svg+xml",body:'<svg xmlns="http://www.w3.org/2000/svg" width="5" height="5"/>'})
+        return route.fulfill({status:504})
+      })
+      await page.evaluate(keys=>{
+        for (const key of keys) {
+          const img = document.body.appendChild(new Image())
+          img.id = key
+          if (key === "removed") img.onerror = ()=>img.remove()
+          loadFeedImage(img, "./probe/"+key+".svg")
+        }
+      }, Object.keys(attempts))
+      await page.waitForFunction(()=>document.querySelector("#recover").naturalWidth===5)
+      await page.waitForTimeout(1500)
+      assert.deepEqual(attempts,{recover:2,persistent:2,removed:1})
+      await page.evaluate(()=>document.querySelectorAll("#recover,#persistent").forEach(img=>img.remove()))
+    }
     const create = page.getByRole("button",{name:"Make your own site"})
     const dialog = page.locator("#fork-modal")
     for (const method of ["click","Escape"]) {
@@ -53,7 +75,8 @@ try {
       else await page.keyboard.press("Escape")
       await dialog.waitFor({state:"hidden"})
     }
-    const input=page.locator("#post-search")
+    const input=page.getByRole("searchbox", {includeHidden:true})
+    assert.equal(await input.getAttribute("type"), "text")
     await page.waitForFunction(()=>typeof searchablePosts!=="undefined" && searchablePosts?.length===32)
     for (const row of cases) {
       assert.equal(await page.evaluate(({content,query})=>findPosts([{content}],query).length>0,row),row.match,row.query)

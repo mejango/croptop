@@ -80,12 +80,20 @@
     "order": 9
   },
   {
+    "key": "extensions",
+    "title": "Extensions",
+    "label": "Extensions",
+    "tag": "custom",
+    "id": "4423501F-DB64-4D0D-9153-236079449489",
+    "order": 10
+  },
+  {
     "key": "bots",
     "title": "Bots",
     "label": "Bots",
     "tag": "start here",
     "id": "D174A1AD-E36E-4F81-AE29-93107150749D",
-    "order": 10
+    "order": 11
   },
   {
     "key": "network",
@@ -93,6 +101,6 @@
     "label": "Peers",
     "tag": "how it works",
     "id": "EDAA9F21-873F-47E2-B5EB-689003FB9B47",
-    "order": 11
+    "order": 12
   }
 ]

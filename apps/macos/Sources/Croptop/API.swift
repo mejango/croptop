@@ -32,6 +32,7 @@ struct Site: Codable, Identifiable, Hashable {
     var discordLink: String?
     var socialProfiles: [String: String] { ["twitterUsername": twitterUsername ?? "", "githubUsername": githubUsername ?? "", "telegramUsername": telegramUsername ?? "", "mastodonUsername": mastodonUsername ?? "", "discordLink": discordLink ?? ""] }
     var doNotIndex: Bool?
+    var croptopExtensions: [SiteExtension]?
     var customCodeHead: String?
     var customCodeBodyEnd: String?
 

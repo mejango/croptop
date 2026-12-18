@@ -1,0 +1,56 @@
+package store
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+func TestExtensionSettingsLimits(t *testing.T) {
+	valid := func() Extension {
+		return Extension{
+			ID: "notes", Name: "Notes", Version: "1", Slot: "post-footer", Height: 120, HTML: "<p>Notes</p>",
+			Origins: []string{"https://comments.example.org"}, Fields: []ExtensionField{{Key: "title", Label: "Title", Value: "Notes"}},
+		}
+	}
+	check := func(t *testing.T, want bool, items ...Extension) {
+		t.Helper()
+		raw, err := json.Marshal(items)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = ExtensionSettings(raw)
+		if (err == nil) != want {
+			t.Fatalf("wanted valid=%t, got %v", want, err)
+		}
+	}
+	check(t, true, valid())
+	for name, change := range map[string]func(*Extension){
+		"height":      func(x *Extension) { x.Height = 1201 },
+		"slot":        func(x *Extension) { x.Slot = "body" },
+		"size":        func(x *Extension) { x.HTML = strings.Repeat("a", 80*1024+1) },
+		"field":       func(x *Extension) { x.Fields = append(x.Fields, x.Fields[0]) },
+		"value":       func(x *Extension) { x.Fields[0].Value = strings.Repeat("a", 4097) },
+		"origins":     func(x *Extension) { x.Origins = nil },
+		"unencrypted": func(x *Extension) { x.Origins[0] = "http://comments.example.org" },
+		"wildcard":    func(x *Extension) { x.Origins[0] = "https://*.example.org" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			x := valid()
+			change(&x)
+			check(t, false, x)
+		})
+	}
+	var many []Extension
+	for _, id := range "abcdefghijklmnopq" {
+		x := valid()
+		x.ID = string(id)
+		many = append(many, x)
+	}
+	check(t, true, many[:16]...)
+	check(t, false, many...)
+	for i := range many {
+		many[i].HTML = strings.Repeat("a", 64*1024)
+	}
+	check(t, false, many[:8]...)
+}

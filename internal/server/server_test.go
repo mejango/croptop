@@ -455,3 +455,49 @@ func TestUnrenderedAttachmentIsServed(t *testing.T) {
 		t.Fatalf("missing attachment: %d", code)
 	}
 }
+
+func TestSiteExtensions(t *testing.T) {
+	s, ts := testServer(t)
+	body, ct := multipartBody(t, map[string]string{"name": "Site with extensions"}, nil)
+	code, created := do(t, "POST", ts.URL+"/v0/planets/my", body, ct)
+	if code != 200 {
+		t.Fatal(created)
+	}
+	id := created["id"].(string)
+	save := func(items string, want int) {
+		t.Helper()
+		code, result := do(t, "PUT", ts.URL+"/v0/croptop/sites/"+id, strings.NewReader(`{"custom":{"croptopExtensions":`+items+`}}`), "application/json")
+		if code != want {
+			t.Fatalf("save: %d %v", code, result)
+		}
+	}
+	pkg, err := os.ReadFile("../../examples/extensions/announcement.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	save("["+string(pkg)+"]", 200)
+	for _, invalid := range []string{"null", "[" + string(pkg) + "," + string(pkg) + "]", "[" + strings.Replace(string(pkg), `"origins": []`, `"origins": ["https://example.com/any"]`, 1) + "]", `[{}]`} {
+		save(invalid, 400)
+	}
+	for _, present := range []bool{true, false} {
+		if !present {
+			save("[]", 200)
+		}
+		site, err := s.Store.Site(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := site.Raw["croptopExtensions"]; ok != present {
+			t.Fatal("unexpected stored packages")
+		}
+		for _, file := range []string{"planet.json", "index.html"} {
+			b, err := os.ReadFile(filepath.Join(s.Store.PublicDir(id), file))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if bytes.Contains(b, []byte("croptopExtensions")) != present {
+				t.Errorf("unexpected packages in %s, want present %t", file, present)
+			}
+		}
+	}
+}

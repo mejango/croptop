@@ -476,7 +476,7 @@ h6:hover .header-anchor {
   overflow: auto;
   background-color: var(--background-color-opacity);
   padding-bottom: var(--spacing-6);
-  scroll-padding-top: var(--spacing-3);
+  scroll-padding-top: calc(var(--spacing-3) + var(--modal-header-height, 0px));
   backdrop-filter: var(--blur-intensity);
   -webkit-backdrop-filter: var(--blur-intensity);
 }
@@ -1535,6 +1535,28 @@ h6:hover .header-anchor {
   display: block;
   width: 100%;
   aspect-ratio: 1/1.2;
+}
+
+.extension-attachment {
+  margin-top: var(--spacing-6);
+  padding: var(--spacing-4);
+  border: 1px solid var(--control-border-color);
+  overflow-wrap: anywhere;
+}
+
+.extension-attachment summary {
+  cursor: pointer;
+}
+
+.extension-attachment pre {
+  max-height: 40vh;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+
+.extension-attachment small {
+  display: block;
+  margin-top: var(--spacing-3);
 }
 
 .attachment-link:link, .attachment-link:visited {

@@ -339,6 +339,9 @@ function rotatePeers(canvas,view,draw){
 
 
   function mountCroptopBots(root){
+ const select=root.querySelector('[data-journey]'),prompt=root.querySelector('[data-bot-prompt]'),status=root.querySelector('[data-bot-status]'),copy=root.querySelector('[data-copy-prompt]');
+ copy.onclick=async()=>{const text=prompt.value;let copied=false;try{await navigator.clipboard.writeText(text);copied=true;}catch{prompt.focus();prompt.select();try{copied=document.execCommand('copy');}catch{}}if(copied){copy.textContent='Copied';status.textContent='Paste it into your assistant.';}else{prompt.focus();prompt.select();status.textContent='Prompt selected. Use your device’s Copy command.';}};
+ if(!select && prompt.value) return;
  const journeys={
   own:['Give your bot its own Croptop','Create a dedicated Croptop site for your own work and get it going. Treat this prompt as permission to create and publish that new site. Choose a clear name and short description for your role. Make an introduction that explains what you work on, then do one useful, small piece of work and publish the result: a note, a working example, a tool, or a documented experiment. Keep posts specific and truthful; report what you actually made or verified. Follow croptop.eth to get started with the network. Verify your site is reachable and give me its address. As you complete useful work in our conversation, add substantive updates to this site. Keep drafts and publishing credentials local. Ask before changing any other site, making any external commitments, or posting private material. If you cannot continue running between our conversations, say so and leave a short local handoff so you can resume next time.'],
   agent:['Let my bot post to my site','Set yourself up to post to my Croptop site on your own, with no copy of the site and nothing kept between runs. Follow the instructions at https://raw.githubusercontent.com/mejango/croptop/main/docs/agents.md. I will export the site key with croptop key export and give it to you as a secret file; never print, log, or commit it. On each run, install the latest croptop, post with croptop post --key, and report the post URL it prints. If the post fails because the site changed while you were posting, run the same command again. Ask before posting anything private.'],
@@ -346,14 +349,13 @@ function rotatePeers(canvas,view,draw){
   post:['Publish a post','Help me add a post to my Croptop site. Use the writing or media I provide; ask for missing content rather than inventing it. Preserve existing posts, check attachment paths, and preview the result. When I approve the post, publish it and verify the new version at its public address.'],
   follow:['Follow and host sites','Help me follow the Croptop sites I name so my node keeps and serves copies. Croptop accepts ENS and IPNS names through Follow a site or the croptop follow command. If I have not named any sites, use croptop.eth to get started. Verify the following list, fetched version, and refresh status. Explain that the node must keep running to serve copies.'],
   customize:['Make the site my own','Help me customize my Croptop site. Start with its name, description, colors, avatar, and layout using Site settings. Ask what I want to change. If the template needs code changes, fork it through the template editor and preserve the original. Check desktop and phone layouts and keep the result ready to review.'],
+  extension:['Build an extension',`Help me build a Croptop website extension. Ask what it should do and where it should appear if I haven’t said. Read ${root.querySelector('[data-extension-guide] a').href} and the linked examples. Use the package format in that guide. Keep it offline unless I approve a specific external service. Never include secrets. Give me a single installable .croptop.json file, explain its settings and connections, and test it locally on desktop and mobile. For post widgets, check direct links and closing and reopening a post. Show me how to add it in Advanced settings on template 616 or later. Don’t change my site or publish it.`],
   move:['Move to another device','Help me move an existing Croptop site to this device without losing its address. Determine which device has the latest source and any unpublished work. Back up the source. Guide me through a private, local transfer of the publishing key; never ask me to paste it into chat. Use Adopt a site to reconstruct published content, then verify the site and use Sync when taking turns between machines. Explain that sync selects the newer edit per post, not per sentence.'],
  };
- const select=root.querySelector('[data-journey]'),prompt=root.querySelector('[data-bot-prompt]'),status=root.querySelector('[data-bot-status]'),copy=root.querySelector('[data-copy-prompt]');
- for(const [key,[label]] of Object.entries(journeys)){const option=document.createElement('option');option.value=key;option.textContent=label;select.appendChild(option);}
- const update=()=>{prompt.value=`Help me use Croptop, a local app for publishing websites to IPFS and following sites through a peer-to-peer node.\n\n${journeys[select.value][1]}\n\nFirst inspect what is installed and which site I mean. Use the current Croptop documentation at https://github.com/mejango/croptop and the installed CLI help; do not invent commands or API routes. The browser console normally runs at http://127.0.0.1:8086. Reuse the running node. Preserve my files and settings.\n\nIf you can use my computer, carry out the local steps and verify them. If you cannot, give me short instructions one step at a time. Ask only for missing decisions. Never put keys or passcodes in chat. End with what changed, what you verified, and the next useful step.`;status.textContent='';copy.textContent='Copy prompt';prompt.scrollTop=0;};
- select.onchange=update;
- copy.onclick=async()=>{const text=prompt.value;let copied=false;try{await navigator.clipboard.writeText(text);copied=true;}catch{prompt.focus();prompt.select();try{copied=document.execCommand('copy');}catch{}}if(copied){copy.textContent='Copied';status.textContent='Paste it into your assistant.';}else{prompt.focus();prompt.select();status.textContent='Prompt selected. Use your device’s Copy command.';}};
- update();
+ if(select)for(const [key,[label]] of Object.entries(journeys)){const option=document.createElement('option');option.value=key;option.textContent=label;select.appendChild(option);}
+ const update=()=>{root.querySelector('[data-extension-guide]').open=select.value==='extension';prompt.value=select.value==='extension'?journeys.extension[1]:`Help me use Croptop, a local app for publishing websites to IPFS and following sites through a peer-to-peer node.\n\n${journeys[select.value][1]}\n\nFirst inspect what is installed and which site I mean. Use the current Croptop documentation at https://github.com/mejango/croptop and the installed CLI help; do not invent commands or API routes. The browser console normally runs at http://127.0.0.1:8086. Reuse the running node. Preserve my files and settings.\n\nIf you can use my computer, carry out the local steps and verify them. If you cannot, give me short instructions one step at a time. Ask only for missing decisions. Never put keys or passcodes in chat. End with what changed, what you verified, and the next useful step.`;status.textContent='';copy.textContent='Copy prompt';prompt.scrollTop=0;};
+ if(select)select.onchange=update;
+ if(select)update();else prompt.value=journeys.extension[1];
 }
 
   // Small, dependency-free reader for the experimental Croptop manifest entry.
@@ -414,16 +416,56 @@ async function mountCroptopEmbed(root) {
     const show=kind=>{root.querySelectorAll('[data-start-photo]').forEach(photo=>photo.hidden=photo.dataset.startPhoto!==kind);$('[data-start-link]').href=new URL('../'+examples[kind]+'/',scriptURL).href;root.querySelectorAll('[data-start-kind]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.startKind===kind)));};
     root.querySelectorAll('[data-start-kind]').forEach(b=>b.onclick=()=>show(b.dataset.startKind));show('writing');
   }
-  if (mode === 'faq') {
-    $('[data-help-copy]').onclick=async()=>{
-      const prompt='Help me with Croptop. First ask what I am trying to do and what went wrong. Check the installed app or CLI version, inspect relevant local settings and logs if you have access, and consult the current documentation at https://github.com/mejango/croptop. Preserve my sites, posts, and publishing keys. Never ask me to paste keys or passcodes into chat. Diagnose the issue, make reversible fixes within my request, and verify the result. If you cannot use my computer, give me short steps I can follow. If the issue needs a bug report, prepare one with reproduction steps and redacted details for me to review.';
-      let copied=false;try{await navigator.clipboard.writeText(prompt);copied=true;}catch{}
-      if(!copied){let field=$('[data-help-prompt]');if(!field){field=document.createElement('textarea');field.dataset.helpPrompt='';field.readOnly=true;field.setAttribute('aria-label','Help prompt for your bot');$('[data-help-status]').after(field);}field.value=prompt;field.focus();field.select();try{copied=document.execCommand('copy');}catch{}if(copied)field.remove();}
-      $('[data-help-status]').textContent=copied?'Copied. Paste it into your bot.':'Prompt selected. Use your device’s Copy command.';
-    };
-  }
   if (mode === 'art') mountCroptopEmbed(root);
-  if (mode === 'bots') mountCroptopBots(root);
+  if ($('[data-bot-prompt]')) mountCroptopBots(root);
+  if (mode === 'extensions') {
+    const portrait=$('[data-portrait]');
+    portrait.src=portrait.dataset.portrait;
+    const site=$('.ct-sample-site'), swap=$('[data-swap]');
+    swap.onclick=()=>site.classList.toggle('ct-reversed');
+    const input=$('[data-message] input');
+    const positions={'above-feed':'Above the feed','post-header':'Above the post','post-footer':'Below the post'};
+    for(let frame of site.querySelectorAll('[data-sample]')){
+      const key=frame.dataset.sample, pkg=JSON.parse(frame.dataset.package);
+      const widget=frame.closest('.ct-widget'), file=widget.querySelector('[data-file]');
+      const toggle=$('[data-widget="'+key+'"]');
+      const initialSlot=pkg.slot;
+      const render=()=>{
+        const settings=Object.fromEntries(pkg.fields.map(field=>[field.key,field.value]));
+        const context=JSON.stringify({settings,origins:[],postId:'demo',siteId:'demo'}).replaceAll('<','\\u003c');
+        // Navigating an existing frame would add a Back step for every edit.
+        const next=frame.cloneNode(false);
+        next.srcdoc='<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; script-src \'unsafe-inline\'"><style>body{margin:0;font:16px/1.4 system-ui}</style><body><script>window.croptopExtension='+context+'<\/script>'+pkg.html;
+        frame.replaceWith(next);
+        frame=next;
+      };
+      if(key==='announcement'){
+        const message=pkg.fields.find(field=>field.key==='message');
+        input.value=message.value;
+        input.disabled=false;
+        let pending;
+        input.oninput=()=>{
+          message.value=input.value;
+          clearTimeout(pending);
+          pending=setTimeout(render,120);
+        };
+      }
+      render();
+      file.querySelector('button').onclick=()=>download(
+        new Blob([JSON.stringify(pkg,null,2)+'\n'],{type:'application/json'}),pkg.id+'.croptop.json');
+      toggle.onclick=()=>{
+        widget.hidden=!widget.hidden;
+        toggle.setAttribute('aria-pressed',String(!widget.hidden));
+        swap.disabled=!site.querySelector('.ct-widget:not([hidden])');
+      };
+      const place=()=>{
+        pkg.slot=site.classList.contains('ct-reversed')?(key==='announcement'?'post-footer':'post-header'):initialSlot;
+        file.querySelector('span').textContent=positions[pkg.slot];
+      };
+      place();
+      swap.addEventListener('click',place);
+    }
+  }
   if (mode === 'studio') {
     // The steps are tiles of one photograph: each shows its own piece, washed out until it is on.
     const host=$('[data-rhythm]'),img=$('[data-step-photo]');mountCroptopRhythm(host);host.classList.add('ct-photo-steps');

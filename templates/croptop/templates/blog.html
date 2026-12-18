@@ -39,7 +39,7 @@
     );
     const post = await response.json();
 
-    const imageName = post.hasVideo ? '_videoThumbnail.png' : post.hasAudio ? '_audioThumbnail.png' : post.heroImageFilename ? post.heroImageFilename : post.attachments.length && post.attachments[Math.floor(Math.random() * post.attachments.length)];
+    const imageName = post.hasVideo ? '_videoThumbnail.png' : post.hasAudio ? '_audioThumbnail.png' : post.heroImageFilename ? post.heroImageFilename : pickImageAttachment(post.attachments);
 
     const imageSrc = imageName && './' + imageName;
     const videoSrc = {{ article.hasVideo }} ? './' + '{{ article.videoFilename }}' : null;

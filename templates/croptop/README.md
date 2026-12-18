@@ -40,6 +40,10 @@ collection (a revnet plus a 721 hook) from the `$` button in the header.
 | `assets/scripts/croptop.js` | `window.croptop`: the runtime widgets attached to posts can use (site, post, env, chains, wallet, ipfs) |
 | `dev/` | Render and serve the template locally without Planet |
 
+## Website extensions
+
+Use [website extensions](../../examples/extensions/README.md) to add announcements, comments or other widgets without forking the bundled template. Site settings control the order and the values each widget receives.
+
 ## Custom code
 
 A site's Page head and End of page code runs once per page load. Tapping a post

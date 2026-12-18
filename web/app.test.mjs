@@ -102,6 +102,7 @@ test('Storage requires saved opt-in and preserves settings across tabs and P2P s
       assert.equal(mutations[0].body.gateway, gateway);
       assert.equal(mutations[0].body.about, 'Edited on the Site tab');
       assert.equal(mutations[0].body.custom.customCodeHeadEnabled, true);
+      assert.ok(!('croptopExtensions' in mutations[0].body.custom));
       assert.deepEqual(mutations[1].body, {highlightColor: '#abc', collectionCategory: '2'});
       assert.equal(await page.locator('.state a').getAttribute('href'), site.croptopURL, 'Use the canonical URL returned by the server');
       await page.getByRole('link', {name: 'Settings', exact: true}).click();
@@ -149,6 +150,55 @@ test('Storage requires saved opt-in and preserves settings across tabs and P2P s
         await tab('Site').click();
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
         await page.screenshot({path: '/tmp/croptop-colors-mobile.png', fullPage: true});
+        await tab('Advanced').click();
+        const panel = page.getByRole('group', {name: 'Extensions', exact: true});
+        const add = item => panel.getByLabel('Add extension').setInputFiles({
+          name: 'extension.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(item)),
+        });
+        const first = {id: 'notice', name: 'Notice', version: '1', slot: 'site-header', height: 80,
+          html: '<script>window.ranPackage = true</script>', origins: [], fields: []};
+        const second = {...first, id: 'links', name: 'Links', origins: ['https://example.org'],
+          fields: [{key: 'message', label: 'Message', value: 'Original'}]};
+        await add({id: 'broken'});
+        await page.getByText('Choose a Croptop extension JSON file.').waitFor();
+        await add(first);
+        await panel.getByText('Notice 1').waitFor();
+        await add(first);
+        await page.getByText('Remove the existing extension before adding it again.').waitFor();
+        await add(second);
+        await panel.getByText('Declared connections to https://example.org').waitFor();
+        await panel.getByLabel('Message').fill('Edited');
+        await panel.getByRole('button', {name: 'Up'}).last().click();
+        assert.equal(await panel.locator('legend').nth(1).innerText(), 'Links 1');
+        assert.equal(await page.evaluate(() => window.ranPackage), undefined);
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+        const save = async () => {
+          await page.getByRole('button', {name: 'Save settings'}).click();
+          await page.getByRole('heading', {name: 'Legacy site', exact: true}).waitFor();
+          await page.getByRole('link', {name: 'Settings', exact: true}).click();
+          await tab('Advanced').click();
+          return mutations.filter(m => m.method === 'PUT').at(-1).body.custom;
+        };
+        second.fields[0].value = 'Edited';
+        const pendingDownload = page.waitForEvent('download');
+        await panel.getByRole('button', {name: 'Export'}).first().click();
+        const download = await pendingDownload;
+        assert.equal(download.suggestedFilename(), 'links.croptop.json');
+        const buffer = await readFile(await download.path());
+        assert.deepEqual(JSON.parse(buffer.toString()), second);
+        await panel.getByRole('button', {name: 'Remove'}).first().click();
+        await panel.getByLabel('Add extension').setInputFiles({
+          name: download.suggestedFilename(), mimeType: 'application/json', buffer,
+        });
+        await panel.getByRole('button', {name: 'Up'}).last().click();
+        assert.equal(await panel.getByLabel('Message').inputValue(), 'Edited');
+        assert.equal(await page.evaluate(() => window.ranPackage), undefined);
+        assert.deepEqual((await save()).croptopExtensions, [second, first]);
+        assert.equal(await panel.getByLabel('Message').inputValue(), 'Edited');
+        assert.ok(!('croptopExtensions' in await save()));
+        await panel.getByRole('button', {name: 'Remove'}).first().click();
+        await panel.getByRole('button', {name: 'Remove'}).click();
+        assert.deepEqual((await save()).croptopExtensions, []);
       }
       assert.deepEqual(errors, []);
       await context.close();
@@ -203,7 +253,7 @@ test('Search keeps the console in place, scopes local results and cancels stale 
     await list.first().waitFor();
     await page.getByRole('button', {name: 'Show more'}).click();
     await list.nth(1).waitFor();
-    assert.deepEqual(requests.at(-1), {q: '"a & b"', scope: 'all', limit: '50', offset: '1'});
+    assert.deepEqual(requests.at(-1), {q: '"a & b"', scope: 'all', limit: '50', offset: '1', visual: '1'});
     assert.equal(await list.first().getAttribute('href'), '/f/peer/post/');
     assert.equal(await list.first().getAttribute('target'), '_blank');
     assert.match(await list.first().textContent(), /"a & b"<b>text<\/b>/);

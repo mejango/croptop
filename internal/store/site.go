@@ -157,6 +157,7 @@ func publicHostEndpoint(raw json.RawMessage) string {
 }
 
 var publicSiteKeys = []string{
+	ExtensionsKey,
 	"id", "name", "about", "ipns", "created", "updated", "contributors",
 	"plausibleEnabled", "plausibleDomain", "plausibleAPIServer",
 	"juiceboxEnabled", "juiceboxProjectID", "juiceboxProjectIDGoerli",

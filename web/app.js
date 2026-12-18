@@ -11,6 +11,11 @@
     for (const kid of kids.flat()) if (kid !== null && kid !== undefined) el.append(kid.nodeType ? kid : document.createTextNode(kid));
     return el;
   };
+  function downloadBlob(blob, download) {
+    const href = URL.createObjectURL(blob);
+    h("a", { href, download }).click();
+    setTimeout(() => URL.revokeObjectURL(href), 1000);
+  }
   const APPLE = 978307200;
   const when = (apple) => apple ? new Date((apple + APPLE) * 1000) : null;
   const ago = (d) => {
@@ -658,10 +663,77 @@
     renderPreview();
   };
 
+  // Only render metadata as text in the console. Package HTML belongs on the published site.
+  function extensionEditor(installed) {
+    const slots = new Map([["site-header", "Site header"], ["above-feed", "Above feed"], ["post-header", "Post header"], ["post-footer", "Post footer"], ["site-footer", "Site footer"]]);
+    const initial = JSON.stringify(installed ?? []);
+    const items = JSON.parse(initial);
+    const list = h("div", { class: "extension-list" });
+    const maxBytes = 128 * 1024;
+    function exportPackage(item) {
+      const file = new Blob([JSON.stringify(item)], { type: "application/json" });
+      if (file.size > maxBytes) return toast("Reduce the extension to 128 KB before exporting.", true);
+      downloadBlob(file, item.id.replace(/[^a-zA-Z0-9_.-]/g, "_") + ".croptop.json");
+    }
+    function render() {
+      list.replaceChildren(...items.map((item, i) => {
+        const move = delta => {
+          items.splice(i, 1);
+          items.splice(i + delta, 0, item);
+          render();
+        };
+        return h("fieldset", {},
+          h("legend", {}, item.name + " " + item.version),
+          h("span", {}, slots.get(item.slot)),
+          h("span", { class: "help" }, item.origins.length ? "Declared connections to " + item.origins.join(", ") : "No external connections declared"),
+          item.fields.map(field => h("label", {}, field.label, h("textarea", { rows: 2, oninput: e => { field.value = e.target.value; } }, field.value))),
+          h("div", { class: "row" },
+            h("button", { type: "button", class: "btn", disabled: i ? null : "", onclick: () => move(-1) }, "Up"),
+            h("button", { type: "button", class: "btn", disabled: i + 1 < items.length ? null : "", onclick: () => move(1) }, "Down"),
+            h("button", { type: "button", class: "btn", onclick: () => exportPackage(item) }, "Export"),
+            h("button", { type: "button", class: "btn quiet danger", onclick: () => { items.splice(i, 1); render(); } }, "Remove")));
+      }));
+    }
+    render();
+    const picker = h("input", { type: "file", accept: ".json,application/json", onchange: async () => {
+      const file = picker.files[0];
+      if (!file) return;
+      picker.disabled = true;
+      try {
+        if (file.size > maxBytes) throw new Error("Choose an extension file up to 128 KB.");
+        const item = JSON.parse(await file.text());
+        const text = value => typeof value === "string";
+        if (!item || ![item.id, item.name, item.version, item.html].every(text) ||
+            !slots.has(item.slot) || !Number.isInteger(item.height) ||
+            !Array.isArray(item.origins) || !item.origins.every(text) ||
+            !Array.isArray(item.fields) || !item.fields.every(f => f && [f.key, f.label, f.value].every(text)))
+          throw new Error("Choose a Croptop extension JSON file.");
+        if (items.some(other => other.id === item.id)) throw new Error("Remove the existing extension before adding it again.");
+        items.push(item);
+        render();
+      } catch (error) {
+        toast(error instanceof SyntaxError ? "Invalid extension JSON." : error.message, true);
+      } finally {
+        picker.disabled = false;
+        picker.value = "";
+      }
+    }});
+    return {
+      panel: h("fieldset", { class: "extensions" }, h("legend", {}, "Extensions"),
+        h("span", { class: "help" }, "Only install extensions you trust. The code and all settings become public when you publish. Never enter secrets."),
+        list, h("label", {}, "Add extension", picker)),
+      changes() {
+        if (picker.disabled) throw new Error("Wait for the extension to finish loading.");
+        return JSON.stringify(items) === initial ? {} : { croptopExtensions: items };
+      },
+    };
+  }
+
   views.settings = async (id) => {
     const site = siteById(id); if (!site) return views.home();
     const m = $("#main");
     const [tmpl, settings, gateways] = await Promise.all([template(), api("GET", `/v0/croptop/sites/${id}/settings`), api("GET", "/v0/croptop/gateways")]);
+    const extensions = extensionEditor(site.croptopExtensions);
     const appearance = h("fieldset", {}, h("legend", {}, "Website colors"));
     const basic = h("fieldset", {}, h("legend", {}, "Shop"));
     basic.append(h("button", { type: "button", class: "btn", onclick: async (e) => {
@@ -775,7 +847,7 @@
           gateway: $("[name=gateway]", form).value,
           storage: useHost.checked ? "hosted" : "p2p",
           host: $("[name=host]", form).value,
-          custom: { customCodeHead: $("[name=customCodeHead]", form).value, customCodeHeadEnabled: !!$("[name=customCodeHead]", form).value.trim(),
+          custom: { ...extensions.changes(), customCodeHead: $("[name=customCodeHead]", form).value, customCodeHeadEnabled: !!$("[name=customCodeHead]", form).value.trim(),
                     customCodeBodyEnd: $("[name=customCodeBodyEnd]", form).value, customCodeBodyEndEnabled: !!$("[name=customCodeBodyEnd]", form).value.trim(),
                     doNotIndex: $("[name=doNotIndex]", form).checked },
         });
@@ -804,7 +876,7 @@
         h("label", {}, "Gateway", h("select", { name: "gateway" }, ...gateways.map((g) => h("option", { value: g.Key, selected: (site.croptopGateway || "crop.top") === g.Key ? "" : null }, g.Name))), h("span", { class: "help" }, "Where links to your site point, written into its absolute links. crop.top is used only while hosting is enabled above; P2P sites use a public IPFS gateway instead.")),
         h("label", {}, "ENS domain", h("input", { type: "text", name: "domain", value: site.domain || "", placeholder: "yoursite.eth" }), h("span", { class: "help" }, "Point the domain's content hash at ", h("code", {}, "ipns://" + site.ipns), " once, then every publish updates it."))));
     panels.Money.append(basic);
-    panels.Advanced.append(advanced,
+    panels.Advanced.append(extensions.panel, advanced,
       h("label", { class: "row" }, h("input", { type: "checkbox", name: "doNotIndex", checked: site.doNotIndex ? "" : null, style: "width:auto" }), " Ask search engines not to index"),
       h("fieldset", {}, h("legend", {}, "Custom code"),
         h("label", {}, "In <head>", h("textarea", { name: "customCodeHead", style: "min-height:90px" }, site.customCodeHead || "")),
@@ -837,9 +909,7 @@
         const response = await fetch(`/v0/croptop/sites/${id}/key`, { headers: consoleHeaders });
         if (!response.ok) throw new Error((await response.json()).error);
         if (download) {
-          const href = URL.createObjectURL(await response.blob());
-          h("a", { href, download: `${site.name}.pem` }).click();
-          setTimeout(() => URL.revokeObjectURL(href), 1000);
+          downloadBlob(await response.blob(), `${site.name}.pem`);
         } else {
           keyBox.value = await response.text();
           keyBox.hidden = false;

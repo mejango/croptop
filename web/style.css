@@ -88,6 +88,10 @@ form.sheet.wide { max-width: 1100px; }
 .settings-tabs button[aria-selected=true] { color: var(--ink); border-bottom-color: var(--hot); }
 .settings-tabs button:focus-visible { outline: 2px solid var(--hot); outline-offset: 3px; }
 .settings-panel { display: grid; gap: 16px; min-width: 0; }
+.extensions, .extension-list, .extension-list fieldset, .extensions input { min-width: 0; overflow-wrap: anywhere; }
+.extension-list { display: grid; gap: 12px; }
+.extension-list:empty { display: none; }
+.extension-list textarea { min-height: 0; font: inherit; }
 .settings-panel[hidden] { display: none; }
 .settings-link { padding: 0; border: 0; background: none; color: var(--hot); font: inherit; cursor: pointer; text-decoration: underline; }
 .editor { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }

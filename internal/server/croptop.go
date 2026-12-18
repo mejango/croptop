@@ -205,7 +205,18 @@ func (s *Server) routesCroptop(mux *http.ServeMux) {
 			site.Raw = map[string]json.RawMessage{}
 		}
 		for k, v := range in.Custom {
-			if strings.HasPrefix(k, "customCode") || k == "doNotIndex" || strings.HasSuffix(k, "Username") || k == "discordLink" || k == "plausibleEnabled" || k == "plausibleDomain" || k == "plausibleAPIServer" {
+			if k == store.ExtensionsKey {
+				checked, err := store.ExtensionSettings(v)
+				if err != nil {
+					writeErr(w, 400, err)
+					return
+				}
+				if string(checked) == "[]" {
+					delete(site.Raw, k)
+				} else {
+					site.Raw[k] = checked
+				}
+			} else if strings.HasPrefix(k, "customCode") || k == "doNotIndex" || strings.HasSuffix(k, "Username") || k == "discordLink" || k == "plausibleEnabled" || k == "plausibleDomain" || k == "plausibleAPIServer" {
 				site.Raw[k] = v
 			}
 		}

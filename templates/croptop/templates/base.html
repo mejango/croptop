@@ -52,6 +52,82 @@
         {% endblock %}
       </div>
     </div>
+    {% if planet.croptopExtensions.count > 0 %}
+    <script>
+    (() => {
+      const body = document.getElementById("body-dom");
+      const feed = document.getElementById("post-frames-container");
+      const header = document.getElementById("post-header");
+      const end = document.getElementById("post-custom") || document.getElementById("post-content");
+      if (!body || !header || !end) return;
+
+      function slot(element, position) {
+        const container = document.createElement("div");
+        element.insertAdjacentElement(position, container);
+        return container;
+      }
+      const slots = {
+        "site-header": slot(body, "afterbegin"),
+        "site-footer": slot(body, "beforeend"),
+        "post-header": slot(header, "afterend"),
+        "post-footer": slot(end, "afterend")
+      };
+      if (feed) slots["above-feed"] = slot(feed, "beforebegin");
+
+      function frame(pkg, site, postId) {
+        const origins = pkg.origins.map(value => {
+          const url = new URL(value);
+          if (url.protocol !== "https:" || value !== url.origin || /[^a-z0-9.:/-]/.test(value)) throw Error();
+          return url.origin;
+        });
+        const settings = Object.fromEntries(pkg.fields.map(f => [f.key, f.value]));
+        const context = JSON.stringify({siteId:site.id, ipns:site.ipns, postId, settings, origins}).replace(/</g, "\\u003c");
+        const policy = "default-src 'none'; base-uri 'none'; form-action 'none'; script-src 'unsafe-inline'; " +
+          "style-src 'unsafe-inline'; img-src data:; connect-src " + (origins.join(" ") || "'none'");
+        const el = document.createElement("iframe");
+        el.title = pkg.name;
+        el.dataset.extension = pkg.id;
+        el.setAttribute("sandbox", "allow-scripts");
+        el.referrerPolicy = "no-referrer";
+        el.style.cssText = "display:block;width:100%;border:0;margin:12px 0";
+        el.height = Math.min(1200, Math.max(32, Number(pkg.height)));
+        el.srcdoc = '<!doctype html><meta http-equiv="Content-Security-Policy" content="' + policy + '">' +
+          '<meta name="referrer" content="no-referrer"><style>body{margin:0;font:16px/1.4 system-ui;overflow-wrap:anywhere}</style>' +
+          '<body><script>window.croptopExtension=' + context + '<\/script>' + pkg.html;
+        return el;
+      }
+
+      let site, postId = null;
+      function mount(postSlots) {
+        if (!site || (postSlots && !postId)) return;
+        for (const pkg of site.croptopExtensions) {
+          try {
+            if (!Object.hasOwn(slots, pkg.slot) || pkg.slot.startsWith("post-") !== postSlots) continue;
+            slots[pkg.slot].append(frame(pkg, site, postSlots ? postId : null));
+          } catch { console.warn("Skipped an invalid Croptop extension"); }
+        }
+      }
+      window.addEventListener("croptop:navigate", event => {
+        slots["post-header"].replaceChildren();
+        slots["post-footer"].replaceChildren();
+        postId = event.detail.postId;
+        mount(true);
+      });
+      function ready(data) {
+        if (site || !Array.isArray(data.croptopExtensions)) return;
+        site = data;
+        mount(false);
+        mount(true);
+      }
+      if (feed) {
+        window.addEventListener("croptop:feed", event => ready(event.detail), {once:true});
+      } else {
+        fetch("{{ assets_prefix }}planet.json").then(r => r.json()).then(ready)
+          .catch(() => console.warn("Site extensions unavailable"));
+      }
+    })();
+    </script>
+    {% endif %}
     {% if custom_code_body_end.count > 0 %}{{ custom_code_body_end }}{% endif %}
   </body>
 </html>

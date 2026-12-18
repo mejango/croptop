@@ -23,16 +23,56 @@
     const show=kind=>{root.querySelectorAll('[data-start-photo]').forEach(photo=>photo.hidden=photo.dataset.startPhoto!==kind);$('[data-start-link]').href=new URL('../'+examples[kind]+'/',scriptURL).href;root.querySelectorAll('[data-start-kind]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.startKind===kind)));};
     root.querySelectorAll('[data-start-kind]').forEach(b=>b.onclick=()=>show(b.dataset.startKind));show('writing');
   }
-  if (mode === 'faq') {
-    $('[data-help-copy]').onclick=async()=>{
-      const prompt='Help me with Croptop. First ask what I am trying to do and what went wrong. Check the installed app or CLI version, inspect relevant local settings and logs if you have access, and consult the current documentation at https://github.com/mejango/croptop. Preserve my sites, posts, and publishing keys. Never ask me to paste keys or passcodes into chat. Diagnose the issue, make reversible fixes within my request, and verify the result. If you cannot use my computer, give me short steps I can follow. If the issue needs a bug report, prepare one with reproduction steps and redacted details for me to review.';
-      let copied=false;try{await navigator.clipboard.writeText(prompt);copied=true;}catch{}
-      if(!copied){let field=$('[data-help-prompt]');if(!field){field=document.createElement('textarea');field.dataset.helpPrompt='';field.readOnly=true;field.setAttribute('aria-label','Help prompt for your bot');$('[data-help-status]').after(field);}field.value=prompt;field.focus();field.select();try{copied=document.execCommand('copy');}catch{}if(copied)field.remove();}
-      $('[data-help-status]').textContent=copied?'Copied. Paste it into your bot.':'Prompt selected. Use your device’s Copy command.';
-    };
-  }
   if (mode === 'art') mountCroptopEmbed(root);
-  if (mode === 'bots') mountCroptopBots(root);
+  if ($('[data-bot-prompt]')) mountCroptopBots(root);
+  if (mode === 'extensions') {
+    const portrait=$('[data-portrait]');
+    portrait.src=portrait.dataset.portrait;
+    const site=$('.ct-sample-site'), swap=$('[data-swap]');
+    swap.onclick=()=>site.classList.toggle('ct-reversed');
+    const input=$('[data-message] input');
+    const positions={'above-feed':'Above the feed','post-header':'Above the post','post-footer':'Below the post'};
+    for(let frame of site.querySelectorAll('[data-sample]')){
+      const key=frame.dataset.sample, pkg=JSON.parse(frame.dataset.package);
+      const widget=frame.closest('.ct-widget'), file=widget.querySelector('[data-file]');
+      const toggle=$('[data-widget="'+key+'"]');
+      const initialSlot=pkg.slot;
+      const render=()=>{
+        const settings=Object.fromEntries(pkg.fields.map(field=>[field.key,field.value]));
+        const context=JSON.stringify({settings,origins:[],postId:'demo',siteId:'demo'}).replaceAll('<','\\u003c');
+        // Navigating an existing frame would add a Back step for every edit.
+        const next=frame.cloneNode(false);
+        next.srcdoc='<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; script-src \'unsafe-inline\'"><style>body{margin:0;font:16px/1.4 system-ui}</style><body><script>window.croptopExtension='+context+'<\/script>'+pkg.html;
+        frame.replaceWith(next);
+        frame=next;
+      };
+      if(key==='announcement'){
+        const message=pkg.fields.find(field=>field.key==='message');
+        input.value=message.value;
+        input.disabled=false;
+        let pending;
+        input.oninput=()=>{
+          message.value=input.value;
+          clearTimeout(pending);
+          pending=setTimeout(render,120);
+        };
+      }
+      render();
+      file.querySelector('button').onclick=()=>download(
+        new Blob([JSON.stringify(pkg,null,2)+'\n'],{type:'application/json'}),pkg.id+'.croptop.json');
+      toggle.onclick=()=>{
+        widget.hidden=!widget.hidden;
+        toggle.setAttribute('aria-pressed',String(!widget.hidden));
+        swap.disabled=!site.querySelector('.ct-widget:not([hidden])');
+      };
+      const place=()=>{
+        pkg.slot=site.classList.contains('ct-reversed')?(key==='announcement'?'post-footer':'post-header'):initialSlot;
+        file.querySelector('span').textContent=positions[pkg.slot];
+      };
+      place();
+      swap.addEventListener('click',place);
+    }
+  }
   if (mode === 'studio') {
     // The steps are tiles of one photograph: each shows its own piece, washed out until it is on.
     const host=$('[data-rhythm]'),img=$('[data-step-photo]');mountCroptopRhythm(host);host.classList.add('ct-photo-steps');

@@ -1,0 +1,77 @@
+package store
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"strings"
+)
+
+const ExtensionsKey = "croptopExtensions"
+
+type Extension struct {
+	ID      string           `json:"id"`
+	Name    string           `json:"name"`
+	Version string           `json:"version"`
+	Slot    string           `json:"slot"`
+	Height  int              `json:"height"`
+	HTML    string           `json:"html"`
+	Origins []string         `json:"origins"`
+	Fields  []ExtensionField `json:"fields"`
+}
+
+type ExtensionField struct {
+	Key   string `json:"key"`
+	Label string `json:"label"`
+	Value string `json:"value"`
+}
+
+var extensionKey = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_.-]{0,63}$`)
+var extensionOrigin = regexp.MustCompile(`^https://[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$`)
+
+// Normalize installed packages before they become public site data. The
+// browser only receives the fields supported by this version of the host.
+func ExtensionSettings(raw json.RawMessage) (json.RawMessage, error) {
+	var items []Extension
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.DisallowUnknownFields()
+	if err := d.Decode(&items); err != nil || items == nil || len(items) > 16 {
+		return nil, fmt.Errorf("choose a list of up to 16 valid extensions")
+	}
+	ids := map[string]bool{}
+	for i, x := range items {
+		if !extensionKey.MatchString(x.ID) || ids[x.ID] || strings.TrimSpace(x.Name) == "" || len(x.Name) > 128 || strings.TrimSpace(x.Version) == "" || len(x.Version) > 64 {
+			return nil, fmt.Errorf("extension %d needs a unique ID, name and version", i+1)
+		}
+		ids[x.ID] = true
+		switch x.Slot {
+		case "site-header", "above-feed", "post-header", "post-footer", "site-footer":
+		default:
+			return nil, fmt.Errorf("%s has an unknown location", x.ID)
+		}
+		if x.Height < 32 || x.Height > 1200 || strings.TrimSpace(x.HTML) == "" || len(x.HTML) > 80<<10 {
+			return nil, fmt.Errorf("%s needs a height of 32 to 1200 pixels and up to 80 KiB of HTML", x.ID)
+		}
+		if x.Origins == nil || len(x.Origins) > 8 || x.Fields == nil || len(x.Fields) > 16 {
+			return nil, fmt.Errorf("%s needs lists of up to 8 origins and 16 settings", x.ID)
+		}
+		for _, origin := range x.Origins {
+			if len(origin) > 261 || !extensionOrigin.MatchString(origin) {
+				return nil, fmt.Errorf("%s requires HTTPS origins like https://example.org", x.ID)
+			}
+		}
+		keys := map[string]bool{}
+		for _, f := range x.Fields {
+			if !extensionKey.MatchString(f.Key) || keys[f.Key] || strings.TrimSpace(f.Label) == "" || len(f.Label) > 128 || len(f.Value) > 4096 {
+				return nil, fmt.Errorf("%s needs unique field keys, labels and values up to 4096 bytes", x.ID)
+			}
+			keys[f.Key] = true
+		}
+	}
+	normalized, err := json.Marshal(items)
+	if len(normalized) > 512<<10 {
+		return nil, fmt.Errorf("extensions exceed 512 KiB together")
+	}
+	return normalized, err
+}

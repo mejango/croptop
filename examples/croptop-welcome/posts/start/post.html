@@ -43,19 +43,44 @@
 .ct-welcome select.ct-rhythm-track option{background:var(--background-color,#fff);color:var(--foreground-color,#0a0a0a)}
 
 
-.ct-welcome button.ct-help-copy{display:inline;padding:0!important;min-height:0!important;border:0!important;background:transparent!important;font:inherit!important;color:inherit!important;text-decoration:underline;text-underline-offset:4px}.ct-welcome .ct-help-status{display:block;margin-top:12px;font-size:12px}
 
 .ct-welcome .ct-document section h3{color:#5c5c59!important}
 .ct-welcome .ct-photo{margin:0 0 28px}.ct-welcome .ct-photo>div{overflow:hidden;border-radius:4px;background:#e8e6df}.ct-welcome .ct-photo img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover}.ct-welcome [hidden]{display:none!important}
 .ct-welcome .ct-photo figcaption,.ct-welcome .ct-photo-credit{margin:8px 0 0!important;font-size:12px!important;line-height:1.4!important;color:#0a0a0a8c!important}.ct-welcome .ct-photo-credit{margin-top:12px!important}
 .ct-welcome .ct-start-photo{width:100%;overflow:hidden;border-radius:4px;margin-bottom:14px}.ct-welcome .ct-start-photo img{display:block;width:100%;aspect-ratio:4/3;object-fit:cover}
-.ct-welcome .ct-photo-steps button.ct-rhythm-step{background-color:#e8e6df!important;background-repeat:no-repeat!important;box-shadow:inset 0 0 0 999px rgba(244,242,236,.78);border-color:transparent!important}
+.ct-welcome .ct-photo-steps button.ct-rhythm-step{background-origin:border-box!important;background-clip:padding-box!important;background-color:#e8e6df!important;background-repeat:no-repeat!important;box-shadow:inset 0 0 0 999px rgba(244,242,236,.78);border-color:var(--control-border-color,#0a0a0a55)!important}
 .ct-welcome .ct-photo-steps button.ct-rhythm-step[aria-pressed=true]{box-shadow:none;color:transparent!important}.ct-welcome .ct-photo-steps .ct-rhythm-step::after{display:none}
 .ct-welcome .ct-photo-steps button.ct-rhythm-step[data-current=true]{outline:3px solid #0a0a0a;outline-offset:-3px}.ct-welcome .ct-photo-steps button.ct-rhythm-step:not([aria-pressed=true]):hover{box-shadow:inset 0 0 0 999px rgba(244,242,236,.6)}
 .ct-welcome .ct-photo-steps .ct-rhythm-grid{gap:2px!important}
 .ct-welcome .ct-start{gap:28px}
 .ct-welcome .ct-embed-frame{border:2px solid #0a0a0a;border-radius:0;background:#fff;box-shadow:12px 12px 0 #0a0a0a;margin:28px 12px 40px 0}.ct-welcome .ct-embed-address{background:#0a0a0a;color:#f6f4ee;align-items:center;padding:11px 16px;font:13px/1.2 ui-monospace,SFMono-Regular,Menlo,monospace}.ct-welcome .ct-embed-address span{display:flex;align-items:center;gap:10px}.ct-welcome .ct-embed-address span::before{content:"";width:8px;height:8px;border-radius:50%;background:#f6f4ee;animation:ct-live 2s ease-in-out infinite}.ct-welcome .ct-embed-address a{color:#f6f4ee!important}@keyframes ct-live{50%{opacity:.25}}.ct-welcome .ct-embed-link{background:#fff;min-height:400px;padding:48px 40px}.ct-welcome .ct-embed-note{font-size:13px!important;opacity:.6;margin:-24px 0 0!important}
 .ct-welcome .ct-photo>div{aspect-ratio:16/9;padding:0!important;margin:0!important}.ct-welcome .ct-photo img{width:100%!important;max-width:none!important;height:100%!important;aspect-ratio:auto!important;margin:0!important;padding:0!important;border:0!important;object-fit:cover!important;box-shadow:none!important;border-radius:0!important}
+
+.ct-welcome [data-extension-guide]{margin-top:24px;overflow-wrap:anywhere}
+.ct-welcome [data-extension-guide] summary{cursor:pointer;font-weight:700}
+.ct-welcome [data-extension-guide] table{margin-inline:0;width:100%;table-layout:fixed}
+.ct-welcome [data-extension-guide] th:first-child{width:30%}
+.ct-welcome [data-extension-guide] :is(td,th){text-align:left;vertical-align:top;padding:6px}
+.ct-welcome [data-extension-guide] code{white-space:normal}
+
+.ct-welcome .ct-extension-demo .ct-actions{display:flex;flex-wrap:wrap;gap:8px;margin:20px 0 16px}
+.ct-welcome .ct-extension-demo .ct-actions button{padding:9px 12px!important;font-size:14px!important}
+.ct-welcome .ct-extension-demo button[aria-pressed=true]{background:var(--ct-hot)!important;color:var(--ct-night)!important}
+.ct-welcome .ct-extension-demo button:disabled{opacity:.45}
+.ct-welcome .ct-sample-site{display:flex;flex-direction:column;border:1px solid var(--control-border-color,#0003);padding:12px;gap:14px;margin-bottom:28px}
+.ct-welcome .ct-sample-site.ct-reversed{flex-direction:column-reverse}
+.ct-welcome .ct-sample-site iframe{display:block;width:100%;border:0;margin:0}
+.ct-welcome .ct-sample-site .ct-photo{margin:0}
+.ct-welcome .ct-sample-site .ct-photo>div{aspect-ratio:2.5}
+.ct-welcome .ct-extension-demo [hidden]{display:none!important}
+.ct-welcome .ct-extension-demo [data-message]{margin-bottom:16px}
+.ct-welcome .ct-extension-demo input[type=text]{font-size:16px;background:transparent;color:inherit;border-color:var(--control-border-color,#0003)}
+.ct-welcome .ct-widget [data-file]{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding-top:10px;font-size:14px}
+.ct-welcome .ct-extension-demo [data-replies]{font-size:13px!important;opacity:.75;margin-top:10px!important}
+.ct-welcome .ct-extension-demo h3{margin-top:28px!important}
+@media(max-width:480px){.ct-welcome .ct-widget button{width:100%}}
+.ct-welcome .ct-inline-prompt textarea{min-height:0;field-sizing:content}
+.ct-welcome .ct-inline-prompt,.ct-welcome .ct-extension-demo+.ct-bots{margin-top:28px}
 </style>
 <script type="croptop/preview">export default function(el){
  // After the scissors logo: one flat black silhouette on white. Even rings, tapering arms, no outlines, shading or texture.
@@ -414,7 +439,19 @@ function rotatePeers(canvas,view,draw){
  if(cfg.key==='studio'){const instrument=document.createElement('div');instrument.className='ct-preview-instrument';const inner=document.createElement('div');instrument.appendChild(inner);box.appendChild(instrument);mountCroptopRhythm(inner,true);if(small)instrument.style.display='none';else if(photo){box.classList.add('ct-preview-photo-steps');const controls=inner.querySelector('.ct-rhythm-controls');if(controls){choices.classList.add('ct-rhythm','ct-rhythm-compact');choices.style.width='auto';choices.appendChild(controls);}}}
  if(!small){
   footer.appendChild(choices);
-  if(cfg.key==='bots'){
+  if(cfg.key==='extensions'){
+   icons.notice='<path d="M2 6h4l9-4v14l-9-4H2zM6 6v6l2 4H5l-2-4"/>';
+   icons.reply='<path d="M2 3h14v10H8l-4 3v-3H2zM5 7h8M5 10h5"/>';
+   const overlay=(name,icon,text,position,visible)=>{
+    const strip=document.createElement('div');
+    strip.style.cssText='position:absolute;pointer-events:none;font:600 14px/1.4 var(--font-family,system-ui);color:#171717;padding:9px 13px;'+position;
+    strip.textContent=text;box.appendChild(strip);
+    const toggle=button(name,icon,()=>{strip.hidden=!strip.hidden;toggle.setAttribute('aria-pressed',String(!strip.hidden))});
+    strip.hidden=!visible;toggle.setAttribute('aria-pressed',String(visible));
+   };
+   overlay('Announcement','notice','Seven Dials, London, 1877','top:0;left:0;right:0;background:#f7e5ef',true);
+   overlay('Comments','reply','Where was this taken?','bottom:78px;left:12px;background:white',false);
+  }else if(cfg.key==='bots'){
    const slider=document.createElement('input');slider.type='range';slider.min=8;slider.max=18;slider.step=1;slider.value=density;slider.setAttribute('aria-label','Petals');slider.oninput=()=>{density=+slider.value;draw()};choices.appendChild(slider);
    const pause=button(running?'Pause animation':'Play animation',running?'pause':'play',()=>{running=!running;setIcon(pause,running?'pause':'play');pause.title=running?'Pause animation':'Play animation';pause.setAttribute('aria-label',pause.title)});
   }else if(cfg.key==='network'){
@@ -448,5 +485,5 @@ function rotatePeers(canvas,view,draw){
 <div class="ct-start-copy"><h2>Make a site.<br>Add a post.<br>Publish to peers.</h2><p>Words, sound, video,<br>and your own code.</p><a class="ct-button ct-primary" href="../9E6717AF-A8EF-4475-8FC8-CB3BC64E7846/">Get Croptop</a><p class="ct-start-note">No account needed.</p></div>
 <div class="ct-start-sample"><div class="ct-start-photo" data-start-photo="writing"><img src="writing.jpg" alt="" style="object-position:50% 45%;transform:scale(1.4);transform-origin:50% 45%"></div><div class="ct-start-photo" data-start-photo="music" hidden><img src="music.jpg" alt="" style="object-position:50% 42%;transform:scale(1.14);transform-origin:50% 42%"></div><div class="ct-start-photo" data-start-photo="video" hidden><img src="video.jpg" alt="" style="object-position:50% 50%;transform:scale(1.12);transform-origin:50% 50%"></div><div class="ct-start-photo" data-start-photo="studio" hidden><img src="studio.jpg" alt="" style="object-position:50% 40%;transform:scale(1.14);transform-origin:50% 40%"></div><div class="ct-start-choices" role="group" aria-label="Explore post types"><button data-start-kind="writing" aria-pressed="true">Words</button><button data-start-kind="music" aria-pressed="false">Sound</button><button data-start-kind="video" aria-pressed="false">Video</button><button data-start-kind="studio" aria-pressed="false">Code</button></div><a data-start-link href="../9CB0B19C-061C-4378-9D27-9E434C796B76/">Open example</a></div>
 </div>
-<div class="ct-source"><a href="source.html" download>Source</a></div></section>
-<script src="welcome.js?v=eefec022d674"></script>
+<div class="ct-bots ct-inline-prompt"><h3>Make your first site</h3><label>Your prompt<textarea data-bot-prompt readonly rows="5" spellcheck="false">Help me set up my first Croptop site. Ask what I’d like to share and which device I use. Walk me through a local preview of one post. Leave publishing to me.</textarea></label><div class="ct-actions"><button type="button" class="ct-primary" data-copy-prompt>Copy prompt</button><span role="status" data-bot-status></span></div></div><div class="ct-source"><a href="source.html" download>Source</a></div></section>
+<script src="welcome.js?v=ad8cc65be502"></script>

@@ -1,0 +1,8 @@
+{
+  "start": ["Make your first site", "Help me set up my first Croptop site. Ask what I’d like to share and which device I use. Walk me through a local preview of one post. Leave publishing to me."],
+  "faq": ["Get help", "Help me troubleshoot Croptop. Ask which version I use, what I tried, what I expected and what happened. Suggest one reversible step at a time. Never ask for keys or passcodes."],
+  "documents": ["Write a guide", "Turn my notes into a Markdown guide for a Croptop post. Ask who it’s for. Use short sections and preserve links, quotes and code. Flag missing details instead of guessing. Return a draft here."],
+  "studio": ["Build an instrument", "Help me make a musical Croptop post. Ask what it should sound like. Give me self-contained HTML with scoped styles and offline JavaScript. Start audio only when the reader presses Play. Preview locally without publishing. Test touch and keyboard controls. Verify that closing the post stops audio. Flag any tests you can’t run."],
+  "art": ["Embed a site", "Ask for the website URL and my Croptop site’s origin (like https://example.com). Check whether the website’s /manifest.json allows a Croptop embed for that origin. Draft a post with a link and include the embed only if allowed. Don’t publish."],
+  "network": ["Host a copy", "Help me follow a site in Croptop. Ask for its ENS name or IPNS address. Explain disk use, updates and what my device will share. Wait for my approval before downloading or hosting the site."]
+}
