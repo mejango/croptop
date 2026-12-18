@@ -6,7 +6,7 @@
   "version": "1.2.2",
   "idealItemsPerPage": 10,
   "generateIndexPagination": false,
-  "buildNumber": 612,
+  "buildNumber": 613,
   "generateNFTMetadata": true,
   "generateTagPages": true,
   "settings": {
@@ -14,19 +14,19 @@
       "name": "Your Address",
       "type": "string",
       "defaultValue": "",
-      "description": "The Ethereum address of the curator of this collection where you'll receive rewards."
+      "description": ""
     },
     "ethereumMainnetCollectionAddress": {
       "name": "Ethereum",
       "type": "string",
       "defaultValue": "0x779957e5376571adaf544e63ffc8404e98f30d30",
-      "description": "Defaults to the Croptop network's collection. Replace with your own after deploying one (the \"$\" button)."
+      "description": ""
     },
     "ethereumSepoliaCollectionAddress": {
       "name": "Ethereum Sepolia",
       "type": "string",
       "defaultValue": "0x2b70edc0b7db710f7d8708c6240d6fa9e62b71f5",
-      "description": "Defaults to the Croptop network's testnet collection."
+      "description": ""
     },
     "optimismMainnetCollectionAddress": {
       "name": "Optimism",

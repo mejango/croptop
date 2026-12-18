@@ -30,7 +30,7 @@ async function mountCroptopEmbed(root) {
     const target = croptopEmbedURL(await response.json(), site.href, window.origin);
     if (!target || !root.isConnected) return;
     const frame = document.createElement('iframe');
-    frame.title = 'Juicebox website';
+    frame.title = site.hostname;
     frame.referrerPolicy = 'strict-origin-when-cross-origin';
     frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads');
     frame.src = target;

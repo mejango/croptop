@@ -116,16 +116,35 @@ func Build610() (fs.FS, error) { return overlayFromZip(released610) }
 // Build611 retains the previous search toolbar for incremental phone posts.
 func Build611() (fs.FS, error) { return overlayFromZip(released611) }
 
+// Build612Digest identifies the bundled template of v0.13.44.
+const Build612Digest = "01070f4397d0a867fd3728051eb4e034382c26716a16d4437f5498bea4118b2b"
+
+//go:embed mobile-build612.zip
+var released612 []byte
+
+// Build612 retains the previous template for incremental phone posts.
+func Build612() (fs.FS, error) { return overlay(released612, FS) }
+
+// Earlier archives only record differences from the pre-613 bundle.
 func overlayFromZip(archive []byte) (fs.FS, error) {
+	base, err := Build612()
+	if err != nil {
+		return nil, err
+	}
+	return overlay(archive, base)
+}
+
+func overlay(archive []byte, base fs.FS) (fs.FS, error) {
 	old, err := zip.NewReader(bytes.NewReader(archive), int64(len(archive)))
 	if err != nil {
 		return nil, err
 	}
-	return templateOverlay{previous: old}, nil
+	return templateOverlay{previous: old, base: base}, nil
 }
 
 type templateOverlay struct {
 	previous *zip.Reader
+	base     fs.FS
 }
 
 func (b templateOverlay) Open(name string) (fs.File, error) {
@@ -136,5 +155,5 @@ func (b templateOverlay) Open(name string) (fs.File, error) {
 			return b.previous.Open(name)
 		}
 	}
-	return FS.Open(name)
+	return b.base.Open(name)
 }

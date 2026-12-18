@@ -23,6 +23,10 @@ function stage() {
   }
   const apply = () => execFileSync('python3', ['apply.py', d], { encoding: 'utf8' });
   apply();
+  const bundle = join(local, require('../manifest.json')[0].id, 'welcome.js');
+  fs.writeFileSync(bundle, 'stale');
+  apply();
+  assert.deepEqual(fs.readFileSync(bundle), fs.readFileSync('welcome.js'));
   assert.equal(apply(), '');
   for (const post of planet.articles) {
     post.content = JSON.parse(fs.readFileSync(join(local, post.id + '.json'))).content;
@@ -109,17 +113,7 @@ function stage() {
     await post.locator('.ct-demo').screenshot({ path: out + '/mesh.png' });
     await close();
     console.log('peer OK');
-    for (let i = 0; i < 3; i++) {
-      await card('allowances').click();
-      await p.locator('#ct-category-manager button').first().waitFor({ state: 'attached' });
-      if (!i)
-        await p.evaluate(() => (window.oldForm = document.querySelector('#ct-category-manager button')));
-      assert(
-        await p.evaluate(() => window.oldForm === document.querySelector('#ct-category-manager button')),
-      );
-      console.log('allowances open', i + 1);
-      await close();
-    }
+    assert.equal(await card('allowances').count(), 0);
     for (const width of [1200, 375]) {
       await p.setViewportSize({ width, height: 1550 });
       assert.equal(await card('documents').locator('.ct-preview-writing strong').textContent(), 'How Croptop works');
@@ -195,7 +189,7 @@ function stage() {
           await grid.screenshot({ path: out + '/downloads' + width + '.png' });
           assert(await grid.evaluate((n) => n.scrollWidth <= n.clientWidth + 1));
           await grid.locator('[data-format=rpm]').click();
-          assert.match(await grid.locator('[data-os=linux] a').getAttribute('href'), /v0\.13\.38\/croptop_0\.13\.38_linux_amd64\.rpm$/);
+          assert.match(await grid.locator('[data-os=linux] a').getAttribute('href'), /v(\d+\.\d+\.\d+)\/croptop_\1_linux_amd64\.rpm$/);
         }
         await close();
       }

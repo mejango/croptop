@@ -6,38 +6,6 @@
 
 <style id="croptop-view-controls">.post-mode-separator{display:none!important}</style>
 
-<style id="croptop-buy-chevron">
-#post-form-collect-toggle::before {
-  content: "";
-  width: .38em;
-  height: .38em;
-  border-right: 1.5px solid currentColor;
-  border-bottom: 1.5px solid currentColor;
-  vertical-align: .12em;
-  margin-right: .65em;
-  transform: rotate(-45deg);
-}
-#post-form-collect-reveal[open] > #post-form-collect-toggle::before {
-  transform: rotate(45deg);
-}
-</style>
-
-<script id="croptop-collection-control">
-(() => {
-  const update = () => {
-    const title = document.querySelector('#fork-modal .fork-title');
-    if (title) title.textContent = 'Make your own site';
-    const button = document.getElementById('fork-button');
-    if (!button) return;
-    button.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="1"/><path d="M16 8V4H4v12h4"/></svg>';
-    button.setAttribute('aria-label', 'Make a collection');
-    button.title = 'Make a collection';
-  };
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', update, {once:true});
-  else update();
-})();
-</script>
-
 <style id="croptop-neutral-palette">
 #maintenance-banner { background: #303030; color: #eeeeee; }
 </style>

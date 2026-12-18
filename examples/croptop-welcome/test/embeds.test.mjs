@@ -5,7 +5,7 @@ import {test} from 'node:test';
 const context = vm.createContext({URL});
 vm.runInContext(readFileSync(new URL('../embeds.js', import.meta.url), 'utf8'), context);
 const validate = context.croptopEmbedURL;
-const site = 'https://juicebox.money/';
+const site = 'https://docs.ipfs.tech/';
 const parent = 'https://crop.top';
 const good = {croptop:{version:1,embed:'/',origins:[parent,'https://croptop.eth.sucks']}};
 test('accepts an explicitly approved site and same-origin embed path', () => {
@@ -22,9 +22,9 @@ test('origins are exact; wildcards, opaque origins and lookalikes do not grant a
   assert.equal(validate({croptop:{...good.croptop,origins:['*']}},site,parent),null);
 });
 test('embedded URLs cannot change origin, run scripts, carry credentials or share the parent origin', () => {
-  for(const embed of ['https://evil.example/','//evil.example/','javascript:alert(1)','https://user:pass@juicebox.money/']) {
+  for(const embed of ['https://evil.example/','//evil.example/','javascript:alert(1)','https://user:pass@docs.ipfs.tech/']) {
     assert.equal(validate({croptop:{...good.croptop,embed}},site,parent),null);
   }
   assert.equal(validate(good,parent,parent),null);
-  assert.equal(validate(good,'http://juicebox.money/',parent),null);
+  assert.equal(validate(good,'http://docs.ipfs.tech/',parent),null);
 });

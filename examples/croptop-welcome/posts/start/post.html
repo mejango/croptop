@@ -415,7 +415,7 @@ function rotatePeers(canvas,view,draw){
    rotatePeers(canvas,view,draw);
    const update=()=>{minus.disabled=peers<=2;plus.disabled=peers>=96;canvas.setAttribute('aria-label',`${peers+1} peers. Drag or use arrow keys to rotate.`);draw()};const minus=button('Remove peer','−',()=>{peers=Math.max(2,peers-1);update()});const plus=button('Add peer','+',()=>{peers=Math.min(96,peers+1);update()});update();
   }else if(cfg.key==='essays'){
-   const text=document.createElement('div');text.className='ct-preview-writing ct-preview-essay';text.innerHTML='<strong>Croptop TLDR</strong><span>Self-serve websites with content feeds and revenue streams baked in.</span><span class="ct-preview-essay-note">You’re looking at it now. This site is a Croptop site.</span>';box.appendChild(text);
+   const text=document.createElement('div');text.className='ct-preview-writing ct-preview-essay';text.innerHTML='<strong>Croptop TLDR</strong><span>Make a website on your computer and share it with peers.</span><span class="ct-preview-essay-note">You’re looking at it now. This site is a Croptop site.</span>';box.appendChild(text);
   }else if(cfg.key==='documents'){
    const text=document.createElement('div');text.className='ct-preview-writing ct-preview-document';text.innerHTML='<strong>How Croptop works</strong><span><b>Architecture</b>Local files. A publishing key. A network of copies.<b>Technical guide</b>From your first post to the peers that keep it.</span>';box.appendChild(text);
   }else if(cfg.poem){
@@ -443,4 +443,4 @@ function rotatePeers(canvas,view,draw){
 <div class="ct-start-sample"><div class="ct-start-photo" data-start-photo="writing"><img src="writing.jpg" alt="" style="object-position:50% 45%;transform:scale(1.4);transform-origin:50% 45%"></div><div class="ct-start-photo" data-start-photo="music" hidden><img src="music.jpg" alt="" style="object-position:50% 42%;transform:scale(1.14);transform-origin:50% 42%"></div><div class="ct-start-photo" data-start-photo="video" hidden><img src="video.jpg" alt="" style="object-position:50% 50%;transform:scale(1.12);transform-origin:50% 50%"></div><div class="ct-start-photo" data-start-photo="studio" hidden><img src="studio.jpg" alt="" style="object-position:50% 40%;transform:scale(1.14);transform-origin:50% 40%"></div><div class="ct-start-choices" role="group" aria-label="Explore post types"><button data-start-kind="writing" aria-pressed="true">Words</button><button data-start-kind="music" aria-pressed="false">Sound</button><button data-start-kind="video" aria-pressed="false">Video</button><button data-start-kind="studio" aria-pressed="false">Code</button></div><a data-start-link href="../9CB0B19C-061C-4378-9D27-9E434C796B76/">Open example</a></div>
 </div>
 <div class="ct-source"><a href="source.html" download>Source</a></div></section>
-<script src="welcome.js?v=9bec51f813af"></script>
+<script src="welcome.js?v=3e07f1d499e4"></script>

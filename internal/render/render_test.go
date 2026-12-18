@@ -83,6 +83,17 @@ func TestRenderFixtureProducesTemplateContract(t *testing.T) {
 		t.Fatalf("planet.json has %d articles", len(pj.Articles))
 	}
 	id := pj.Articles[0]["id"].(string)
+	for _, page := range []string{"index.html", "page1.html", filepath.Join(id, "index.html"), filepath.Join(id, "simple.html")} {
+		data, err := os.ReadFile(filepath.Join(pub, page))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, marker := range []string{"post-form-collect-toggle", "post-onchain", "fork-button", "fork-modal", "tx_view_tiers(", "croptop_deployer.js", "croptop_publisher.js"} {
+			if strings.Contains(string(data), marker) {
+				t.Errorf("%s includes disabled commerce %q", page, marker)
+			}
+		}
+	}
 	for _, f := range []string{"index.html", "simple.html", "article.json", "article.md", "nft.json", "nft.json.cid.txt"} {
 		if _, err := os.Stat(filepath.Join(pub, id, f)); err != nil {
 			t.Fatalf("missing %s/%s", id, f)

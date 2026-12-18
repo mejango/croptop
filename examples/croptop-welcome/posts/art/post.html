@@ -415,7 +415,7 @@ function rotatePeers(canvas,view,draw){
    rotatePeers(canvas,view,draw);
    const update=()=>{minus.disabled=peers<=2;plus.disabled=peers>=96;canvas.setAttribute('aria-label',`${peers+1} peers. Drag or use arrow keys to rotate.`);draw()};const minus=button('Remove peer','−',()=>{peers=Math.max(2,peers-1);update()});const plus=button('Add peer','+',()=>{peers=Math.min(96,peers+1);update()});update();
   }else if(cfg.key==='essays'){
-   const text=document.createElement('div');text.className='ct-preview-writing ct-preview-essay';text.innerHTML='<strong>Croptop TLDR</strong><span>Self-serve websites with content feeds and revenue streams baked in.</span><span class="ct-preview-essay-note">You’re looking at it now. This site is a Croptop site.</span>';box.appendChild(text);
+   const text=document.createElement('div');text.className='ct-preview-writing ct-preview-essay';text.innerHTML='<strong>Croptop TLDR</strong><span>Make a website on your computer and share it with peers.</span><span class="ct-preview-essay-note">You’re looking at it now. This site is a Croptop site.</span>';box.appendChild(text);
   }else if(cfg.key==='documents'){
    const text=document.createElement('div');text.className='ct-preview-writing ct-preview-document';text.innerHTML='<strong>How Croptop works</strong><span><b>Architecture</b>Local files. A publishing key. A network of copies.<b>Technical guide</b>From your first post to the peers that keep it.</span>';box.appendChild(text);
   }else if(cfg.poem){
@@ -438,6 +438,6 @@ function rotatePeers(canvas,view,draw){
 }
 </script>
 <section class="ct-welcome" data-demo="art"><figure class="ct-photo"><div><img src="art.jpg" alt="" style="object-position:50% 50%;transform:scale(1.16);transform-origin:50% 50%"></div><figcaption>Clarence H. White, <i>At the Window</i>, 1896</figcaption></figure><h2>A website inside a post.</h2>
-<div class="ct-embed-frame" data-embed-site="https://juicebox.money/"><div class="ct-embed-address"><span>juicebox.money</span><a href="https://juicebox.money/" target="_blank" rel="noopener noreferrer">Open site ↗</a></div><div class="ct-embed-link"><h3>Juicebox</h3><p>Open Juicebox to explore projects and funding.</p><a class="ct-button" href="https://juicebox.money/" target="_blank" rel="noopener noreferrer">Visit juicebox.money ↗</a></div></div>
+<div class="ct-embed-frame" data-embed-site="https://docs.ipfs.tech/"><div class="ct-embed-address"><span>docs.ipfs.tech</span><a href="https://docs.ipfs.tech/" target="_blank" rel="noopener noreferrer">Open site ↗</a></div><div class="ct-embed-link"><h3>IPFS Docs</h3><p>Explore how peers share files on IPFS.</p><a class="ct-button" href="https://docs.ipfs.tech/" target="_blank" rel="noopener noreferrer">Visit docs.ipfs.tech ↗</a></div></div>
 <div class="ct-source"><a href="source.html" download>Source</a></div></section>
-<script src="welcome.js?v=9bec51f813af"></script>
+<script src="welcome.js?v=3e07f1d499e4"></script>

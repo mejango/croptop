@@ -1,10 +1,10 @@
 # Croptop welcome posts
 
-Twelve editable posts for croptop.eth. `manifest.json` maps their stable post IDs and display order; `apply.py` pins them in that order.
+Twelve editable posts for croptop.eth. `manifest.json` maps their stable post IDs and display order. `apply.py` preserves the site's pins and settings.
 
 `build.py` generates each `posts/<name>/post.html` and `preview.js`. `welcome.js` is a classic script so it can mount again when a feed modal reopens. CSS is scoped to `.ct-welcome`. Every post attaches its HTML, the script, and a feed preview. The playgrounds have no dependencies. Embeds reads a remote manifest and loads the approved external website; the other examples run locally.
 
-The Custom post is a playable eight-step rhythm machine; the Embeds post loads Juicebox when its manifest and framing policy permit Croptop; the network is explicitly an illustration. Motion respects reduced-motion preferences and hidden tabs.
+The Custom post is a playable eight-step rhythm machine; the Embeds post loads IPFS Docs when its manifest and framing policy permit Croptop; the network is explicitly an illustration. Motion respects reduced-motion preferences and hidden tabs.
 
 Publishing data lives in `~/Library/Application Support/croptop/sites/DFF00C4E-05B8-4DD3-8CF4-95DF628F4C95/`. The tagline and existing post URLs are preserved. Original media remains on disk, even where it is no longer the post cover.
 
@@ -20,6 +20,8 @@ Every card and post shows one 19th-century photograph from the Cleveland Museum 
 
 `content/technical.html` holds the Documents writing sample. `content/embeds.html` holds the external website example.
 
-`embeds.js` reads the experimental Croptop entry in a remote site’s root manifest. The Embeds post uses Juicebox and keeps an open-site link when embedding is unavailable. See [embed-doc.md](embed-doc.md) for the opt-in format and browser policy. The Basics post also offers a copiable troubleshooting prompt for your bot.
+`embeds.js` reads the experimental Croptop entry in a remote site’s root manifest. The Embeds post uses IPFS Docs and keeps an open-site link when embedding is unavailable. See [embed-doc.md](embed-doc.md) for the opt-in format and browser policy. The Basics post also offers a copiable troubleshooting prompt for your bot.
 
-`apply.py <data-dir>` writes the built posts into a Croptop data folder, including Start's download section, Get Croptop, and the Buying allowances card (`allowances-preview.js`). It does not render or publish. Run it on a copy first.
+`apply.py <data-dir>` writes the built posts into a Croptop data folder, including Start's download section and Get Croptop. It does not render or publish. Run it on a copy first.
+
+The original commerce code and copy remain [commented out](commerce-disabled.md) outside the build.
