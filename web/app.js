@@ -831,7 +831,7 @@
     const list = h("div", { class: "extension-list" });
     const maxBytes = 128 * 1024;
     function exportPackage(item) {
-      const { signInEnabled, ...portable } = item;
+      const { signInEnabled, identityEnabled, ...portable } = item;
       const file = new Blob([JSON.stringify(portable)], { type: "application/json" });
       if (file.size > maxBytes) return toast("Reduce the extension to 128 KB before exporting.", true);
       downloadBlob(file, item.id.replace(/[^a-zA-Z0-9_.-]/g, "_") + ".croptop.json");
@@ -843,14 +843,27 @@
           items.splice(i + delta, 0, item);
           render();
         };
+        const identity = h("input", {type: "checkbox", checked: item.identityEnabled ? "" : null,
+          disabled: item.signInEnabled ? null : "",
+          onchange: e => { if (e.target.checked) item.identityEnabled = true; else delete item.identityEnabled; }});
         return h("fieldset", {},
           h("legend", {}, item.name + " " + item.version),
           h("span", {}, slots.get(item.slot)),
           h("span", { class: "help" }, item.origins.length ? "Declared connections to " + item.origins.join(", ") : "No external connections declared"),
           item.signInOrigin ? h("label", {}, h("input", {type: "checkbox", checked: item.signInEnabled ? "" : null,
-            onchange: e => { if (e.target.checked) item.signInEnabled = true; else delete item.signInEnabled; }}),
+            onchange: e => {
+              identity.disabled = !e.target.checked;
+              if (e.target.checked) item.signInEnabled = true;
+              else {
+                delete item.signInEnabled;
+                delete item.identityEnabled;
+                identity.checked = false;
+              }
+            }}),
             "Allow sign-in on this site via " + item.signInOrigin + (item.signInPath ?? "/croptop/sign-in"),
             h("span", {class:"help"}, "Visitors choose whether to open the provider in a new tab. Publish to apply changes.")) : null,
+          item.signInOrigin ? h("label", {}, identity, "Allow the provider dialog for identity and approvals",
+            h("span", {class:"help"}, "Croptop remembers the public account across posts until reload. Visitors review each action with the provider.")) : null,
           item.storage ? h("span", { class: "help" }, item.storage === "local" ? "Saves data in visitors’ browsers across visits. Site scripts can read it." : "Remembers data until the page reloads.") : null,
           item.fields.map(field => h("label", {}, field.label, h("textarea", { rows: 2, oninput: e => { field.value = e.target.value; } }, field.value))),
           h("div", { class: "row" },

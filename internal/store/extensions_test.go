@@ -40,7 +40,11 @@ func TestExtensionSettingsLimits(t *testing.T) {
 		item.SignInPath = &route
 		check(t, false, item)
 	}
+	withProvider.IdentityEnabled = true
+	check(t, false, withProvider)
 	withProvider.SignInEnabled = true
+	check(t, true, withProvider)
+	withProvider.IdentityEnabled = false
 	check(t, true, withProvider)
 	for name, change := range map[string]func(*Extension){
 		"missing provider":    func(x *Extension) { x.SignInEnabled = true },

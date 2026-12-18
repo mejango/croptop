@@ -26,12 +26,18 @@ final class ExtensionSettingsTests: XCTestCase {
         var item = try SiteExtension.importing(Data(example.utf8), into: [])
         item.signInOrigin = item.origins[0]
         item.signInPath = "/auth/start"
+        item.identityEnabled = true
+        XCTAssertThrowsError(try SiteExtension.importing(JSONEncoder().encode(item), into: []))
         item.signInEnabled = true
         let installed = try JSONEncoder().encode(item)
         XCTAssertThrowsError(try SiteExtension.importing(installed, into: []))
         XCTAssertEqual(try JSONDecoder().decode(SiteExtension.self, from: installed).signInEnabled, true)
         let imported = try SiteExtension.importing(item.exportData(), into: [])
         XCTAssertNil(imported.signInEnabled)
+        XCTAssertNil(imported.identityEnabled)
+        XCTAssertEqual(try JSONDecoder().decode(SiteExtension.self, from: installed).identityEnabled, true)
+        item.signInEnabled = nil
+        XCTAssertNil(item.identityEnabled)
         XCTAssertEqual(imported.signInOrigin, item.signInOrigin)
         XCTAssertEqual(imported.signInPath, "/auth/start")
         for path in ["//other.test", "/auth?next", "/auth#test", "/auth/../sign", "/auth%20here", ""] {

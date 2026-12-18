@@ -56,6 +56,42 @@ Croptop displays the provider and extension name below the widget. Only a reader
 
 The provider must verify the pending request, show the requested actions and handle consent. The new tab has no opener. Check completion through the provider's API using a separate proof held in memory by the requesting widget. A public request ID alone must never grant access. Call `requestSignIn(null)` on the extension object to remove the link when done or on expiry. Disabling sign-in and republishing removes the host feature for new page loads. Revoke existing sessions with the provider.
 
+## Fit the frame to its contents
+
+On template 623 and later, call `window.croptopExtension.autoResize?.()` once from your widget. Croptop follows the body height as content grows or shrinks, between 32 and 1200 pixels. Use normal document flow and body padding. Avoid heights based on the iframe viewport. The package height remains the initial size and the fallback on older templates.
+
+## Keep an account across posts
+
+Template 623 adds an optional provider dialog. In **Advanced**, enable **Allow sign-in** and **Allow the provider dialog for identity and approvals** for this installation. Save and publish. Both permissions start off and stay out of exports. Imported packages must omit both `signInEnabled` and `identityEnabled`.
+
+The provider needs to support the dialog protocol below. Use the separate-tab flow above if it cannot run embedded. When the dialog is available, the extension can show a public account identifier across posts in the same page. Reloading, opening a new page or clicking **Disconnect** clears that display state. Other extensions have their own state. The provider controls authentication, session expiry and revocation.
+
+```js
+const identity = window.croptopExtension.identity
+if (identity) {
+  const account = await identity.current() // public string or null
+}
+```
+
+For each reader action, first create a pending request with your provider. Use a fresh public request ID as described above. Call one of these methods from the corresponding UI handler and handle rejected promises.
+
+```js
+await identity.connect(connectRequestId) // returns the public account
+await identity.approve(requestId) // returns true on approval
+await identity.disconnect() // forget the account on this page
+```
+
+Your provider defines the actions. The extension passes only a public request ID. Croptop names the provider and extension on a review button. Clicking it opens the provider, where the reader can inspect the exact request and approve or decline it. Navigation, cancellation or a two-minute timeout ends the local request. Check the provider for the final outcome before retrying.
+
+### Provider protocol
+
+Serve the configured HTTPS path with `?bridge=1` on a separate origin. Permit framing only by trusted sites. The dialog allows scripts, forms and the provider's own origin. Some browsers restrict embedded cookies or passkeys. Test your actual authentication flow.
+
+1. Listen for a message from `window.parent` on an exact, approved site origin. Croptop sends `{type:"croptop:review", nonce, action, request, site, extension, postId, account}` after the frame loads. The `action` field identifies the bridge operation, either `connect` or `approve`. For `approve`, look up the pending action on your service using `request`. Site widgets have a null post ID. Treat all fields as untrusted. Multiple sites can share a gateway origin.
+2. Verify the authenticated reader and bind the single-use request to the intended site, extension, action, post and exact content. Show the full details and require explicit consent on the provider. Keep all keys and signing operations there. Reject expired, mismatched and used requests.
+3. Reply to the validated parent origin with `{type:"croptop:result", nonce, approved:true, account}`. Echo the nonce. Use a stable public account string of 1–128 characters, identical on connection and subsequent approvals. Return `approved:false` to decline. Send no credentials or signatures.
+4. Verify completion on your service. The account label and browser result are display hints. Neither authorizes a write.
+
 ## Remember a preference
 
 Storage API v1 requires template 617. Install [Text size](preferences.json), publish a test site, open a post and choose **Larger text**. Close and reopen it, then reload its direct link. The sample text stays large. **Reset** removes the preference.

@@ -12,18 +12,19 @@ import (
 const ExtensionsKey = "croptopExtensions"
 
 type Extension struct {
-	SignInOrigin  string           `json:"signInOrigin,omitempty"`
-	SignInPath    *string          `json:"signInPath,omitempty"`
-	SignInEnabled bool             `json:"signInEnabled,omitempty"`
-	ID            string           `json:"id"`
-	Name          string           `json:"name"`
-	Version       string           `json:"version"`
-	Slot          string           `json:"slot"`
-	Height        int              `json:"height"`
-	HTML          string           `json:"html"`
-	Origins       []string         `json:"origins"`
-	Storage       string           `json:"storage,omitempty"`
-	Fields        []ExtensionField `json:"fields"`
+	SignInOrigin    string           `json:"signInOrigin,omitempty"`
+	SignInPath      *string          `json:"signInPath,omitempty"`
+	SignInEnabled   bool             `json:"signInEnabled,omitempty"`
+	IdentityEnabled bool             `json:"identityEnabled,omitempty"`
+	ID              string           `json:"id"`
+	Name            string           `json:"name"`
+	Version         string           `json:"version"`
+	Slot            string           `json:"slot"`
+	Height          int              `json:"height"`
+	HTML            string           `json:"html"`
+	Origins         []string         `json:"origins"`
+	Storage         string           `json:"storage,omitempty"`
+	Fields          []ExtensionField `json:"fields"`
 }
 
 type ExtensionField struct {
@@ -72,6 +73,9 @@ func ExtensionSettings(raw json.RawMessage) (json.RawMessage, error) {
 		}
 		if (x.SignInEnabled || x.SignInOrigin != "" || x.SignInPath != nil) && !slices.Contains(x.Origins, x.SignInOrigin) {
 			return nil, fmt.Errorf("%s needs a declared HTTPS connection for sign-in", x.ID)
+		}
+		if x.IdentityEnabled && !x.SignInEnabled {
+			return nil, fmt.Errorf("%s requires sign-in for identity and action approvals", x.ID)
 		}
 		if x.SignInPath != nil {
 			route := *x.SignInPath

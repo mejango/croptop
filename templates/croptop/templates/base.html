@@ -134,6 +134,161 @@
         grant.el.after(grant.link);
       });
 
+      function sizeClient(token) {
+        let observer;
+        window.croptopExtension.autoResize = () => {
+          if (observer) return;
+          document.body.style.display = "flow-root";
+          observer = new ResizeObserver(() => {
+            const height = Math.ceil(document.body.getBoundingClientRect().height);
+            parent.postMessage({type:"croptop:size", token, height}, "*");
+          });
+          observer.observe(document.body, {box:"border-box"});
+        };
+      }
+      const sizes = new WeakMap();
+      window.addEventListener("message", event => {
+        if (event.origin !== "null" || event.data?.type !== "croptop:size") return;
+        const grant = sizes.get(event.source);
+        if (!grant || !grant.el.isConnected || grant.token !== event.data.token) return;
+        const height = event.data.height;
+        if (Number.isFinite(height)) grant.el.height = Math.min(1200, Math.max(32, Math.ceil(height)));
+      });
+
+      function identityClient(token) {
+        function ask(action, request) {
+          return new Promise((resolve, reject) => {
+            const {port1, port2} = new MessageChannel();
+            const timer = setTimeout(() => {
+              port1.close();
+              reject(Error("Provider unavailable"));
+            }, 125000);
+            port1.onmessage = ({data}) => {
+              clearTimeout(timer);
+              port1.close();
+              if (data.error) reject(Error(data.error));
+              else resolve(data.value);
+            };
+            parent.postMessage({type:"croptop:identity", token, action, request}, "*", [port2]);
+          });
+        }
+        window.croptopExtension.identity = {
+          current: () => ask("current"),
+          disconnect: () => ask("disconnect"),
+          connect: request => ask("connect", request),
+          approve: request => ask("approve", request)
+        };
+      }
+
+      // One document, one site. Only the provider authenticates and signs.
+      const accounts = new Map();
+      function placeAccounts() {
+        const slot = slots[postId ? "post-header" : "site-header"];
+        for (const {control} of accounts.values()) slot.prepend(control);
+      }
+      let pending;
+      function disconnect(scope) {
+        if (pending?.scope === scope) pending.cancel();
+        accounts.get(scope)?.control.remove();
+        accounts.delete(scope);
+      }
+      function remember(scope, label, origin) {
+        accounts.get(scope)?.control.remove();
+        const control = document.createElement("button");
+        control.className = "square-button";
+        control.style.overflowWrap = "anywhere";
+        control.textContent = "Disconnect " + label + " from " + origin;
+        control.onclick = () => disconnect(scope);
+        accounts.set(scope, {label, control});
+        placeAccounts();
+      }
+      window.addEventListener("message", event => {
+        if (event.origin !== "null" || event.data?.type !== "croptop:identity") return;
+        const grant = signIns.get(event.source);
+        const port = event.ports[0];
+        if (!port || !grant?.bridge || !grant.el.isConnected || grant.token !== event.data.token) return;
+        const {action, request} = event.data;
+        const {el, endpoint, site, id, postId} = grant;
+        const scope = JSON.stringify([site, id, endpoint]);
+        const account = accounts.get(scope)?.label || null;
+        function reply(value, error) {
+          port.postMessage({value, error});
+          port.close();
+        }
+        if (action === "current") return reply(account);
+        if (action === "disconnect") {
+          disconnect(scope);
+          return reply(null);
+        }
+        const connecting = action === "connect";
+        if ((!connecting && (action !== "approve" || !account)) ||
+            typeof request !== "string" || !/^[a-zA-Z0-9_-]{16,128}$/.test(request)) {
+          return reply(null, "Invalid provider request");
+        }
+        if (pending) return reply(null, "Another request is pending");
+        const target = new URL(endpoint);
+        const nonce = crypto.getRandomValues(new Uint32Array(4)).join("-");
+        const button = document.createElement("button");
+        button.className = "square-button";
+        button.style.overflowWrap = "anywhere";
+        button.textContent = (connecting ? "Connect" : "Review request") + " at " + target.origin + " for " + el.title;
+        const dialog = document.createElement("dialog");
+        dialog.setAttribute("aria-label", button.textContent);
+        dialog.style.cssText = "width:min(460px,85vw);max-height:90vh;padding:12px;box-sizing:border-box";
+        const frame = document.createElement("iframe");
+        frame.title = "Review at " + target.origin;
+        frame.style.cssText = "width:100%;height:58vh;border:0;display:block";
+        frame.referrerPolicy = "no-referrer";
+        frame.setAttribute("sandbox","allow-scripts allow-same-origin allow-forms");
+        frame.allow = "publickey-credentials-get " + target.origin;
+        const cancel = () => finish(null, "Cancelled");
+        const timer = setTimeout(cancel, 120000);
+        const close = document.createElement("button");
+        close.className = "square-button";
+        close.textContent = "Cancel";
+        close.onclick = cancel;
+        pending = {scope, cancel};
+        function finish(value, error) {
+          if (pending?.cancel !== cancel) return;
+          clearTimeout(timer);
+          window.removeEventListener("message", receive);
+          dialog.remove();
+          button.remove();
+          close.remove();
+          pending = null;
+          reply(value, error);
+        }
+        function receive(result) {
+          if (!el.isConnected || !dialog.open || result.origin !== target.origin ||
+              result.source !== frame.contentWindow || result.data?.type !== "croptop:result" ||
+              result.data.nonce !== nonce) return;
+          const {approved, account:label} = result.data;
+          if (true !== approved) return cancel();
+          if (connecting) {
+            if (typeof label !== "string" || !label.trim() || label.length > 128) return cancel();
+            remember(scope, label, target.origin);
+            finish(label);
+          } else if (label === account) finish(true);
+          else cancel();
+        }
+        button.onclick = click => {
+          if (!click.isTrusted || !el.isConnected || pending?.cancel !== cancel) return;
+          button.remove();
+          dialog.oncancel = cancel;
+          dialog.append(button.textContent, frame, close);
+          target.searchParams.set("bridge", "1");
+          frame.onload = () => frame.contentWindow?.postMessage({
+            type:"croptop:review", nonce, action, request, site, extension:id, postId, account
+          }, target.origin);
+          window.addEventListener("message", receive);
+          frame.src = target.href;
+          document.body.append(dialog);
+          dialog.showModal();
+        };
+        el.after(button, close);
+      });
+      window.addEventListener("croptop:navigate", () => pending?.cancel());
+
       const memory = new Map();
       const grants = new WeakMap();
       const limit = 64 * 1024;
@@ -192,31 +347,33 @@
         el.referrerPolicy = "no-referrer";
         el.style.cssText = "display:block;width:100%;border:0;margin:12px 0";
         el.height = Math.min(1200, Math.max(32, Number(pkg.height)));
-        let bootstrap = "", grant;
+        const token = crypto.getRandomValues(new Uint32Array(4)).join("-");
+        let bootstrap = ';(' + sizeClient.toString() + ')("' + token + '");', grant;
         const identity = site.ipns || site.id;
         if (identity && ["memory","local"].includes(pkg.storage)) {
-          const token = crypto.getRandomValues(new Uint32Array(4)).join("-");
           const name = "croptop:storage:v1:" + JSON.stringify([identity, pkg.id]);
           grant = {el, token, name, mode:pkg.storage};
-          bootstrap = ';(' + storageClient.toString() + ')("' + token + '","' + pkg.storage + '");';
+          bootstrap += ';(' + storageClient.toString() + ')("' + token + '","' + pkg.storage + '");';
         }
         let signIn;
         const endpoint = identity && signInEndpoint(pkg, origins);
         if (endpoint) {
-          const token = crypto.getRandomValues(new Uint32Array(4)).join("-");
           const link = document.createElement("a");
           link.className = "square-button";
           link.style.overflowWrap = "anywhere";
           link.textContent = "Sign in at " + pkg.signInOrigin + " for " + pkg.name;
           link.target = "_blank";
           link.rel = "noopener noreferrer";
-          signIn = {el, token, link, endpoint, site:identity, id:pkg.id};
+          const bridge = true === pkg.identityEnabled && pkg.signInOrigin !== location.origin;
+          signIn = {el, token, link, endpoint, site:identity, id:pkg.id, bridge, postId};
+          if (bridge) bootstrap += ';(' + identityClient.toString() + ')("' + token + '");';
           bootstrap += ';(' + signInClient.toString() + ')("' + token + '");';
         }
         el.srcdoc = '<!doctype html><meta http-equiv="Content-Security-Policy" content="' + policy + '">' +
           '<meta name="referrer" content="no-referrer"><style>body{margin:0;font:16px/1.4 system-ui;overflow-wrap:anywhere}</style>' +
           '<body><script>window.croptopExtension=' + context + bootstrap + '<\/script>' + pkg.html;
         slots[pkg.slot].append(el);
+        sizes.set(el.contentWindow, {el, token});
         if (grant) grants.set(el.contentWindow, grant);
         if (signIn) signIns.set(el.contentWindow, signIn);
       }
@@ -235,6 +392,7 @@
         slots["post-header"].replaceChildren();
         slots["post-footer"].replaceChildren();
         postId = event.detail.postId;
+        placeAccounts();
         mount(true);
       });
       function ready(data) {

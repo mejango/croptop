@@ -169,6 +169,9 @@ test('Storage requires saved opt-in and preserves settings across tabs and P2P s
           fields: [{key: 'message', label: 'Message', value: 'Original'}]};
         await add({...second, signInPath: '//other.test'});
         await page.getByText('Choose a provider and a fixed sign-in path like /auth/start.').waitFor();
+        await add({...second, identityEnabled: true});
+        await page.getByText('Choose a Croptop extension JSON file.').waitFor();
+        assert.equal(await panel.getByText('Links 1').count(), 0);
         await add({...second, signInEnabled: true});
         await page.getByText('Choose a Croptop extension JSON file.').waitFor();
         assert.equal(await panel.getByText('Links 1').count(), 0);
@@ -184,7 +187,11 @@ test('Storage requires saved opt-in and preserves settings across tabs and P2P s
         const permission = panel.getByRole('checkbox', {name: /Allow sign-in on this site/});
         await panel.getByText("Allow sign-in on this site via https://example.org/auth/start").waitFor();
         assert.equal(await permission.isChecked(), false);
+        const identity = panel.getByRole('checkbox', {name: /Allow the provider dialog/});
+        assert.equal(await identity.isDisabled(), true);
         await permission.check();
+        assert.equal(await identity.isChecked(), false);
+        await identity.check();
         await panel.getByLabel('Message').fill('Edited');
         await panel.getByRole('button', {name: 'Up'}).last().click();
         assert.equal(await panel.locator('legend').nth(1).innerText(), 'Links 1');
@@ -213,7 +220,10 @@ test('Storage requires saved opt-in and preserves settings across tabs and P2P s
         assert.equal(await page.evaluate(() => window.ranPackage), undefined);
         assert.equal(await permission.isChecked(), false);
         await permission.check();
-        assert.deepEqual((await save()).croptopExtensions, [{...second, signInEnabled:true}, first]);
+        assert.equal(await identity.isChecked(), false);
+        await identity.check();
+        assert.deepEqual((await save()).croptopExtensions, [{...second, signInEnabled:true, identityEnabled:true}, first]);
+        assert.equal(await identity.isChecked(), true);
         assert.equal(await permission.isChecked(), true);
         await permission.uncheck();
         assert.deepEqual((await save()).croptopExtensions, [second, first]);

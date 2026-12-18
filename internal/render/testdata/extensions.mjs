@@ -14,7 +14,7 @@ for (const slot of ["site-header","above-feed","post-header","site-footer"]) {
 }
 const provider = "https://identity.test"
 const login = feed.croptopExtensions.find(x=>x.id==="post-header")
-Object.assign(login,{origins:[provider],signInOrigin:provider,signInEnabled:true})
+Object.assign(login,{origins:[provider],signInOrigin:provider,signInEnabled:true,identityEnabled:true})
 Object.assign(preferences,{origins:[provider],signInOrigin:provider,signInPath:"/auth/start"})
 Object.assign(feed.croptopExtensions.find(x=>x.id==="site-footer"),
   {origins:[provider],signInOrigin:provider,signInEnabled:true,signInPath:"//other.test"})
@@ -50,6 +50,23 @@ try {
     await page.route("**/*", async route=>{
       const req = route.request()
       const url = new URL(req.url())
+      if (url.origin===provider && url.search==="?bridge=1") {
+        providerVisits.push(req.url())
+        return route.fulfill({contentType:"text/html",body:`<body><script>
+          addEventListener("message", e=>{
+            if (e.source!==parent || e.origin!=="${new URL(home).origin}" || e.data.type!=="croptop:review") return
+            window.review=e.data
+            window.respond=(nonce,approved=true)=>parent.postMessage({type:"croptop:result",nonce,approved,account:"Peel"},e.origin)
+            document.body.textContent="Ready"
+            if (e.data.action==="approve" && e.data.request==="public-request-004") {
+              const confirm=document.createElement("button")
+              confirm.textContent="Reserve studio time"
+              confirm.onclick=()=>window.respond(e.data.nonce)
+              document.body.append(confirm)
+            }
+          })
+        </script>`})
+      }
       if (url.hostname==="comments.test") {
         if (offline) return route.abort()
         const headers = {"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"Content-Type"}
@@ -140,6 +157,61 @@ try {
     assert.deepEqual(providerVisits,[target.href])
     assert.ok(await popup.evaluate(()=>!window.opener && !document.referrer))
     await popup.close()
+    const header = store("post-header")
+    const current = () => header.evaluate(()=>croptopExtension.identity.current())
+    assert.equal(await current(),null)
+    assert.equal(await store("croptop.preferences").evaluate(()=>typeof croptopExtension.identity),"undefined")
+    const resize = async (height, expected) => {
+      await header.evaluate((body,h)=>{
+        croptopExtension.autoResize()
+        body.style.height = h+"px"
+      },height)
+      await page.waitForFunction(value=>document.querySelector('[data-extension="post-header"]').height===String(value),expected)
+    }
+    await resize(337,337)
+    await resize(1300,1200)
+    await resize(20,32)
+    await resize(96,96)
+    const review = page.locator("dialog[aria-label] iframe")
+    async function start(action,request) {
+      await header.evaluate((_,[a,r])=>{
+        const api = croptopExtension.identity
+        window.answer = (a==="connect" ? api.connect(r) : api.approve(r)).catch(e=>e.message)
+      },[action,request])
+    }
+    const answer = () => header.evaluate(()=>window.answer)
+    const openReview = async () => {
+      await page.getByRole("button",{name:/^(Connect|Review request) at https:\/\/identity.test/}).click()
+      const inside = review.contentFrame().locator("body")
+      await inside.getByText("Ready").waitFor()
+      return inside
+    }
+    await start("approve","public-request-001")
+    assert.equal(await answer(),"Invalid provider request")
+    await start("connect","public-request-002")
+    assert.equal(providerVisits.length,1)
+    const providerBody = await openReview()
+    const details = await providerBody.evaluate(()=>window.review)
+    assert.deepEqual([details.site,details.extension,details.postId,details.action,details.request],
+      [key,"post-header",post,"connect","public-request-002"])
+    assert.equal(providerVisits[1],target.origin+target.pathname+"?bridge=1")
+    await providerBody.evaluate(()=>window.respond("wrong"))
+    assert.equal(await current(),null)
+    await providerBody.evaluate(()=>window.respond(window.review.nonce))
+    assert.equal(await answer(),"Peel")
+    assert.equal(await current(),"Peel")
+    await start("approve","invalid")
+    assert.equal(await answer(),"Invalid provider request")
+    await start("approve","public-request-004")
+    await openReview()
+    await providerBody.evaluate((_,nonce)=>window.respond(nonce,false),details.nonce)
+    await providerBody.getByRole("button",{name:"Reserve studio time"}).click()
+    assert.equal(await answer(),true)
+    await start("approve","public-request-005")
+    await openReview()
+    await page.getByRole("button",{name:"Cancel",exact:true}).click()
+    assert.equal(await answer(),"Cancelled")
+
     await pref.getByRole("button",{name:"Larger text"}).click()
     await pref.getByText("Saved in this browser.",{exact:true}).waitFor()
     assert.equal(await store("independent").evaluate(()=>croptopExtension.storage.get("size")),null)
@@ -163,18 +235,34 @@ try {
     await widget.getByRole("textbox").fill("Test message")
     await widget.getByRole("button",{name:"Try"}).click()
     await widget.getByText("Test message",{exact:true}).waitFor()
+    await start("approve","public-request-006")
+    await openReview()
     await page.goBack()
+    await review.waitFor({state:"detached"})
     await page.locator('[data-extension="croptop.comments"]').waitFor({state:"detached"})
     assert.equal(await signIn.count(),0)
+    await page.getByRole("button",{name:"Disconnect Peel from "+provider}).waitFor()
+    await page.locator("#post-frames-container .post-frame").nth(1).click()
+    assert.notEqual(await header.evaluate(()=>croptopExtension.postId),post)
+    assert.equal(await current(),"Peel")
+    await page.goBack()
+    await page.locator('[data-extension="post-header"]').waitFor({state:"detached"})
     await card.click()
     await widget.getByRole("button",{name:"Try"}).waitFor()
     assert.equal(await widget.locator("#messages").innerText(),"")
+    assert.equal(await current(),"Peel")
+    await page.getByRole("button",{name:"Disconnect Peel from "+provider}).click()
+    assert.equal(await current(),null)
     assert.equal(requests.length,0)
     await pref.getByText("Saved in this browser.",{exact:true}).waitFor()
     assert.equal(await store("temporary").evaluate(()=>croptopExtension.storage.get("size")),"small")
     await inspect()
+    login.identityEnabled = false
     comments.origins=["https://comments.test"]
     await page.goto(home+post+"/")
+    assert.equal(await header.evaluate(()=>typeof croptopExtension.identity),"undefined")
+    assert.equal(await header.evaluate(()=>typeof croptopExtension.requestSignIn),"function")
+    login.identityEnabled = true
     assert.equal((await follow.boundingBox()).width,(await page.locator("#rss-button").boundingBox()).width)
     await follow.click()
     assert.equal(await dialog.locator("input").inputValue(),key)

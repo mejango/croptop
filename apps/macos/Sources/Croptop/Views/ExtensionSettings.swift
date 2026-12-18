@@ -15,7 +15,10 @@ struct SiteExtension: Codable, Hashable, Identifiable {
     var storage: String?
     var signInOrigin: String?
     var signInPath: String?
-    var signInEnabled: Bool?
+    var signInEnabled: Bool? {
+        didSet { if signInEnabled != true { identityEnabled = nil } }
+    }
+    var identityEnabled: Bool?
 
     private var validSignInPath: Bool {
         guard let path = signInPath else { return true }
@@ -47,7 +50,7 @@ struct SiteExtension: Codable, Hashable, Identifiable {
         guard let item = try? JSONDecoder().decode(Self.self, from: data),
               let source = try JSONSerialization.jsonObject(with: data) as? NSDictionary,
               source.isEqual(try JSONSerialization.jsonObject(with: JSONEncoder().encode(item))),
-              item.signInEnabled == nil, item.validSignInPath,
+              item.signInEnabled == nil, item.identityEnabled == nil, item.validSignInPath,
               item.signInOrigin.map({ $0.hasPrefix("https://") && item.origins.contains($0) }) ?? true,
               item.storage.map({ ["memory", "local"].contains($0) }) ?? true,
               Set(item.fields.map(\.key)).count == item.fields.count else {
@@ -93,6 +96,14 @@ struct ExtensionSettings: View {
                         ))
                         Text("Visitors choose whether to open the provider in a new tab. Publish to apply changes.")
                             .font(Theme.formHelp).foregroundColor(Theme.muted)
+                        if item.signInEnabled == true {
+                            Toggle("Allow the provider dialog for identity and approvals", isOn: Binding(
+                                get: { item.identityEnabled == true },
+                                set: { item.identityEnabled = $0 ? true : nil }
+                            ))
+                            Text("Croptop remembers the public account across posts until reload. Visitors review each action with the provider.")
+                                .font(Theme.formHelp).foregroundColor(Theme.muted)
+                        }
                     }
                     if let storage = item.storage {
                         Text(storage == "local" ? "Saves data in visitors’ browsers across visits. Site scripts can read it." : "Remembers data until the page reloads.")
