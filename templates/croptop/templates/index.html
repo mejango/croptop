@@ -21,10 +21,11 @@
   #search-group:has(#search-toggle[aria-expanded="true"]) { width: min(24em, 50%); }
   #search-controls:not([hidden]) { display: flex; flex: 1; min-width: 0; }
   #search-controls:not([hidden]) + #search-toggle { margin-left: 0; border-left: 0; padding-left: calc(var(--spacing-1) + var(--border-width)); }
-  #ask-posts { display: grid; place-items: center; aspect-ratio: 1; padding: 0; color: inherit; background: transparent; border: var(--border-width) solid var(--control-border-color); border-left: 0; cursor: pointer; }
+  #ask-posts { position: relative; display: grid; place-items: center; aspect-ratio: 1; padding: 0; color: inherit; background: transparent; border: var(--border-width) solid var(--control-border-color); border-left: 0; cursor: pointer; }
+  #ask-posts::before { content: ""; position: absolute; inset: 18% auto 18% 0; width: var(--border-width); background: var(--control-border-color); }
   #ask-posts[aria-pressed="true"] { color: var(--link-color); box-shadow: inset 0 -2px currentColor; }
-  #post-search { flex: 1; min-width: 0; font: inherit; font-size: 16px; color: inherit; background: transparent; border: var(--border-width) solid var(--control-border-color); padding: 0 8px; }
-  #search-toggle:focus-visible, #ask-posts:focus-visible, #post-search:focus-visible { outline: 2px solid var(--link-color); outline-offset: -2px; }
+  #post-search { flex: 1; min-width: 0; font: inherit; font-size: 16px; color: inherit; background: transparent; border: var(--border-width) solid var(--control-border-color); border-right: 0; padding: 0 8px; outline: none; }
+  #search-toggle:focus-visible, #ask-posts:focus-visible, #search-controls:has(#post-search:focus-visible) { outline: 2px solid var(--link-color); outline-offset: -2px; }
   @media (max-width: 600px) {
     #tags-container { flex: 1; }
     #body-header:has(#search-toggle[aria-expanded="true"]) :is(#tags-container, #post-mode-button) {

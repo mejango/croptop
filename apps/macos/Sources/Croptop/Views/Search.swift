@@ -173,7 +173,7 @@ struct PageSearchControls: View {
         let request = search.query(scope, visualRevision: images.visualRevision)
         let imageQuery = PostQuery(scope: scope, text: request.text, retry: request.retry,
                                    imageRevision: images.revision, asking: request.asking)
-        HStack(spacing: 6) {
+        HStack(spacing: -1) {
             if search.expanded {
                 HStack(spacing: 0) {
                     TextField(search.asking ? "Ask a question" : "Search posts", text: $search.text)
@@ -181,16 +181,26 @@ struct PageSearchControls: View {
                         .padding(.horizontal, 8).frame(minWidth: 90, idealWidth: 170, maxWidth: 220)
                         .onAppear { focused = true }
                         .onExitCommand { search.close() }
+                        .onChange(of: search.term) { if $0.isEmpty { search.asking = false } }
                     Divider().frame(height: 18)
-                    Button(search.asking ? "Search" : "Ask") {
-                        search.asking.toggle()
+                    let action = search.asking ? "Switch to search" : "Ask about the posts on this page"
+                    Button {
+                        if search.active { search.asking.toggle() }
                         focused = true
+                    } label: {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 14))
+                            .foregroundColor(search.asking ? .accentColor : palette.ink)
+                            .frame(width: controlSize, height: controlSize)
+                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(.hover).font(Theme.body(14)).padding(.horizontal, 8)
-                    .fixedSize().help(search.asking ? "Switch to search" : "Ask about the posts on this page")
+                    .buttonStyle(.hover)
+                    .accessibilityLabel(action)
+                    .help(action)
                 }
                 .frame(height: controlSize)
                 .overlay(Rectangle().strokeBorder(focused ? palette.ink : Theme.rule, lineWidth: 1).allowsHitTesting(false))
+                .zIndex(1)
             }
             Button {
                 if search.expanded { search.close() } else { search.open() }

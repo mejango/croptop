@@ -87,6 +87,13 @@ try {
     await toggle.click()
     const field=await input.boundingBox(), views=await modes.boundingBox()
     const askBox=await page.locator("#ask-posts").boundingBox(), close=await toggle.boundingBox()
+    assert.equal(field.x+field.width,askBox.x)
+    assert.equal(await input.evaluate(el=>getComputedStyle(el).borderRightWidth),"0px")
+    const divider=await page.locator("#ask-posts").evaluate(el=>{
+      const rule=getComputedStyle(el,"::before")
+      return {height:parseFloat(rule.height),width:parseFloat(rule.width)}
+    })
+    assert(divider.width>0 && divider.height>askBox.height/2 && divider.height<askBox.height*0.8)
     assert.equal(askBox.x+askBox.width,close.x)
     assert.equal(askBox.width,close.width)
     assert.equal(askBox.y,close.y)
@@ -108,7 +115,7 @@ try {
     const cards=page.locator("#post-frames-container .post-frame")
     const link=page.locator("#matches a")
     assert.equal(await cards.count(),0)
-    assert.equal(await input.evaluate(el=>getComputedStyle(el).outlineOffset),"-2px")
+    assert.equal(await page.locator("#search-controls").evaluate(el=>getComputedStyle(el).outlineOffset),"-2px")
     await input.fill("sunset")
     await page.getByText("3 matches", {exact:true}).waitFor()
     assert.deepEqual(await cards.locator(".post-frame-title").allTextContents(),["Test 3","Test 4","Test 5"])

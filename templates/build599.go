@@ -37,6 +37,9 @@ const Build609Digest = "7b43f75938c3e4dfcc38c21aea6079cd0bae8f715bcc41b1344c86e3
 // Build610Digest identifies the bundled template of v0.13.40.
 const Build610Digest = "d59693008a441b947dafb8383b27a8cff808c1dc116796bb1b2e4940d7ad8ac5"
 
+// Build611Digest identifies the bundled template of v0.13.41 through v0.13.43.
+const Build611Digest = "e43b05e2bcfd8a0ed0944768f18fa8d1a80a6cca42059e047fb21a3860826392"
+
 // Each archive holds only the files that differ from the current bundled
 // template; full source digests are pinned by the phone publisher tests.
 //
@@ -69,6 +72,9 @@ var released609 []byte
 
 //go:embed mobile-build610.zip
 var released610 []byte
+
+//go:embed mobile-build611.zip
+var released611 []byte
 
 // Build599 reproduces the v0.13.26 bundled template for incremental phone
 // posts that retain that release's existing pages and assets.
@@ -106,6 +112,9 @@ func Build609() (fs.FS, error) { return overlayFromZip(released609) }
 
 // Build610 retains the expanded search field for incremental phone posts.
 func Build610() (fs.FS, error) { return overlayFromZip(released610) }
+
+// Build611 retains the previous search toolbar for incremental phone posts.
+func Build611() (fs.FS, error) { return overlayFromZip(released611) }
 
 func overlayFromZip(archive []byte) (fs.FS, error) {
 	old, err := zip.NewReader(bytes.NewReader(archive), int64(len(archive)))
