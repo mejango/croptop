@@ -20,9 +20,7 @@
     {% include './post-page.html' %}
   </div>
 </div>
-{% comment %}
 {% include './fork-modal.html' %}
-{% endcomment %}
 <script>
   const load = async () => {
 {% comment %}
@@ -92,9 +90,7 @@
   // After the end of page custom code has run and added its listeners.
   document.addEventListener('DOMContentLoaded', () => announcePost(`{{ article.id }}`));
   load();
-{% comment %}
   setupForking();
-{% endcomment %}
   setupResetButton();
   hideNav();
   toggleNavVisibility();

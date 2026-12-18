@@ -88,7 +88,14 @@ func TestRenderFixtureProducesTemplateContract(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, marker := range []string{"post-form-collect-toggle", "post-onchain", "fork-button", "fork-modal", "tx_view_tiers(", "croptop_deployer.js", "croptop_publisher.js"} {
+		if strings.Contains(string(data), `id="rss-button"`) {
+			for _, marker := range []string{`id="fork-button"`, `id="fork-modal"`, `href="https://crop.top/"`} {
+				if !strings.Contains(string(data), marker) {
+					t.Errorf("%s missing site creation link %q", page, marker)
+				}
+			}
+		}
+		for _, marker := range []string{"post-form-collect-toggle", "post-onchain", "fork-form", "Make a collection", "decorateNewJbForm", "tx_view_tiers(", "croptop_deployer.js", "croptop_publisher.js"} {
 			if strings.Contains(string(data), marker) {
 				t.Errorf("%s includes disabled commerce %q", page, marker)
 			}

@@ -116,6 +116,14 @@ func Build610() (fs.FS, error) { return overlayFromZip(released610) }
 // Build611 retains the previous search toolbar for incremental phone posts.
 func Build611() (fs.FS, error) { return overlayFromZip(released611) }
 
+// Build613Digest identifies the bundled template of v0.13.45.
+const Build613Digest = "884a19619b4d1d2be2dee7f424977974594d42cfc30f66f051e9a76c89fb7a7f"
+
+//go:embed mobile-build613.zip
+var released613 []byte
+
+func Build613() (fs.FS, error) { return overlay(released613, FS) }
+
 // Build612Digest identifies the bundled template of v0.13.44.
 const Build612Digest = "01070f4397d0a867fd3728051eb4e034382c26716a16d4437f5498bea4118b2b"
 
@@ -123,7 +131,13 @@ const Build612Digest = "01070f4397d0a867fd3728051eb4e034382c26716a16d4437f5498be
 var released612 []byte
 
 // Build612 retains the previous template for incremental phone posts.
-func Build612() (fs.FS, error) { return overlay(released612, FS) }
+func Build612() (fs.FS, error) {
+	base, err := Build613()
+	if err != nil {
+		return nil, err
+	}
+	return overlay(released612, base)
+}
 
 // Earlier archives only record differences from the pre-613 bundle.
 func overlayFromZip(archive []byte) (fs.FS, error) {

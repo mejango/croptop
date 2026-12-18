@@ -85,9 +85,7 @@
     <div id="posts-loading-animation" class="body-loading-animation loading-animation"></div>
   </div>
 </div>
-{% comment %}
 {% include './fork-modal.html' %}
-{% endcomment %}
 <div id="post-modal" class="modal negative-space">
   <div class="modal-content body-content centered-content content-top-offset negative-space">
     <button type="button" aria-label="Close" class="square-button exit-button mobile-padding negative-space"><span class="exit-button-text negative-space">×</span></button>
@@ -1080,14 +1078,12 @@
   }
 
   const toggleNavVisibility = () => {
-{% comment %}
     const forkModal = document.getElementById('fork-modal');
-{% endcomment %}
 
     const currentScrollTop = window.pageYOffset || document.documentElement.scrollTop;
     const maxScrollTop = document.documentElement.scrollHeight - document.documentElement.clientHeight;
 
-    if (IndexDOM.postModal.style.display == "block"{% comment %} || forkModal.style.display == "block"{% endcomment %}) {
+    if (IndexDOM.postModal.style.display == "block" || forkModal.style.display == "block") {
       hideNav();
       IndexDOM.topDomShrinkWrapper.style.borderBottomWidth = "1px";
     } else {
@@ -1382,9 +1378,7 @@
   } else {
     activeTags = urlParams.getAll('tags');
     window.addEventListener("scroll", didScroll);
-{% comment %}
     setupForking();
-{% endcomment %}
     setupPostMode();
     setupBodyPadding();
     adjustSubheaderPlacement();

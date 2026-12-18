@@ -116,6 +116,23 @@ function stage() {
     assert.equal(await card('allowances').count(), 0);
     for (const width of [1200, 375]) {
       await p.setViewportSize({ width, height: 1550 });
+      await card('studio').locator('.ct-preview-label').click();
+      const grid = modal.locator('.ct-rhythm-grid');
+      await grid.waitFor();
+      const instruments = grid.locator('select');
+      assert.equal(await instruments.count(), 3);
+      for (const select of await instruments.all()) {
+        assert(await select.evaluate(el => {
+          const s = getComputedStyle(el);
+          return s.appearance === 'none' && s.backgroundImage !== 'none' && s.backgroundColor === 'rgba(0, 0, 0, 0)';
+        }));
+        for (const name of await select.locator('option').allTextContents()) {
+          await select.selectOption(name);
+          assert.equal(await grid.getByRole('button', {name: name + ', beat 1', exact: true}).count(), 1);
+        }
+      }
+      await grid.screenshot({path: out + '/instruments' + width + '.png'});
+      await close();
       assert.equal(await card('documents').locator('.ct-preview-writing strong').textContent(), 'How Croptop works');
       await card('documents').click();
       const doc = modal.locator('.ct-document');

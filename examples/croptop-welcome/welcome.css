@@ -35,7 +35,13 @@
 
 .ct-welcome .ct-bots{color:var(--ct-text);border:0;border-radius:4px}.ct-welcome .ct-bots h2{font:800 38px/1.1 var(--font-family,system-ui)!important}.ct-welcome .ct-bots label{margin-top:22px}.ct-welcome .ct-bots select{width:100%;min-height:44px;padding:10px;border:1px solid #0a0a0a44;border-radius:2px;background:#ffffff;color:var(--ct-text);font:inherit}.ct-welcome .ct-bots textarea{font:14px/1.6 ui-monospace,monospace;resize:vertical;min-height:260px}.ct-welcome .ct-bots .ct-primary{background:var(--ct-hot)!important;color:var(--ct-night)!important;border-color:var(--ct-hot)!important}.ct-welcome [data-bot-status]{font-size:12px}
 .ct-welcome .ct-embed-link{min-height:360px;padding:36px;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;background:var(--ct-panel);color:var(--ct-text)}.ct-welcome .ct-embed-link h3{font:800 42px/1.1 var(--font-family,system-ui)!important}.ct-welcome .ct-embed-link .ct-button{background:var(--ct-hot);color:var(--ct-night)!important}
-.ct-welcome .ct-bots select[data-journey]{appearance:none;-webkit-appearance:none;width:100%;max-width:320px;padding:10px 44px 10px 14px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='m4 6 4 4 4-4' fill='none' stroke='%230a0a0a' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 14px center;background-size:16px}
+.ct-welcome .ct-bots select[data-journey],.ct-welcome select.ct-rhythm-track{appearance:none;-webkit-appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='m4 6 4 4 4-4' fill='none' stroke='%230a0a0a' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 14px center;background-size:16px}
+.ct-welcome .ct-bots select[data-journey]{width:100%;max-width:320px;padding:10px 44px 10px 14px}
+.ct-welcome select.ct-rhythm-track{background-position:right 5px center;background-size:14px;color:var(--foreground-color,#0a0a0a)}
+.ct-welcome select.ct-rhythm-track:hover{border-color:currentColor}
+.ct-welcome select.ct-rhythm-track:focus-visible{outline:2px solid var(--link-color,currentColor);outline-offset:1px}
+.ct-welcome select.ct-rhythm-track option{background:var(--background-color,#fff);color:var(--foreground-color,#0a0a0a)}
+
 
 .ct-welcome button.ct-help-copy{display:inline;padding:0!important;min-height:0!important;border:0!important;background:transparent!important;font:inherit!important;color:inherit!important;text-decoration:underline;text-underline-offset:4px}.ct-welcome .ct-help-status{display:block;margin-top:12px;font-size:12px}
 

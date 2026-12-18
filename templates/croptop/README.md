@@ -31,7 +31,7 @@ collection (a revnet plus a 721 hook) from the `$` button in the header.
 | `templates/top-dom.html` | Header: avatar, nav, collection button |
 | `templates/index.html` | Post grid and list, tag filters, infinite scroll, post modal |
 | `templates/post-page.html` | One post: cover media, content, and the buy & collect form |
-| `templates/fork-modal.html` | "Deploy your own collection" form and Relayr multi-chain status |
+| `templates/fork-modal.html` | Copy icon dialog linking to crop.top. Shop setup stays commented out. |
 | `templates/blog.html` | Standalone post page wrapping `post-page.html` |
 | `assets/scripts/chains.js` | The chain table. Add or change a chain here and nowhere else |
 | `assets/scripts/utils.js` | Formatting, markdown, IPFS CID encoding, bendystraw queries |

@@ -39,6 +39,17 @@ try {
       try {await route.fulfill({path:root+path})}catch{await route.fulfill({status:404})}
     })
     await page.goto("http://fixture.test/")
+    const create = page.getByRole("button",{name:"Make your own site"})
+    const dialog = page.locator("#fork-modal")
+    for (const method of ["click","Escape"]) {
+      await create.click()
+      await dialog.waitFor({state:"visible"})
+      assert.equal(await dialog.getByRole("link").getAttribute("href"),"https://crop.top/")
+      assert.equal(await dialog.locator("input, form, #fork-form").count(),0)
+      if (method==="click") await dialog.getByRole("button",{name:"Close"}).click()
+      else await page.keyboard.press("Escape")
+      await dialog.waitFor({state:"hidden"})
+    }
     const input=page.locator("#post-search")
     await page.waitForFunction(()=>typeof searchablePosts!=="undefined" && searchablePosts?.length===32)
     for (const row of cases) {
