@@ -641,7 +641,7 @@ h6:hover .header-anchor {
   font-weight: var(--font-weight-2);
   font-size: var(--font-size-2);
 }
-#theme-button, #fork-button, #rss-button {
+#theme-button, #follow-button, #fork-button, #rss-button {
   border: var(--border-width) solid var(--control-border-color);
   width: 36px;
   height: 36px;
@@ -1918,3 +1918,30 @@ h6:hover .header-anchor {
 .form-select-value select:focus-visible { outline: 2px solid var(--link-color); outline-offset: 3px; }
 .form-select-value select:disabled { opacity: .5; cursor: not-allowed; }
 .form-select-value select option { background: var(--background-color); color: var(--foreground-color); }
+
+#follow-button[hidden] { display: none; }
+#follow-dialog {
+  box-sizing: border-box;
+  width: min(28rem, 94vw);
+  margin: auto;
+  padding: 1.25rem;
+  background: var(--background-color);
+  color: var(--foreground-color);
+  border: var(--border-width) solid var(--control-border-color);
+  overflow-wrap: anywhere;
+}
+#follow-dialog::backdrop { background: rgb(0 0 0 / 40%); }
+#follow-dialog form { display: flex; align-items: center; gap: 1rem; }
+#follow-dialog form button { order: 1; margin-left: auto; font-size: 1.25rem; }
+#follow-dialog h2 { margin: 0; }
+#follow-dialog p { margin: 1rem 0; }
+#follow-dialog .follow-actions { display: flex; flex-wrap: wrap; gap: var(--spacing-2); margin-bottom: 1rem; }
+#follow-dialog .follow-actions a { flex: 1 1 10rem; }
+#follow-dialog input {
+  flex: 1;
+  min-width: 0;
+  background: var(--surface-background-color);
+  color: inherit;
+  border: var(--border-width) solid var(--control-border-color);
+  padding: var(--spacing-2);
+}

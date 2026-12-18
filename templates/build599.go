@@ -150,7 +150,21 @@ const Build616Digest = "539990ee6bbae1a8e794e9479ed2f85a5ab0762f593d15d604eaa5f0
 //go:embed mobile-build616.zip
 var released616 []byte
 
-func Build616() (fs.FS, error) { return overlay(released616, FS) }
+func Build616() (fs.FS, error) {
+	base, err := Build617()
+	if err != nil {
+		return nil, err
+	}
+	return overlay(released616, base)
+}
+
+// Build617Digest identifies the bundled template of v0.13.49.
+const Build617Digest = "3927b28af475e8812922dd3c9c00322a14c9146e73894cf10fef1c06134a7f05"
+
+//go:embed mobile-build617.zip
+var released617 []byte
+
+func Build617() (fs.FS, error) { return overlay(released617, FS) }
 
 // Build613Digest identifies the bundled template of v0.13.45.
 const Build613Digest = "884a19619b4d1d2be2dee7f424977974594d42cfc30f66f051e9a76c89fb7a7f"

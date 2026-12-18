@@ -3,6 +3,13 @@ import SwiftUI
 import AppKit
 
 enum Screen: Hashable {
+    var isEditing: Bool {
+        switch self {
+        case .editor, .settings, .storageSettings: return true
+        default: return false
+        }
+    }
+
     case feed
     case ownedFeed
     case followingSite(String)
@@ -13,11 +20,12 @@ enum Screen: Hashable {
 }
 
 enum Sheet: Identifiable {
-    case newSite, follow, curate
+    case newSite, followSite(String), curate
+    static let follow = Sheet.followSite("")
     var id: String {
         switch self {
         case .newSite: return "new-site"
-        case .follow: return "follow"
+        case .followSite: return "follow"
         case .curate: return "curate"
         }
     }

@@ -37,7 +37,7 @@ struct RootView: View {
         .sheet(item: $model.sheet) { s in
             switch s {
             case .newSite: NewSiteSheet()
-            case .follow: FollowSheet()
+            case .followSite(let address): FollowSheet(address: address)
             case .curate: CurateSheet()
             }
         }

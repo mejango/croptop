@@ -238,6 +238,17 @@ test('Search keeps the console in place, scopes local results and cancels stale 
       };
       return route.fulfill({json: data[pathname] || {}});
     });
+    const key = 'k51' + 'a'.repeat(59);
+    let submissions = 0;
+    page.on('request', req => {
+      if (req.method() === 'POST' && req.url().endsWith('/following')) submissions++;
+    });
+    await page.goto('http://localhost/#/follow/' + key);
+    const address = page.getByRole('textbox', {name: 'Site address'});
+    assert.equal(await address.inputValue(), key);
+    assert.equal(submissions, 0);
+    await page.goto('http://localhost/#/follow/invalid');
+    await page.waitForFunction(() => document.querySelector('[name=name]')?.value === '');
     await page.goto('http://localhost/');
     await page.locator('#sites a').first().waitFor();
     await page.keyboard.press('Control+f');

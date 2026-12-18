@@ -56,10 +56,7 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate {
     static func blocksRelaunch(screen: Screen, sheet: Sheet?, publishing: Set<String>, collaborationOpen: Bool = false,
                               phonePreparationCleanups: Int = 0) -> Bool {
         if collaborationOpen || phonePreparationCleanups > 0 || sheet != nil || !publishing.isEmpty { return true }
-        switch screen {
-        case .editor, .settings, .storageSettings: return true
-        default: return false
-        }
+        return screen.isEditing
     }
 
     func check() { controller?.checkForUpdates(nil) }

@@ -334,7 +334,7 @@
     m.replaceChildren(h("div", { class: "head" }, h("div", {}, h("h1", {}, "Adopt a site"), h("p", {}, "Everything a site needs is on IPFS except its key. Paste the key and this machine takes over publishing; the previous one will notice and stop."))), form);
   };
 
-  views.follow = async () => {
+  views.follow = async (address = "") => {
     const m = $("#main");
     const log = h("pre", { class: "log", hidden: "" });
     const form = h("form", { class: "sheet", onsubmit: async (e) => {
@@ -346,7 +346,7 @@
         await loadSites(); location.hash = "#/f/" + f.ipns; toast("Following " + (f.title || f.name));
       } catch (err) { log.textContent = err.message; btn.disabled = false; }
     }},
-      h("label", {}, "Site address", h("input", { type: "text", name: "name", required: "", placeholder: "crop.top/peel, theirsite.eth or k51…", autofocus: "" })),
+      h("label", {}, "Site address", h("input", { type: "text", name: "name", required: "", value: /^k51[a-z0-9]{59}$/.test(address) ? address : "", placeholder: "crop.top/peel, theirsite.eth or k51…", autofocus: "" })),
       h("div", { class: "row" }, h("button", { class: "btn hot", type: "submit" }, "Follow site")), log);
     m.replaceChildren(h("div", { class: "head" }, h("div", {}, h("h1", {}, "Follow a site"), h("p", {}, "Your node keeps a copy, serves it here, and helps host it on the network. It checks for new versions every six hours."))), form);
   };
@@ -1058,7 +1058,7 @@
       if (!parts.length) return views.home();
       if (parts[0] === "new") return views.new();
       if (parts[0] === "adopt") return views.adopt();
-      if (parts[0] === "follow") return views.follow();
+      if (parts[0] === "follow") return views.follow(parts.length === 2 ? parts[1] : "");
       if (parts[0] === "quick" && parts[1]) return views.quick(parts[1]);
       if (parts[0] === "f" && parts[1]) return views.followed(parts[1]);
       if (parts[0] === "site" && parts[1]) {

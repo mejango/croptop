@@ -104,6 +104,8 @@ struct NewSiteSheet: View {
 }
 
 struct FollowSheet: View {
+    init(address: String) { _name = State(initialValue: address) }
+
     @EnvironmentObject var model: AppModel
     @State private var name = ""
     @State private var busy = false
@@ -111,6 +113,7 @@ struct FollowSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
             Text("Follow a site").font(Theme.heading(28))
+            Text("Croptop checks for new posts and helps host this site by keeping a copy on your Mac.").fixedSize(horizontal: false, vertical: true)
             Labeled(title: "Site address") { TextField("crop.top/peel, theirsite.eth or k51…", text: $name).field() }
             HStack(spacing: 8) {
                 Spacer()

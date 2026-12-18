@@ -128,7 +128,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 default: break
                 }
             }
-            if !pending.isEmpty { let p = pending; pending = []; model.postFiles(p) }
+            if !pending.isEmpty { let p = pending; pending = []; openItems(p) }
         } else {
             model.fatal = bin == nil
                 ? "The croptop engine is not inside this app. Reinstall Croptop from crop.top."
@@ -137,7 +137,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func application(_ app: NSApplication, open urls: [URL]) {
-        if model.ready { model.postFiles(urls) } else { pending += urls }
+        if model.ready { openItems(urls) } else { pending += urls }
+    }
+
+    static func followAddress(_ url: URL) -> String? {
+        let prefix = "croptop://follow/"
+        guard url.absoluteString.hasPrefix(prefix) else { return nil }
+        let key = String(url.absoluteString.dropFirst(prefix.count))
+        return key.range(of: #"\Ak51[a-z0-9]{59}\z"#, options: .regularExpression) == nil ? nil : key
+    }
+
+    private func openItems(_ urls: [URL]) {
+        let files = urls.filter { $0.isFileURL }
+        if !files.isEmpty { model.postFiles(files); return }
+        guard let url = urls.first, let key = Self.followAddress(url) else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        NSApp.windows.first(where: { $0.canBecomeMain })?.makeKeyAndOrderFront(nil)
+        guard model.sheet == nil, !model.screen.isEditing, !model.collaborationOpen else {
+            model.toast("Finish your current task, then open the Follow link again.")
+            return
+        }
+        model.sheet = .followSite(key)
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
