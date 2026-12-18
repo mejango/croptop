@@ -175,15 +175,18 @@ func TestPostControls(t *testing.T) {
 	body, ctype := multipartBody(t, map[string]string{"name": "Ctl"}, nil)
 	_, site := do(t, "POST", ts.URL+"/v0/planets/my", body, ctype)
 	id := site["id"].(string)
-	body, ctype = multipartBody(t, map[string]string{"title": "A", "content": "x"}, map[string][]byte{"b.png": pngBytes(), "a.png": pngBytes()})
+	body, ctype = multipartBody(t, map[string]string{"title": "A", "content": "x", "pinned": "true", "includeInNavigation": "true", "navigationWeight": "2"}, map[string][]byte{"b.png": pngBytes(), "a.png": pngBytes()})
 	_, post := do(t, "POST", ts.URL+"/v0/planets/my/"+id+"/articles", body, ctype)
 	pid := post["id"].(string)
+	if post["pinned"] == nil || post["isIncludedInNavigation"] != true || post["navigationWeight"] != float64(2) {
+		t.Fatalf("placement missing at creation: %v", post)
+	}
 	if post["heroImageWidth"] == nil {
 		t.Fatalf("hero dims not computed: %v", post)
 	}
 	body, ctype = multipartBody(t, map[string]string{"pinned": "true", "includeInNavigation": "true", "navigationWeight": "3", "heroImage": "b.png"}, nil)
 	code, upd := do(t, "POST", ts.URL+"/v0/planets/my/"+id+"/articles/"+pid, body, ctype)
-	if code != 200 || upd["pinned"] == nil || upd["isIncludedInNavigation"] != true || upd["navigationWeight"] != float64(3) || upd["heroImage"] != "b.png" {
+	if code != 200 || upd["pinned"] != post["pinned"] || upd["isIncludedInNavigation"] != true || upd["navigationWeight"] != float64(3) || upd["heroImage"] != "b.png" {
 		t.Fatalf("controls not saved: %d %v", code, upd)
 	}
 	var pj struct {

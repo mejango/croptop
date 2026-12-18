@@ -399,6 +399,7 @@ func (s *Server) createPost(w http.ResponseWriter, r *http.Request) {
 		ArticleType: 0, Link: "/" + id + "/", Attachments: []string{}, CIDs: map[string]string{},
 		Tags: parseTags(r.FormValue("tags")), Summary: &empty, Slug: &empty,
 	}
+	applyPostPlacement(r, post)
 	if v := strings.TrimSpace(r.FormValue("heroImage")); v != "" {
 		post.HeroImage = &v
 	}
@@ -439,26 +440,7 @@ func (s *Server) modifyPost(w http.ResponseWriter, r *http.Request) {
 	if v, ok := formValue(r, "externalLink"); ok {
 		post.ExternalLink = &v
 	}
-	if v, ok := formValue(r, "pinned"); ok {
-		if v == "true" {
-			if post.Pinned == nil {
-				now := store.Now()
-				post.Pinned = &now
-			}
-		} else {
-			post.Pinned = nil
-			delete(post.Raw, "pinned")
-		}
-	}
-	if v, ok := formValue(r, "includeInNavigation"); ok {
-		b := v == "true"
-		post.IsIncludedInNavigation = &b
-	}
-	if v, ok := formValue(r, "navigationWeight"); ok {
-		if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil {
-			post.NavigationWeight = &n
-		}
-	}
+	applyPostPlacement(r, post)
 	heroChanged := false
 	if v, ok := formValue(r, "heroImage"); ok {
 		old := ""
@@ -681,4 +663,27 @@ func (s *Server) publishSite(w http.ResponseWriter, r *http.Request, force bool)
 		return
 	}
 	writeJSON(w, 200, map[string]any{"cid": res.CID, "sequence": res.Sequence, "ipns": site.IPNS})
+}
+
+func applyPostPlacement(r *http.Request, post *store.Post) {
+	if v, ok := formValue(r, "pinned"); ok {
+		if v == "true" {
+			if post.Pinned == nil {
+				now := store.Now()
+				post.Pinned = &now
+			}
+		} else {
+			post.Pinned = nil
+			delete(post.Raw, "pinned")
+		}
+	}
+	if v, ok := formValue(r, "includeInNavigation"); ok {
+		b := v == "true"
+		post.IsIncludedInNavigation = &b
+	}
+	if v, ok := formValue(r, "navigationWeight"); ok {
+		if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil {
+			post.NavigationWeight = &n
+		}
+	}
 }

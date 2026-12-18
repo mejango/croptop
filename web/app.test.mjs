@@ -52,7 +52,7 @@ test('Storage requires saved opt-in and preserves settings across tabs and P2P s
           result = site;
         } else if (path === `/v0/croptop/sites/${id}/name`) result = {croptopName: 'legacy'};
         else if (path === `/v0/planets/my/${id}/articles`) result = [];
-        else if (path === `/v0/croptop/sites/${id}/hosts`) result = {count: 1, self: 'self', peers: ['self']};
+        else if (path === `/v0/croptop/sites/${id}/collaboration`) result = {contributors: []};
         else { errors.push('Unexpected API: ' + path); result = {}; }
         await route.fulfill({json: result});
       });
@@ -60,7 +60,7 @@ test('Storage requires saved opt-in and preserves settings across tabs and P2P s
       const tab = name => page.getByRole('tab', {name, exact: true});
       await page.goto(`${base}/#/site/${id}/settings`);
       await tab('Access').waitFor();
-      assert.deepEqual(await page.getByRole('tab').allTextContents(), ['Site', 'Access', 'Money', 'Advanced']);
+      assert.deepEqual(await page.getByRole('tab').allTextContents(), ['Site', 'Access', 'Mobile', 'Money', 'Contributors', 'Advanced']);
       assert.deepEqual(await page.locator('#settings-site [name^="ts:"]').evaluateAll(inputs => inputs.map(input => ({name: input.name, label: input.closest('label').firstChild.textContent}))), [
         {name: 'ts:backgroundColor', label: 'Background color'},
         {name: 'ts:foregroundColor', label: 'Foreground color'},
@@ -83,9 +83,16 @@ test('Storage requires saved opt-in and preserves settings across tabs and P2P s
       await tab('Site').click();
       await page.locator('[name=about]').fill('Edited on the Site tab');
       await page.locator('[name="ts:highlightColor"]').fill('#abc');
+      await tab('Mobile').click();
+      assert.equal(await page.getByRole('link', {name:'Connect phone'}).getAttribute('href'), `/mobile-connect#${id}`);
+      await tab('Contributors').click();
+      await page.getByRole('button', {name:'Add sites'}).click();
+      await page.locator('#settings-contributors textarea').waitFor();
+      await page.locator('#settings-contributors button', {hasText:'Cancel'}).click();
       await tab('Money').click();
       await page.locator('[name="ts:collectionCategory"]').fill('2');
       await tab('Advanced').click();
+      assert.equal(await page.getByRole('link', {name:'Template', exact:true}).getAttribute('href'), `#/site/${id}/template`);
       await page.getByRole('button', {name: 'Show key'}).click();
       await page.locator('textarea.pem').waitFor();
       assert.equal(await page.locator('textarea.pem').inputValue(), 'fixture key');
@@ -94,6 +101,7 @@ test('Storage requires saved opt-in and preserves settings across tabs and P2P s
       const download = await downloaded;
       assert.equal(download.suggestedFilename(), 'Legacy site.pem');
       assert.equal(await readFile(await download.path(), 'utf8'), 'fixture key');
+      await page.getByText('Custom website code', {exact:true}).click();
       await page.locator('[name=customCodeHead]').fill('<meta name="example" content="kept">');
       await page.getByRole('button', {name: 'Save settings', exact: true}).click();
       await page.getByRole('heading', {name: 'Legacy site', exact: true}).waitFor();
@@ -104,7 +112,7 @@ test('Storage requires saved opt-in and preserves settings across tabs and P2P s
       assert.equal(mutations[0].body.custom.customCodeHeadEnabled, true);
       assert.ok(!('croptopExtensions' in mutations[0].body.custom));
       assert.deepEqual(mutations[1].body, {highlightColor: '#abc', collectionCategory: '2'});
-      assert.equal(await page.locator('.state a').getAttribute('href'), site.croptopURL, 'Use the canonical URL returned by the server');
+      assert.equal(await page.locator('.profile [aria-label=Website]').getAttribute('href'), site.croptopURL, 'Use the canonical URL returned by the server');
       await page.getByRole('link', {name: 'Settings', exact: true}).click();
       await tab('Access').click();
       assert.equal(await page.getByRole('button', {name: 'Claim', exact: true}).isEnabled(), true);
@@ -129,7 +137,7 @@ test('Storage requires saved opt-in and preserves settings across tabs and P2P s
       assert.equal(saved.storage, 'p2p');
       assert.equal(saved.host, host);
       assert.equal(saved.gateway, gateway);
-      assert.equal(await page.locator('.state a').getAttribute('href'), 'https://k51-test.eth.sucks/');
+      assert.equal(await page.locator('.profile [aria-label=Website]').getAttribute('href'), 'https://k51-test.eth.sucks/');
       await page.getByRole('link', {name: 'Settings', exact: true}).click();
       await tab('Access').click();
       assert.equal(await page.locator('[name=storage]').isChecked(), false);
@@ -329,9 +337,9 @@ test('Site console preserves image proportions, layout choice and filtered editi
     page.setDefaultTimeout(5000);
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
-    const site = {id, name: 'Gallery', ipns: 'mine', tags: {art: 'Art'}};
+    const site = {id, name: 'Gallery', ipns: 'mine', lastPublishedCID: 'cid', croptopURL: 'https://gallery.crop.top/', tags: {art: 'Art'}};
     const posts = Array.from({length: 6}, (_, i) => ({
-      id: String(i), title: 'Post ' + i, created: 1000, tags: i ? {} : site.tags,
+      id: String(i), title: 'Post ' + i, created: [9, 1, 2, 3, 4, 5][i], pinned: [null, 42.2, 42.1, 42.1, null, null][i], tags: i ? {} : site.tags,
       attachments: ['other.png', 'wide.png'], heroImage: 'wide.png', heroImageWidth: 400, heroImageHeight: 100,
     }));
     const data = {
@@ -339,6 +347,8 @@ test('Site console preserves image proportions, layout choice and filtered editi
       '/v0/croptop/following': [],
       '/v0/planets/my': [site],
       [`/v0/planets/my/${id}/articles`]: posts,
+      [`/v0/planets/my/${id}/articles/0`]: {...posts[0], content: 'Test post'},
+      '/v0/croptop/markdown': {},
       [`/v0/croptop/sites/${id}/settings`]: {postViewMode: 'single'},
     };
     await page.route('**/*', route => {
@@ -353,15 +363,24 @@ test('Site console preserves image proportions, layout choice and filtered editi
     const mode = name => page.getByRole('button', {name, exact: true});
     const columns = n => page.waitForFunction(count => document.querySelector('.grid')?.childElementCount === count, n);
     await columns(1);
+    const order = () => page.locator('.grid > div').evaluateAll(columns =>
+      columns.map(col => Array.from(col.children, tile => tile.hash.split('/').pop())));
+    assert.deepEqual(await order(), [['1','3','2','0','5','4']]);
+    assert.equal(await page.locator('.state, .hosts, #rail [href="#/adopt"]').count(), 0);
+    assert.deepEqual(await page.locator('.profile .actions a[aria-label]').evaluateAll(
+      links => links.map(link => link.ariaLabel)), ['Website', 'Settings']);
+    assert.equal(await mode('Tiles').locator('svg').evaluate(svg => getComputedStyle(svg).fill), 'none');
     assert.equal(await mode('Single').getAttribute('aria-pressed'), 'true');
     await mode('Tiles').click();
     await columns(3);
+    assert.deepEqual(await order(), [['1','0'],['3','5'],['2','4']]);
     const image = page.locator('.tile img').first();
     await image.evaluate(img => img.decode());
     const {width, height} = await image.boundingBox();
     assert.ok(Math.abs(width / height - 4) < .01);
     await mode('More').click();
     await columns(5);
+    assert.deepEqual(await order(), [['1','4'],['3'],['2'],['0'],['5']]);
     await mode('List').click();
     await columns(1);
     await mode('Tiles').click();
@@ -378,6 +397,24 @@ test('Site console preserves image proportions, layout choice and filtered editi
     assert.equal(await page.evaluate(() => document.body.scrollWidth), 375);
     await mode('Sites').click();
     await page.locator('#sites [aria-current=page]').waitFor();
+    await mode('Sites').click();
+    await page.locator('.tile').click();
+    await mode('Split').waitFor();
+    assert.equal(await mode('Split').getAttribute('aria-pressed'), 'true');
+    await mode('Write').click();
+    assert.equal(await page.locator('.md-preview').isVisible(), false);
+    await page.locator('[aria-pressed]', {hasText: /^Preview$/}).click();
+    assert.equal(await page.locator('[name=content]').isVisible(), false);
+    await mode('Split').click();
+    await page.locator('.post-file').first().getByRole('button', {name:'Set as hero'}).click();
+    assert.equal(await page.locator('.post-file').first().getByRole('button', {name:'Hero'}).count(), 1);
+    await page.getByPlaceholder('Add a tag').fill('Photo');
+    await mode('Add').click();
+    await page.getByRole('button', {name:'Photo ×'}).click();
+    await mode('Delete post').waitFor();
+    assert.equal(await page.evaluate(() => document.body.scrollWidth), 375);
+    await page.getByRole('link', {name:'Cancel'}).click();
+    await page.locator('.tag.on', {hasText:'Art'}).waitFor();
     assert.deepEqual(errors, []);
   } finally { await browser.close(); }
 });

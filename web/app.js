@@ -60,8 +60,9 @@
     n.replaceChildren();
     if (!state.status) { n.append("Console offline"); return; }
     const ipfs = state.status.ipfs;
-    n.append(h("b", { class: ipfs.running ? "" : "off" }, ipfs.running ? "IPFS on" : "IPFS off"), `, ${ipfs.peers} peers`, h("br"), `croptop ${state.status.version}`);
-    if (state.status.imageSearch) n.append(h("br"), state.status.imageSearch);
+    n.append(h("span", { class: ipfs.running ? "online" : "offline", title: ipfs.running ? "IPFS on" : "IPFS off" },
+      ipfs.running ? `${ipfs.peers} peers` : "IPFS off"), h("small", {}, `Version ${state.status.version}`));
+    if (state.status.imageSearch) n.append(state.status.imageSearch);
     if (state.status.update) {
       // Inside the signed Mac app, the node cannot replace itself; send people to the download.
       if (state.status.appBundle) {
@@ -101,10 +102,8 @@
 
   // Only fixed icon geometry goes into SVG. Labels and site data stay in text nodes.
   const paths = {
-    Preview: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M2 12h20M12 2c-6 5-6 15 0 20 6-5 6-15 0-20M4 6h16M4 18h16",
-    Template: "M3 3h18v18H3zM3 9h18M10 9v12",
+    Website: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M2 12h20M12 2c-6 5-6 15 0 20 6-5 6-15 0-20M4 6h16M4 18h16",
     Settings: "M10 2h4l1 3 2 1 3-1 2 4-2 2v2l2 2-2 4-3-1-2 1-1 3h-4l-1-3-2-1-3 1-2-4 2-2v-2L2 9l2-4 3 1 2-1zM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
-    "Connect phone": "M6 2h12v20H6zM11 18h2",
     Single: "M3 3h18v18H3z",
     Tiles: "M2 2h8v8H2zM14 2h8v8h-8zM2 14h8v8H2zM14 14h8v8h-8z",
     More: "M4 4h.1M12 4h.1M20 4h.1M4 12h.1M12 12h.1M20 12h.1M4 20h.1M12 20h.1M20 20h.1",
@@ -120,9 +119,9 @@
     svg.append(path);
     return svg;
   }
-  function avatar(site) {
+  function avatar(site, base = `/${site.id}`) {
     const box = h("span", { class: "avatar", "aria-hidden": "true" }, Array.from(site.name || "?")[0]);
-    box.append(h("img", { src: `/${site.id}/avatar.png?t=${site.updated || 0}`, alt: "", loading: "lazy", onerror: e => e.target.remove() }));
+    box.append(h("img", { src: `${base}/avatar.png?t=${site.updated || site.cid || 0}`, alt: "", loading: "lazy", onerror: e => e.target.remove() }));
     return box;
   }
   const renderRail = () => {
@@ -133,12 +132,13 @@
     const row = (href, name, detail, picture) => h("a", { class: "site-row", href,
       "aria-current": current === href ? "page" : null },
       picture, h("span", {}, name, h("small", {}, detail)));
-    box.replaceChildren(heading("Following", "Follow a site", "#/follow"));
+    box.replaceChildren(heading(h("a", { href: "#/", title: "Feed" }, "Following"), "Follow a site", "#/follow"));
     if (!state.following.length) box.append(h("small", { class: "nothing" }, "Nothing yet."));
     for (const f of state.following) {
-      box.append(row("#/f/" + f.ipns, f.title || f.name || f.ipns, f.error ? "check failed" : f.movedTo ? "moved" : f.name !== f.ipns ? f.name : f.ipns.slice(0, 12) + "…"));
+      box.append(row("#/f/" + f.ipns, f.title || f.name || f.ipns, f.error ? "check failed" : f.movedTo ? "moved" : f.name !== f.ipns ? f.name : f.ipns.slice(0, 12) + "…", avatar(f, `/f/${f.ipns}`)));
     }
     box.append(heading("Your sites", "New site", "#/new"));
+    if (!state.sites.some(s => !s.archived)) box.append(h("small", { class: "nothing" }, "Nothing yet."));
     for (const s of state.sites) {
       if (!s.archived) box.append(row("#/site/" + s.id, s.name, s.publishedElsewhere ? "published elsewhere" : s.domain || s.ipns.slice(0, 12) + "…", avatar(s)));
     }
@@ -403,24 +403,6 @@
 
   const siteById = (id) => state.sites.find((s) => s.id === id);
 
-  // The API owns gateway and storage policy for the site's canonical address.
-  const siteURL = (site) => site.croptopURL;
-
-  const stateStrip = (site) => {
-    const cls = site.publishedElsewhere ? "elsewhere" : site.lastPublishedCID ? "live" : "never";
-    const url = siteURL(site);
-    const strip = h("div", { class: "state " + cls }, h("span", { class: "dot" }));
-    if (site.publishedElsewhere) {
-      strip.append(h("span", { class: "grow" }, "Another machine published this site, and taking its posts in here did not work. Sync tries again, then publishes from this machine."),
-        h("button", { class: "btn", onclick: () => sync(site) }, "Sync"));
-    } else if (site.lastPublishedCID) {
-      strip.append(h("span", { class: "grow" }, "Live ", h("a", { href: url, target: "_blank", rel: "noopener" }, url.replace("https://", "")), (site.ipnsSequence ? `, sequence ${site.ipnsSequence}` : "") + `, published ${ago(when(site.lastPublished))}`));
-    } else {
-      strip.append(h("span", { class: "grow" }, "Not published yet. Publishing renders the site, adds it to IPFS, and points ", h("code", {}, site.ipns.slice(0, 16) + "…"), " at it."));
-    }
-    return strip;
-  };
-
   const publish = async (site, force) => {
     const btn = $("#publish"); if (btn) { btn.disabled = true; btn.textContent = "Publishing…"; }
     try {
@@ -502,6 +484,8 @@
     const routeAtStart = location.hash;
     const [posts, initialMode] = await Promise.all([api("GET", `/v0/planets/my/${id}/articles`), viewMode]);
     if (location.hash !== routeAtStart) return;
+    // Match Model.loadPosts before filtering or distributing posts across columns.
+    posts.sort((a, b) => ((b.pinned ?? 0) - (a.pinned ?? 0)) || (b.created - a.created));
     // Tag filter: the site's tags plus any others posts carry. Selected tags live in the URL so
     // they survive editing and come back with you; a new post created while filtering gets them.
     const selected = (q.get("tags") || "").split(",").filter(Boolean);
@@ -528,20 +512,25 @@
     const filtered = posts.filter(p => selected.every(t => p.tags && t in p.tags));
     const grid = postGrid(id, filtered, tagQuery, toolbar, initialMode);
     const links = h("div", { class: "site-links" });
-    for (const p of posts.filter(p => p.isIncludedInNavigation).sort((a,b) => a.navigationWeight - b.navigationWeight)) {
+    for (const p of posts.filter(p => p.isIncludedInNavigation).sort((a,b) => (a.navigationWeight ?? 1) - (b.navigationWeight ?? 1))) {
       const href = p.externalLink || `/${id}/${p.id}/`;
       if (p.title && /^(https?:\/\/|mailto:|\/(?!\/))/i.test(href)) links.append(h("a", { href, target: "_blank", rel: "noopener" }, p.title));
     }
     const action = (label, href, external = false) => h("a", { href, title: label, "aria-label": label,
       target: external ? "_blank" : null, rel: external ? "noopener" : null }, icon(label));
-    const strip = stateStrip(site);
+    const changed = !site.lastPublished || site.updated > site.lastPublished ||
+      posts.some(p => Math.max(p.created, p.modified ?? 0) > site.lastPublished);
+    const warning = site.publishedElsewhere ? h("div", { class: "state elsewhere" },
+      h("span", { class: "grow" }, "Another machine published this site. Sync to retry importing its posts and publish from this machine."),
+      h("button", { class: "btn", onclick: () => sync(site) }, "Sync")) : null;
     m.replaceChildren(
       h("header", { class: "profile" }, avatar(site), h("h1", {}, site.name),
-        h("div", { class: "actions" }, action("Preview", `/${id}/`, true), action("Template", `#/site/${id}/template`),
-          action("Connect phone", `/mobile-connect#${id}`, true), action("Settings", `#/site/${id}/settings`),
-          h("button", { class: "btn", id: "publish", onclick: () => publish(site) }, "Publish"),
+        h("div", { class: "actions" },
+          site.croptopURL ? action("Website", site.croptopURL, true) : null, action("Settings", `#/site/${id}/settings`),
+          h("button", { class: changed ? "btn" : "btn quiet", id: "publish", title: changed ? "Unpublished changes" : "Up to date", onclick: () => publish(site) }, "Publish"),
           h("a", { class: "btn hot", href: `#/site/${id}/post/new${tagQuery}` }, "New post")),
-        h("p", {}, site.about), links), strip, toolbar, grid);
+        site.about ? h("p", {}, site.about) : null, links), toolbar, grid);
+    if (warning) m.insertBefore(warning, toolbar);
     const lastTag = Array.from(tagbar.querySelectorAll(".on")).pop();
     if (lastTag) tagbar.scrollLeft = Math.max(0, lastTag.offsetLeft + lastTag.offsetWidth - tagbar.clientWidth);
     if (site.croptopTemplate && site.croptopTemplate.forked) {
@@ -552,25 +541,25 @@
           h("a", { class: "btn quiet", href: `#/site/${id}/template` }, "Review updates")), grid);
       }).catch(() => {});
     }
-    if (site.lastPublishedCID) {
-      const hosts = h("span", { class: "hosts", title: "Nodes currently announcing this version" }, "looking for hosts…");
-      strip.append(hosts);
-      api("GET", `/v0/croptop/sites/${id}/hosts`).then((r) => {
-        const others = r.peers.filter((p) => p !== r.self).length;
-        hosts.textContent = r.count === 0 ? "no hosts found yet" : `hosted by ${r.count} node${r.count === 1 ? "" : "s"}` + (r.peers.includes(r.self) ? (others ? ", you and " + others + " other" + (others === 1 ? "" : "s") : ", just you") : "");
-        hosts.title = r.peers.join("\n");
-      }).catch(() => { hosts.textContent = ""; });
-    }
   };
 
+  function bindSaveShortcut(form, save, send) {
+    form.addEventListener("keydown", e => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        if (!save.disabled) form.requestSubmit(e.shiftKey ? send : save);
+      }
+    });
+  }
+
   views.post = async (id, pid, q = new URLSearchParams()) => {
-    const site = siteById(id); if (!site) return views.home();
+    let site = siteById(id); if (!site) return views.home();
     const m = $("#main");
     const isNew = pid === "new";
     const filterTags = (q.get("tags") || "").split(",").filter(Boolean);
-    const back = `#/site/${id}` + (filterTags.length ? `?tags=${filterTags.map(encodeURIComponent).join(",")}` : "");
+    const back = () => `#/site/${id}` + (filterTags.length ? `?tags=${filterTags.map(encodeURIComponent).join(",")}` : "");
     const post = isNew ? { title: "", content: "", tags: Object.fromEntries(filterTags.map((t) => [t, (site.tags || {})[t] || t])), attachments: [] } : await api("GET", `/v0/planets/my/${id}/articles/${pid}`);
-    const files = h("div", { class: "files" });
+    const files = h("div", { class: "post-files" });
     const edits = new Map(Object.entries(post.imageSearchOverrides || {}));
     let editsChanged = false;
     const imageSearch = (name) => {
@@ -611,30 +600,47 @@
       };
       return panel;
     };
-    const queued = new DataTransfer(); // files dropped on a new post, uploaded on create
-    const imageNames = () => (post.attachments || []).filter((a) => /\.(png|jpe?g|gif|webp|avif)$/i.test(a)).concat([...queued.files].map((f) => f.name).filter((n) => /\.(png|jpe?g|gif|webp|avif)$/i.test(n)));
-    let heroSelect;
-    const refreshHero = () => {
-      if (!heroSelect) return;
-      const cur = heroSelect.value;
-      heroSelect.replaceChildren(h("option", { value: "" }, "Automatic (first image)"), ...imageNames().map((n) => h("option", { value: n }, n)));
-      heroSelect.value = imageNames().includes(cur) ? cur : (post.heroImage || "");
-    };
-    const isWidgetFile = (n) => /\.(m?js|css|json)$/i.test(n);
+    const queued = new Map();
+    const removed = new Set();
+    const isImage = name => /\.(png|jpe?g|gif|webp|avif|heic)$/i.test(name);
+    const existing = () => (post.attachments || []).filter(name => !name.startsWith("_") && !removed.has(name) && !queued.has(name));
+    let hero = post.heroImage || "";
+    const selectedHero = () => hero || [...existing(), ...queued.keys()].find(isImage) || "";
+    const button = (label, onclick, kind = "quiet") => h("button", { type: "button", class: "btn " + kind, onclick }, label);
     const listFiles = () => {
       files.replaceChildren();
-      for (const a of post.attachments || []) {
-        if (a.startsWith("_")) continue;
-        files.append(h("span", { class: "file" + (isWidgetFile(a) ? " widget" : "") }, isWidgetFile(a) ? h("b", {}, "widget ") : null, a, h("button", { type: "button", title: "Remove", onclick: async () => {
-          if (!confirm(`Remove ${a}?`)) return;
-          await api("DELETE", `/v0/planets/my/${id}/articles/${pid}/attachments/${encodeURIComponent(a)}`);
-          edits.delete(a);
-          post.attachments = post.attachments.filter((x) => x !== a); listFiles(); refreshHero();
-        }}, "×")));
-        if (/\.(png|jpe?g|gif|webp|avif|heic)$/i.test(a)) files.append(imageSearch(a));
+      for (const name of [...existing(), ...queued.keys()]) {
+        const image = isImage(name);
+        const pending = queued.get(name);
+        const src = pending?.url || `/${id}/${pid}/${encodeURIComponent(name)}`;
+        const isHero = name === selectedHero();
+        const show = () => {
+          const dialog = h("dialog", { class: "post-image" }, button("Close", () => dialog.close()), h("img", { src, alt: name }));
+          dialog.onclose = () => dialog.remove();
+          form.append(dialog);
+          dialog.showModal();
+        };
+        files.append(h("div", { class: "post-file" },
+          image ? h("button", { type: "button", title: "Preview " + name, onclick: show }, h("img", { src, alt: name })) :
+            h("span", {}, name.split(".").pop().toUpperCase().slice(0, 5)),
+          h("div", {}, name, h("div", { class: "row" },
+            image ? button("Preview", show) : null,
+            image ? button(isHero ? "Hero" : "Set as hero", () => { hero = name; listFiles(); }, isHero ? "hot" : "quiet") : null,
+            button("Remove", () => {
+              if (pending) {
+                URL.revokeObjectURL(pending.url);
+                queued.delete(name);
+              } else {
+                removed.add(name);
+                edits.delete(name);
+              }
+              if (hero === name) hero = "";
+              listFiles();
+              renderPreview();
+            })))));
+        if (image && !pending) files.append(imageSearch(name));
       }
-      for (const f of queued.files) files.append(h("span", { class: "file queued" }, f.name));
-      refreshHero();
+      if (!files.childElementCount) files.append(h("span", { class: "help" }, "None yet."));
     };
     const created = when(post.created) || new Date();
     const local = new Date(created.getTime() - created.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
@@ -656,8 +662,8 @@
         for (const img of preview.querySelectorAll("img")) {
           const src = img.getAttribute("src") || "";
           if (!/^(https?:|data:|blob:)/.test(src)) {
-            const q = [...queued.files].find((f) => f.name === src);
-            img.src = q ? URL.createObjectURL(q) : `/${id}/${pid}/${encodeURIComponent(src)}`;
+            const q = queued.get(src);
+            img.src = q ? q.url : `/${id}/${pid}/${encodeURIComponent(src)}`;
           }
         }
       }, 250);
@@ -669,88 +675,151 @@
       content.selectionStart = content.selectionEnd = a + text.length;
       content.dispatchEvent(new Event("input"));
     };
-    const addFiles = async (fileList) => {
-      for (const f of fileList) {
-        const isImg = /^image\//.test(f.type);
-        if (isNew) {
-          queued.items.add(f);
-        } else {
-          const fd = new FormData(); fd.append("attachments", f);
-          const updated = await api("POST", `/v0/planets/my/${id}/articles/${pid}/attachments`, fd, true);
-          edits.delete(f.name);
-          post.attachments = updated.attachments;
-        }
-        if (isImg) insertAtCursor(`\n![](${f.name})\n`);
+    const addFiles = (fileList, inline = false) => {
+      for (const file of fileList) {
+        if (queued.has(file.name)) URL.revokeObjectURL(queued.get(file.name).url);
+        queued.set(file.name, { file, url: URL.createObjectURL(file) });
+        if (inline && isImage(file.name)) insertAtCursor(`\n![](${file.name})\n`);
       }
       listFiles();
-      if (!isNew) toast("Attachment added");
+      renderPreview();
     };
+    window.addEventListener("hashchange", () => {
+      clearTimeout(previewTimer);
+      for (const {url} of queued.values()) URL.revokeObjectURL(url);
+    }, { once: true });
     for (const ev of ["dragenter", "dragover"]) content.addEventListener(ev, (e) => { e.preventDefault(); content.classList.add("drop"); });
     content.addEventListener("dragleave", () => content.classList.remove("drop"));
-    content.addEventListener("drop", (e) => { e.preventDefault(); content.classList.remove("drop"); if (e.dataTransfer.files.length) addFiles(e.dataTransfer.files); });
+    content.addEventListener("drop", (e) => { e.preventDefault(); content.classList.remove("drop"); if (e.dataTransfer.files.length) addFiles(e.dataTransfer.files, true); });
     content.addEventListener("paste", (e) => {
       const imgs = [...(e.clipboardData.files || [])].filter((f) => /^image\//.test(f.type));
-      if (imgs.length) { e.preventDefault(); addFiles(imgs.map((f, i) => new File([f], f.name && f.name !== "image.png" ? f.name : `pasted-${Date.now()}-${i}.png`, { type: f.type }))); }
+      if (imgs.length) { e.preventDefault(); addFiles(imgs.map((f, i) => new File([f], f.name && f.name !== "image.png" ? f.name : `pasted-${Date.now()}-${i}.png`, { type: f.type })), true); }
     });
     const fileInput = h("input", { id: "attachments", type: "file", name: "attachments", multiple: "", onchange: (e) => { addFiles(e.target.files); e.target.value = ""; } });
     const snippets = {
-      "Script from attachment": () => { const js = (post.attachments || []).concat([...queued.files].map((f) => f.name)).find((n) => /\.m?js$/i.test(n)); return js ? `\n<script type="module" src="${js}"></script>\n` : `\n<script type="module" src="widget.js"></script>\n`; },
+      "Script from attachment": () => { const js = existing().concat([...queued.keys()]).find((n) => /\.m?js$/i.test(n)); return js ? `\n<script type="module" src="${js}"></script>\n` : `\n<script type="module" src="widget.js"></script>\n`; },
       "Countdown": () => `\n<p>Opens in <span id="countdown" data-until="${new Date(Date.now() + 7 * 86400000).toISOString()}"></span>.</p>\n<script type="module">\nconst el = document.getElementById("countdown"); const t = new Date(el.dataset.until);\nconst tick = () => { const s = Math.max(0, Math.floor((t - Date.now()) / 1000)); el.textContent = \`\${Math.floor(s/86400)}d \${Math.floor(s%86400/3600)}h \${Math.floor(s%3600/60)}m \${s%60}s\`; };\ntick(); setInterval(tick, 1000);\n</script>\n`,
       "Collectors count": () => `\n<p id="collectors">Loading…</p>\n<script type="module">\ncroptop.ready(async () => { const el = document.getElementById("collectors"); const chain = croptop.chains.byKey("ethereumMainnet"); const address = croptop.chains.collectionAddress(chain);\n  if (!address) { el.textContent = "No collection on Ethereum yet."; return; }\n  const total = await croptop.wallet.call(chain.id, address, ["function totalSupply() view returns (uint256)"], "totalSupply"); el.textContent = \`\${total} collected so far\`; });\n</script>\n`,
       "Poll": () => `\n<div id="poll"><button data-opt="Yes"></button> <button data-opt="No"></button></div>\n<script type="module">\nconst box = document.getElementById("poll"), key = "poll:" + croptop.postId;\nconst render = () => { const v = JSON.parse(localStorage.getItem(key) || "{}"); box.querySelectorAll("button").forEach((b) => { b.textContent = \`\${b.dataset.opt} (\${v[b.dataset.opt] || 0})\`; }); };\nbox.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => { const v = JSON.parse(localStorage.getItem(key) || "{}"); v[b.dataset.opt] = (v[b.dataset.opt] || 0) + 1; localStorage.setItem(key, JSON.stringify(v)); render(); }));\nrender();\n</script>\n`,
     };
     const palette = h("div", { class: "row palette" }, h("span", { class: "help" }, "Widgets:"), ...Object.entries(snippets).map(([name, fn]) => h("button", { type: "button", class: "btn quiet small", onclick: () => insertAtCursor(fn()) }, name)), h("a", { class: "help", href: "https://github.com/mejango/croptop/blob/main/docs/widgets.md", target: "_blank" }, "how widgets work"));
 
-    heroSelect = h("select", { name: "heroImage" });
+    const drop = h("div", { class: "file-drop",
+      ondragover: e => { e.preventDefault(); drop.classList.add("over"); },
+      ondragleave: () => drop.classList.remove("over"),
+      ondrop: e => { e.preventDefault(); drop.classList.remove("over"); addFiles(e.dataTransfer.files); }
+    }, files, fileInput, button("Add files…", () => fileInput.click()));
+    fileInput.hidden = true;
     listFiles();
 
-    const form = h("form", { class: "sheet wide", onsubmit: async (e) => {
+    const tags = new Set(Object.keys(post.tags || {}));
+    const selected = h("div", { class: "post-chips" });
+    const available = h("div", { class: "post-chips" });
+    const drawTags = () => {
+      const label = key => site.tags?.[key] || key;
+      const chip = key => h("button", { type: "button", onclick: () => {
+        if (tags.has(key)) tags.delete(key); else tags.add(key);
+        drawTags();
+      } }, label(key) + (tags.has(key) ? " ×" : ""));
+      selected.replaceChildren(...Array.from(tags, chip));
+      const choices = Object.keys(site.tags || {}).filter(key => !tags.has(key)).sort((a,b) => label(a).localeCompare(label(b), undefined, {numeric:true}));
+      available.replaceChildren(...(choices.length ? [h("span", {class:"help"}, "Available"), ...choices.map(chip)] : []));
+    };
+    const addTag = () => {
+      tagInput.value.split(",").map(t => t.trim()).filter(Boolean).forEach(t => tags.add(t));
+      tagInput.value = "";
+      drawTags();
+    };
+    const tagInput = h("input", { type: "text", placeholder: "Add a tag", onkeydown: e => {
+      if (e.key === "Enter") { e.preventDefault(); addTag(); }
+    } });
+    drawTags();
+
+    const panes = h("div", { class: "editor" }, content, preview);
+    const modes = ["Write", "Split", "Preview"].map(mode => button(mode, () => {
+      panes.dataset.mode = mode;
+      modes.forEach(b => b.setAttribute("aria-pressed", String(b.textContent === mode)));
+    }));
+    modes[1].click();
+    const expand = button("Expand preview", () => {
+      const dialog = h("dialog", {class:"expanded-preview"}, button("Close", () => dialog.close()), preview);
+      dialog.onclose = () => { panes.append(preview); dialog.remove(); renderPreview(); };
+      form.append(dialog);
+      dialog.showModal();
+      renderPreview();
+    }, "plain");
+    const save = h("button", { type: "submit", class:"plain", title:"Save", "aria-label":"Save post" }, "✓");
+    const savePublish = h("button", { type: "submit", class:"btn hot" }, "Save & publish");
+    const form = h("form", { class: "mac-sheet post-editor", onsubmit: async (e) => {
       e.preventDefault();
+      if (save.disabled) return;
+      const publishing = e.submitter === savePublish;
       const fd = new FormData();
       fd.set("title", $("[name=title]", form).value);
       fd.set("content", content.value);
-      fd.set("tags", $("[name=tags]", form).value);
-      fd.set("date", new Date($("[name=date]", form).value).toISOString());
+      addTag(); fd.set("tags", [...tags].join(", "));
+      if ($("[name=date]", form).value !== local) fd.set("date", new Date($("[name=date]", form).value).toISOString());
       fd.set("pinned", $("[name=pinned]", form).checked ? "true" : "false");
       fd.set("includeInNavigation", $("[name=includeInNavigation]", form).checked ? "true" : "false");
       fd.set("navigationWeight", $("[name=navigationWeight]", form).value || "1");
-      fd.set("heroImage", heroSelect.value);
+      fd.set("heroImage", hero);
       if (editsChanged) fd.set("imageSearchOverrides", JSON.stringify(Object.fromEntries(edits)));
       if (!isNew) { fd.set("slug", $("[name=slug]", form).value); fd.set("externalLink", $("[name=externalLink]", form).value); }
-      for (const f of queued.files) fd.append("attachments", f);
-      const btn = $("button[type=submit]", form); btn.disabled = true; btn.textContent = "Saving…";
+      for (const {file} of queued.values()) fd.append("attachments", file);
+      const destination = $("select[name=postSite]", form);
+      if (destination) destination.disabled = true;
+      save.disabled = savePublish.disabled = true;
+      const btn = publishing ? savePublish : save;
+      const previous = btn.textContent;
+      btn.textContent = publishing ? "Publishing…" : "Saving…";
       try {
+        for (const name of removed) {
+          await api("DELETE", `/v0/planets/my/${id}/articles/${pid}/attachments/${encodeURIComponent(name)}`);
+          post.attachments = post.attachments.filter(a => a !== name);
+          removed.delete(name);
+        }
         const url = isNew ? `/v0/planets/my/${id}/articles` : `/v0/planets/my/${id}/articles/${pid}?attachmentMode=append`;
-        const saved = await api("POST", url, fd, true);
-        if (isNew && heroSelect.value) { const fd2 = new FormData(); fd2.set("heroImage", heroSelect.value); await api("POST", `/v0/planets/my/${id}/articles/${saved.id}`, fd2, true); }
-        toast("Saved. Publish the site to put it on IPFS."); location.hash = back;
-      } catch (err) { toast(err.message, true); btn.disabled = false; btn.textContent = "Save post"; }
+        await api("POST", url, fd, true);
+        toast(publishing ? "Publishing…" : "Saved. Publish the site when you're ready.");
+        location.hash = back();
+        if (publishing) await publish(site);
+      } catch (err) {
+        toast(err.message, true);
+        if (destination) destination.disabled = false;
+        save.disabled = savePublish.disabled = false;
+        btn.textContent = previous;
+      }
     }},
-      h("label", {}, "Title", h("input", { type: "text", name: "title", value: post.title, autofocus: "" })),
-      h("div", { class: "editor" },
-        h("label", {}, "Content", content, h("span", { class: "help" }, "Markdown or HTML. Drop or paste images here; the first image becomes the cover and the NFT image. Attach a script and reference it to add a widget.")),
-        h("div", {}, h("span", { class: "help" }, "Preview"), preview)),
-      palette,
-      h("div", {}, h("label", { for: "attachments" }, "Attachments"), files, fileInput, h("span", { class: "help" }, "Images, video, or audio. Posts without media get a generated cover.")),
-      h("div", { class: "row" },
-        h("label", { class: "inline" }, h("input", { type: "checkbox", name: "pinned", checked: post.pinned ? "" : null }), " Pin to the top"),
-        h("label", { class: "inline" }, h("input", { type: "checkbox", name: "includeInNavigation", checked: post.isIncludedInNavigation ? "" : null }), " Show in navigation"),
-        h("label", { class: "inline" }, "weight ", h("input", { type: "number", name: "navigationWeight", value: post.navigationWeight ?? 1, min: "0", style: "width:5em" }))),
-      h("label", {}, "Cover image", heroSelect, h("span", { class: "help" }, "Changing the cover rebuilds the post's NFT metadata and its CID.")),
-      h("label", {}, "Tags", h("input", { type: "text", name: "tags", value: Object.keys(post.tags || {}).join(", ") }), h("span", { class: "help" }, "Comma separated. Each tag gets its own page.")),
-      h("label", {}, "Date", h("input", { type: "datetime-local", name: "date", value: local })),
-      isNew ? null : h("details", {}, h("summary", {}, "More"),
-        h("label", {}, "Slug", h("input", { type: "text", name: "slug", value: post.slug || "" }), h("span", { class: "help" }, "Optional short path, like about. Leave blank to use the id.")),
-        h("label", {}, "External link", h("input", { type: "text", name: "externalLink", value: post.externalLink || "" }))),
-      h("div", { class: "row" },
-        h("button", { class: "btn hot", type: "submit" }, isNew ? "Create post" : "Save post"),
-        h("a", { class: "btn quiet", href: back }, "Cancel"),
-        isNew ? null : h("a", { class: "btn quiet", href: `/${id}/${pid}/`, target: "_blank" }, "Preview"),
-        isNew ? null : h("button", { class: "btn quiet danger", type: "button", onclick: async () => {
-          if (!confirm("Delete this post? Buyers keep their NFTs; the page disappears from the site on the next publish.")) return;
-          await api("DELETE", `/v0/planets/my/${id}/articles/${pid}`); toast("Post deleted"); location.hash = back;
-        }}, "Delete")));
-    m.replaceChildren(h("div", { class: "head" }, h("div", {}, h("h1", {}, isNew ? "New post" : "Edit post"), h("p", {}, site.name))), form);
+      h("div", { class: "post-head" },
+        h("div", {}, h("h1", {}, isNew ? "New post" : "Edit post"), isNew ? null : h("span", {}, site.name)),
+        h("div", { class: "row" }, h("a", { class:"plain", title:"Cancel", "aria-label":"Cancel", href: back() }, "×"), save, savePublish)),
+      h("section", {},
+        isNew && state.sites.length > 1 ? h("label", {}, "Post to", h("select", { name:"postSite", onchange:e => {
+          id = e.target.value; site = siteById(id); drawTags();
+        } }, ...state.sites.filter(s => !s.archived || s.id === id).map(s => h("option", {value:s.id, selected:s.id === id ? "" : null}, s.name)))) : null,
+        h("label", {}, "Title", h("input", { type:"text", name:"title", value:post.title, placeholder:"Title (optional)" })),
+        h("div", { class:"row" },
+          h("label", { class:"inline" }, h("input", { type:"checkbox", name:"includeInNavigation", checked:post.isIncludedInNavigation ? "" : null }), "Include in navigation"),
+          h("label", { class:"inline" }, h("input", { type:"checkbox", name:"pinned", checked:post.pinned ? "" : null }), "Pin to the top"))),
+      h("section", {}, h("div", {class:"row"}, modes, expand), panes,
+        h("span", {class:"help"}, "Markdown and HTML. Use an attachment’s file name to include it.")),
+      h("section", {}, h("strong", {}, "Attachments"), drop, h("span", {class:"help"}, "Drop files here, or add them.")),
+      h("section", {}, h("strong", {}, "Post tags"), selected, h("div", {class:"row"}, tagInput, button("Add", addTag)), available),
+      h("details", {}, h("summary", {}, "More"), palette,
+        h("label", {}, "Navigation weight", h("input", { type:"number", name:"navigationWeight", value:post.navigationWeight ?? 1 })),
+        h("label", {}, "Date", h("input", { type:"datetime-local", name:"date", value:local, required:"" })),
+        isNew ? null : [
+          h("label", {}, "Slug", h("input", { type:"text", name:"slug", value:post.slug || "" })),
+          h("label", {}, "External link", h("input", { type:"text", name:"externalLink", value:post.externalLink || "" })),
+          h("a", { href:`/${id}/${pid}/`, target:"_blank" }, "Preview saved post")]),
+      isNew ? null : h("section", {class:"post-danger"}, h("strong", {}, "Danger zone"),
+        h("span", {class:"help"}, "Remove this post from this site."),
+        button("Delete post", async () => {
+          if (save.disabled || !confirm("Delete this post? The page disappears on the next publish.")) return;
+          await api("DELETE", `/v0/planets/my/${id}/articles/${pid}`); toast("Post deleted"); location.hash = back();
+        })));
+    bindSaveShortcut(form, save, savePublish);
+    m.replaceChildren(form);
     renderPreview();
   };
 
@@ -839,7 +908,7 @@
     const m = $("#main");
     const [tmpl, settings, gateways] = await Promise.all([template(), api("GET", `/v0/croptop/sites/${id}/settings`), api("GET", "/v0/croptop/gateways")]);
     const extensions = extensionEditor(site.croptopExtensions);
-    const appearance = h("fieldset", {}, h("legend", {}, "Website colors"));
+    const appearance = h("div", {class:"site-colors"});
     const basic = h("fieldset", {}, h("legend", {}, "Shop"));
     basic.append(h("button", { type: "button", class: "btn", onclick: async (e) => {
       e.target.disabled = true;
@@ -865,13 +934,13 @@
     for (const k of keys) {
       const s = tmpl.settings[k];
       if (colors.includes(k)) {
-        const label = k === "highlightColor" ? "Link color" : s.name || k;
+        const label = {backgroundColor:"Background color", foregroundColor:"Foreground color", highlightColor:"Link color"}[k];
         const fallback = k === "backgroundColor" ? "#ffffff" : k === "foregroundColor" ? "#000000" : "#f056c1";
         const expand = value => /^#[0-9a-f]{3}$/i.test(value) ? "#" + value.slice(1).split("").map(c => c + c).join("") : value;
-        const text = h("input", { type: "text", name: "ts:" + k, value: settings[k] ?? "", placeholder: "Automatic", pattern: "#[0-9a-fA-F]{3}([0-9a-fA-F]{3})?", "aria-label": label + " hex value" });
-        const picker = h("input", { type: "color", value: expand(settings[k] || fallback), "aria-label": label, style: "width:48px;height:40px;padding:4px;flex:none", oninput: e => { text.value = e.target.value; } });
+        const text = h("input", { type: "text", name: "ts:" + k, value: settings[k] ?? "", placeholder: "Light or dark", pattern: "#[0-9a-fA-F]{3}([0-9a-fA-F]{3})?", "aria-label": label + " hex value" });
+        const picker = h("input", { type: "color", value: expand(settings[k] || fallback), "aria-label": label, oninput: e => { text.value = e.target.value; } });
         text.addEventListener("input", () => { if (text.validity.valid) picker.value = expand(text.value || fallback); });
-        appearance.append(h("label", {}, label, h("span", { class: "row" }, picker, text), s.description ? h("span", { class: "help" }, s.description) : null));
+        appearance.append(h("label", {}, label, h("span", { class: "row" }, picker, text), k === "backgroundColor" ? h("span", { class: "help" }, "Leave background and foreground blank to use the template’s light and dark themes. Your site opens in light, and visitors can switch to dark with the theme button.") : null));
       } else {
         (s.advanced ? advanced : basic).append(h("label", {}, s.name || k, h("input", { type: "text", name: "ts:" + k, value: settings[k] ?? "" }), s.description ? h("span", { class: "help" }, s.description) : null));
 
@@ -895,7 +964,35 @@
         if (popup) popup.location = result.url; else toast("Allow popups, then open shop setup again.",true);
       } catch(error) {popup?.close();toast(error.message,true);} finally {e.target.disabled=false;}
     }}, "Set up posting"));
-    appearance.append(h("p", { class: "help" }, "Leave a color empty to use automatic colors."));
+    if (keys.includes("backgroundColor") || keys.includes("foregroundColor")) {
+      const preview = h("div", { class: "color-previews" });
+      const swatch = (title, bg, fg, hot) => {
+        const link = h("span", {}, "Link");
+        link.style.color = hot || "#f056c1";
+        const sample = h("div", { "aria-label": title + " color preview" }, title, link);
+        sample.style.backgroundColor = bg;
+        sample.style.color = fg;
+        return sample;
+      };
+      const contrast = hex => {
+        const [r,g,b] = hex.slice(1).match(/.{2}/g).map(c => {
+          const v = parseInt(c, 16) / 255;
+          return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4;
+        });
+        return .2126*r + .7152*g + .0722*b > .179 ? "#000000" : "#ffffff";
+      };
+      const repaint = () => {
+        const [bg, fg, hot] = colors.map(key => {
+          const field = $(`[name="ts:${key}"]`, appearance);
+          return field?.value && field.validity.valid ? $("input[type=color]", field.parentNode).value : "";
+        });
+        if (bg || fg) preview.replaceChildren(swatch("Your site", bg || contrast(fg), fg || contrast(bg), hot));
+        else preview.replaceChildren(swatch("Light", "#faf9f6", "#1c1b18", hot), swatch("Dark", "#161615", "#e6e3dc", hot));
+      };
+      appearance.append(preview);
+      appearance.addEventListener("input", repaint);
+      repaint();
+    }
     const panels = {};
     const tabButtons = {};
     const selectTab = (name, focus = false) => {
@@ -904,10 +1001,11 @@
         tabButtons[key].setAttribute("aria-selected", key === name ? "true" : "false");
         tabButtons[key].tabIndex = key === name ? 0 : -1;
       }
+      if (name === "Contributors" && !panels.Contributors.childElementCount) loadContributors();
       if (focus) tabButtons[name].focus();
     };
     const tabs = h("div", { class: "settings-tabs", role: "tablist", "aria-label": "Site settings" });
-    for (const name of ["Site", "Access", "Money", "Advanced"]) {
+    for (const name of ["Site", "Access", "Mobile", "Money", "Contributors", "Advanced"]) {
       panels[name] = h("div", { class: "settings-panel", role: "tabpanel", id: `settings-${name.toLowerCase()}`, "aria-labelledby": `tab-${name.toLowerCase()}`, hidden: name === "Site" ? null : "" });
       tabButtons[name] = h("button", { type: "button", role: "tab", id: `tab-${name.toLowerCase()}`, "aria-controls": panels[name].id, "aria-selected": name === "Site" ? "true" : "false", tabindex: name === "Site" ? "0" : "-1", onclick: () => selectTab(name), onkeydown: e => {
         const names = Object.keys(panels), index = names.indexOf(name);
@@ -942,11 +1040,15 @@
     useHost.addEventListener("change", updateStorage);
     hostInput.addEventListener("input", updateStorage);
     updateStorage();
-    const form = h("form", { class: "sheet", onsubmit: async (e) => {
+    const save = h("button", { class: "settings-icon", type: "submit", "aria-label": "Save settings", title: "Save settings" }, "✓");
+    const send = h("button", { class: "btn hot", type: "submit" }, "Save & publish");
+    const close = h("a", { class: "settings-icon", href: `#/site/${id}`, "aria-label": "Cancel", title: "Cancel" }, "×");
+    const form = h("form", { class: "mac-sheet site-settings", onsubmit: async (e) => {
       e.preventDefault();
-      const btn = $("button[type=submit]", form); btn.disabled = true;
+      if (save.disabled) return;
+      save.disabled = send.disabled = true;
       try {
-        const tags = {}; for (const t of $("[name=tags]", form).value.split(",").map((x) => x.trim()).filter(Boolean)) tags[t] = t;
+        const tags = {}; for (const t of $("[name=tags]", form).value.split(",").map((x) => x.trim()).filter(Boolean)) tags[t] = site.tags?.[t] || t;
         await api("PUT", `/v0/croptop/sites/${id}`, {
           name: $("[name=name]", form).value, about: $("[name=about]", form).value, domain: $("[name=domain]", form).value, tags,
           gateway: $("[name=gateway]", form).value,
@@ -960,18 +1062,70 @@
         await api("PATCH", `/v0/croptop/sites/${id}/settings`, ts);
         const avatar = $("[name=avatar]", form).files[0];
         if (avatar) { const fd = new FormData(); fd.set("avatar", avatar); await api("POST", `/v0/planets/my/${id}`, fd, true); }
-        await loadSites(); toast("Settings saved. Publish to apply them on IPFS."); location.hash = `#/site/${id}`;
-      } catch (err) { toast(err.message, true); btn.disabled = false; }
+        await loadSites();
+        if (e.submitter === send) await publish(siteById(id));
+        else toast("Settings saved. Publish to apply them on IPFS.");
+        location.hash = `#/site/${id}`;
+      } catch (err) { toast(err.message, true); save.disabled = send.disabled = false; }
     }},
-      tabs, ...Object.values(panels),
-      h("div", { class: "row" }, h("button", { class: "btn hot", type: "submit" }, "Save settings"), h("a", { class: "btn quiet", href: `#/site/${id}` }, "Cancel")));
-    panels.Site.append(h("fieldset", {}, h("legend", {}, "Site"),
-        h("label", {}, "Name", h("input", { type: "text", name: "name", value: site.name })),
-        h("label", {}, "About", h("input", { type: "text", name: "about", value: site.about })),
-        h("label", {}, "Tags", h("input", { type: "text", name: "tags", value: Object.keys(site.tags || {}).join(", ") }), h("span", { class: "help" }, "Tags offered in the site's filter bar.")),
-        h("label", {}, "Avatar", h("input", { type: "file", name: "avatar", accept: "image/*" }))), appearance);
-    panels.Access.append(h("fieldset", {}, h("legend", {}, "Access"),
-        h("p", { class: "help" }, "Site address ", h("code", {}, "ipns://" + site.ipns)),
+      h("div", {class:"settings-top"},
+        h("div", {}, h("h2", {}, "Site settings"), h("div", {class:"help"}, site.name)),
+        h("div", {class:"row"}, close, save, send)),
+      tabs, ...Object.values(panels));
+    const logo = h("div", {class:"settings-logo"}, avatar(site));
+    const file = h("input", {type:"file", hidden:"", name:"avatar", accept:"image/png,image/jpeg,image/gif"});
+    const remove = h("button", {type:"button", class:"settings-link", hidden:"", onclick: () => {
+      file.value = "";
+      logo.replaceChildren(avatar(site));
+      remove.hidden = true;
+    }}, "Remove selection");
+    file.addEventListener("change", () => {
+      const image = file.files[0];
+      if (!image) return remove.click();
+      const url = URL.createObjectURL(image);
+      const release = () => URL.revokeObjectURL(url);
+      logo.replaceChildren(h("img", {src:url, alt:"Selected logo", onload: release, onerror: release}));
+      remove.hidden = false;
+    });
+    panels.Site.append(
+      h("label", {}, "Site name", h("input", { type:"text", name:"name", value:site.name, placeholder:"Your site’s name" })),
+      h("label", {}, "About", h("textarea", {name:"about"}, site.about || ""), h("span", {class:"help"}, "A short introduction to your site.")),
+      h("div", {class:"logo-picker"}, h("strong", {}, "Logo"), h("div", {class:"row"}, logo,
+        h("div", {}, file, h("button", {type:"button", class:"btn", onclick: () => file.click()}, "Choose image…"), remove, h("div", {class:"help"}, "PNG, JPEG or GIF. Optional.")))),
+      appearance);
+    panels.Mobile.append(h("div", {}, h("a", { class:"btn", href:`/mobile-connect#${id}`, target:"_blank", rel:"noopener" }, "Connect phone")));
+    const sourceURL = `/v0/croptop/sites/${id}/collaboration`;
+    const sources = h("textarea", {rows:4});
+    const addSites = h("button", {type:"button", class:"btn", disabled:"", onclick: () => loadContributors("/sources")}, "Add sites");
+    sources.oninput = () => { addSites.disabled = !sources.value.trim(); };
+    const addForm = h("div", {hidden:""},
+      h("label", {}, "Sites", sources, h("span", {class:"help"}, "One ENS name or IPNS address per line.")),
+      h("div", {class:"row"}, addSites, h("button", {type:"button", class:"btn", onclick: () => { addForm.hidden = true; sourceActions.hidden = false; }}, "Cancel")));
+    const refresh = h("button", {type:"button", class:"btn", onclick: () => loadContributors("/refresh")}, "Refresh");
+    const sourceActions = h("div", {class:"row"}, h("button", {type:"button", class:"btn", onclick: () => {
+      sourceActions.hidden = true; addForm.hidden = false; sources.focus();
+    }}, "Add sites"), refresh);
+    async function loadContributors(path = "") {
+      const panel = panels.Contributors;
+      if (panel.inert) return;
+      panel.inert = true;
+      try {
+        const names = sources.value.split("\n").map(s => s.trim()).filter(Boolean);
+        const result = await api(path ? "POST" : "GET", sourceURL + path, path === "/sources" ? {names} : undefined);
+        const rows = (result.contributors || []).map(c => h("div", {class:"row"},
+          h("img", {width:40, height:40, alt:"", src:sourceURL + "/sources/" + encodeURIComponent(c.ipns) + "/avatar", onerror:e => e.target.remove()}),
+          c.name && c.name !== c.ipns ? c.name : c.ipns.slice(0,14) + "…",
+          result.errors?.[c.ipns] ? h("span", {class:"help"}, "Couldn’t refresh this source. Its previous posts are still here.") : null));
+        refresh.hidden = !rows.length;
+        addForm.hidden = true; sourceActions.hidden = false;
+        sources.value = ""; addSites.disabled = true;
+        panel.replaceChildren(...rows, rows.length ? "" : h("span", {class:"help"}, "Nothing yet."), sourceActions, addForm);
+      } catch (error) { toast(error.message, true); }
+      finally { panel.inert = false; }
+    }
+    panels.Access.append(h("div", {class:"access-fields"},
+        h("div", {}, h("strong", {}, "Site address"), h("div", {}, h("code", {}, "ipns://" + site.ipns))),
+        h("strong", {}, "Peer-to-peer storage"),
         h("p", { class: "help" }, "All sites start with peer-to-peer (P2P) storage. This computer stores and shares your content on IPFS. How fast your site loads online, and whether it loads at all, depends on how reliable its peers are. With no other reliable peer, visitors can reach it only while Croptop is running and this computer is online, and it may load slowly."),
         h("label", { class: "row" }, useHost, storageLabel), storageHelp,
         h("details", {}, h("summary", {}, "Use a custom host"),
@@ -981,11 +1135,17 @@
         h("label", {}, "Gateway", h("select", { name: "gateway" }, ...gateways.map((g) => h("option", { value: g.Key, selected: (site.croptopGateway || "crop.top") === g.Key ? "" : null }, g.Name))), h("span", { class: "help" }, "Where links to your site point, written into its absolute links. crop.top is used only while hosting is enabled above; P2P sites use a public IPFS gateway instead.")),
         h("label", {}, "ENS domain", h("input", { type: "text", name: "domain", value: site.domain || "", placeholder: "yoursite.eth" }), h("span", { class: "help" }, "Point the domain's content hash at ", h("code", {}, "ipns://" + site.ipns), " once, then every publish updates it."))));
     panels.Money.append(basic);
-    panels.Advanced.append(extensions.panel, advanced,
-      h("label", { class: "row" }, h("input", { type: "checkbox", name: "doNotIndex", checked: site.doNotIndex ? "" : null, style: "width:auto" }), " Ask search engines not to index"),
-      h("fieldset", {}, h("legend", {}, "Custom code"),
-        h("label", {}, "In <head>", h("textarea", { name: "customCodeHead", style: "min-height:90px" }, site.customCodeHead || "")),
-        h("label", {}, "Before </body>", h("textarea", { name: "customCodeBodyEnd", style: "min-height:90px" }, site.customCodeBodyEnd || ""))));
+    panels.Advanced.append(
+      h("div", {}, h("label", { class: "row" }, h("input", { type: "checkbox", name: "doNotIndex", checked: site.doNotIndex ? "" : null }), "Ask search engines not to list this site"),
+        h("span", {class:"help"}, "This is a request to search engines. It does not make the site private.")),
+      extensions.panel,
+      h("details", {}, h("summary", {}, "Custom website code"),
+        h("label", {}, "Page head", h("textarea", { name: "customCodeHead" }, site.customCodeHead || "")),
+        h("label", {}, "End of page", h("textarea", { name: "customCodeBodyEnd" }, site.customCodeBodyEnd || ""),
+          h("span", {class:"help"}, "Runs once per page load. Posts open without a new page load, so for anything per post, listen for the croptop:navigate event and fill event.detail.container."))),
+      h("div", {class:"row"}, h("a", {class:"btn", href:`#/site/${id}/template`}, "Template"), h("a", {class:"btn", href:`/${id}/`, target:"_blank", rel:"noopener"}, "Preview")),
+      h("label", {}, "Tags", h("input", { type: "text", name: "tags", value: Object.keys(site.tags || {}).join(", ") }), h("span", { class: "help" }, "Tags offered in the site's filter bar.")), advanced);
+    bindSaveShortcut(form, save, send);
     form.addEventListener("invalid", e => {
       const panel = e.target.closest(".settings-panel");
       if (panel) selectTab(Object.keys(panels).find(name => panels[name] === panel));
@@ -1031,7 +1191,7 @@
       keyBox,
       h("div", { class: "row" }, h("button", { class: "btn quiet", type: "button", onclick: () => sync(site) }, "Sync from network"), h("span", { class: "help" }, "Posts published from another machine come in by themselves; this pulls them now, then publishes from here.")));
 
-    const danger = h("fieldset", {}, h("legend", {}, "Danger"),
+    const danger = h("fieldset", {class:"settings-danger"}, h("legend", {}, "Danger zone"),
       h("div", { class: "row" }, h("button", { class: "btn quiet danger", type: "button", onclick: async () => {
         if (prompt(`Type the site name to delete it from this machine:\n${site.name}`) !== site.name) return;
         await api("DELETE", `/v0/planets/my/${id}`); await loadSites(); toast("Site deleted from this machine"); location.hash = "#/";
@@ -1061,7 +1221,7 @@
         } catch (e) { button.disabled = false; toast(e.message, true); }
       }}, "Move this site"));
     panels.Advanced.append(keySection, move, danger);
-    m.replaceChildren(h("div", { class: "head" }, h("div", {}, h("h1", {}, "Site settings"), h("p", {}, site.name))), form);
+    m.replaceChildren(form);
   };
 
   views.template = async (id) => {
@@ -1149,7 +1309,7 @@
   const paint = async (siteId) => {
     let bg = "", fg = "", postViewMode;
     if (siteId) try { ({ backgroundColor: bg = "", foregroundColor: fg = "", postViewMode } = await api("GET", `/v0/croptop/sites/${siteId}/settings`)); } catch (e) {}
-    if (siteId && !location.hash.startsWith("#/site/" + siteId)) return;
+    if (siteId && location.hash.split("?")[0] !== "#/site/" + siteId) return;
     $("#app").style.setProperty("--paper", bg || "");
     $("#app").style.setProperty("--ink", fg || "");
     return postViewMode;
@@ -1161,7 +1321,7 @@
     renderRail();
     gridObserver?.disconnect();
     window.onmessage = null;
-    const viewMode = paint(parts[0] === "site" && parts[1]);
+    const viewMode = paint(parts[0] === "site" && !parts[2] && parts[1]);
     try {
       if (!parts.length) return views.home();
       if (parts[0] === "new") return views.new();
@@ -1180,6 +1340,7 @@
   };
   window.addEventListener("hashchange", () => {
     menu.setAttribute("aria-expanded", "false");
+    window.scrollTo(0, 0);
     route();
   });
   (async () => { await loadStatus(); await loadSites(); route(); setInterval(loadStatus, 15000); })();
