@@ -13,12 +13,17 @@ struct SiteExtension: Codable, Hashable, Identifiable {
     let origins: [String]
     var fields: [Field]
     var storage: String?
+    var bridgeReviewType: String?
+    var bridgeResultType: String?
     var signInOrigin: String?
     var signInPath: String?
     var signInEnabled: Bool? {
         didSet { if signInEnabled != true { identityEnabled = nil } }
     }
-    var identityEnabled: Bool?
+    var identityEnabled: Bool? {
+        didSet { if identityEnabled != true { shareIdentity = nil } }
+    }
+    var shareIdentity: Bool?
 
     private var validSignInPath: Bool {
         guard let path = signInPath else { return true }
@@ -50,7 +55,10 @@ struct SiteExtension: Codable, Hashable, Identifiable {
         guard let item = try? JSONDecoder().decode(Self.self, from: data),
               let source = try JSONSerialization.jsonObject(with: data) as? NSDictionary,
               source.isEqual(try JSONSerialization.jsonObject(with: JSONEncoder().encode(item))),
-              item.signInEnabled == nil, item.identityEnabled == nil, item.validSignInPath,
+              item.signInEnabled == nil, item.identityEnabled == nil, item.shareIdentity == nil, item.validSignInPath,
+              [item.bridgeReviewType, item.bridgeResultType].compactMap({ $0 }).allSatisfy({
+                  $0.utf8.count <= 128 && $0.range(of: #"^[a-z0-9][a-z0-9._-]*:[a-z0-9][a-z0-9._-]*\z"#, options: .regularExpression) != nil
+              }),
               item.signInOrigin.map({ $0.hasPrefix("https://") && item.origins.contains($0) }) ?? true,
               item.storage.map({ ["memory", "local"].contains($0) }) ?? true,
               Set(item.fields.map(\.key)).count == item.fields.count else {
@@ -103,6 +111,14 @@ struct ExtensionSettings: View {
                             ))
                             Text("Croptop remembers the public account across posts until reload. Visitors review each action with the provider.")
                                 .font(Theme.formHelp).foregroundColor(Theme.muted)
+                            if item.identityEnabled == true {
+                                Toggle("Share the public account", isOn: Binding(
+                                    get: { item.shareIdentity == true },
+                                    set: { item.shareIdentity = $0 ? true : nil }
+                                ))
+                                Text("Only the public account is shared with other extensions on this site that have sharing enabled and use the same provider URL and message types.")
+                                    .font(Theme.formHelp).foregroundColor(Theme.muted)
+                            }
                         }
                     }
                     if let storage = item.storage {

@@ -155,6 +155,27 @@
         if (Number.isFinite(height)) grant.el.height = Math.min(1200, Math.max(32, Math.ceil(height)));
       });
 
+      // Build groups before mounting so a feed connection also names post widgets.
+      const providers = new WeakMap();
+      const groups = new Map();
+      function identityBridge(pkg, endpoint) {
+        if (true !== pkg.identityEnabled || pkg.signInOrigin === location.origin) return;
+        const {bridgeReviewType:review, bridgeResultType:result} = pkg;
+        for (const type of [review, result]) {
+          if (type === undefined) continue;
+          if (typeof type !== "string" || type.length > 128 ||
+              !/^[a-z0-9][a-z0-9._-]*:[a-z0-9][a-z0-9._-]*$/.test(type)) return;
+        }
+        const types = review && result ? {review, result} : {review:"croptop:review", result:"croptop:result"};
+        // This map lives only for the current site document.
+        if (true !== pkg.shareIdentity) return {...types, members:[pkg.name]};
+        const key = JSON.stringify([endpoint, types.review, types.result]);
+        if (!groups.has(key)) groups.set(key, {...types, members:[]});
+        const group = groups.get(key);
+        group.members.push(pkg.name);
+        return group;
+      }
+
       function identityClient(token) {
         function ask(action, request) {
           return new Promise((resolve, reject) => {
@@ -172,6 +193,11 @@
             parent.postMessage({type:"croptop:identity", token, action, request}, "*", [port2]);
           });
         }
+        window.addEventListener("message", event => {
+          if (event.source === parent && event.data === "croptop:identity-changed") {
+            window.dispatchEvent(new Event("croptop:identity-changed"));
+          }
+        });
         window.croptopExtension.identity = {
           current: () => ask("current"),
           disconnect: () => ask("disconnect"),
@@ -182,6 +208,14 @@
 
       // One document, one site. Only the provider authenticates and signs.
       const accounts = new Map();
+      function notifyAccountChange(scope) {
+        // Send no account data. Each subscriber must use its own grant to read it.
+        for (const frame of document.querySelectorAll("iframe[data-extension]")) {
+          if (signIns.get(frame.contentWindow)?.bridge === scope) {
+            frame.contentWindow.postMessage("croptop:identity-changed", "*");
+          }
+        }
+      }
       function placeAccounts() {
         const slot = slots[postId ? "post-header" : "site-header"];
         for (const {control} of accounts.values()) slot.prepend(control);
@@ -190,7 +224,7 @@
       function disconnect(scope) {
         if (pending?.scope === scope) pending.cancel();
         accounts.get(scope)?.control.remove();
-        accounts.delete(scope);
+        if (accounts.delete(scope)) notifyAccountChange(scope);
       }
       function remember(scope, label, origin) {
         accounts.get(scope)?.control.remove();
@@ -200,6 +234,7 @@
         control.textContent = "Disconnect " + label + " from " + origin;
         control.onclick = () => disconnect(scope);
         accounts.set(scope, {label, control});
+        notifyAccountChange(scope);
         placeAccounts();
       }
       window.addEventListener("message", event => {
@@ -209,7 +244,7 @@
         if (!port || !grant?.bridge || !grant.el.isConnected || grant.token !== event.data.token) return;
         const {action, request} = event.data;
         const {el, endpoint, site, id, postId} = grant;
-        const scope = JSON.stringify([site, id, endpoint]);
+        const scope = grant.bridge;
         const account = accounts.get(scope)?.label || null;
         function reply(value, error) {
           port.postMessage({value, error});
@@ -232,6 +267,9 @@
         button.className = "square-button";
         button.style.overflowWrap = "anywhere";
         button.textContent = (connecting ? "Connect" : "Review request") + " at " + target.origin + " for " + el.title;
+        if (connecting && scope.members.length > 1) {
+          button.textContent += ". Share your public account with " + scope.members.join(", ");
+        }
         const dialog = document.createElement("dialog");
         dialog.setAttribute("aria-label", button.textContent);
         dialog.style.cssText = "width:min(460px,85vw);max-height:90vh;padding:12px;box-sizing:border-box";
@@ -260,7 +298,7 @@
         }
         function receive(result) {
           if (!el.isConnected || !dialog.open || result.origin !== target.origin ||
-              result.source !== frame.contentWindow || result.data?.type !== "croptop:result" ||
+              result.source !== frame.contentWindow || result.data?.type !== grant.bridge.result ||
               result.data.nonce !== nonce) return;
           const {approved, account:label} = result.data;
           if (true !== approved) return cancel();
@@ -278,7 +316,7 @@
           dialog.append(button.textContent, frame, close);
           target.searchParams.set("bridge", "1");
           frame.onload = () => frame.contentWindow?.postMessage({
-            type:"croptop:review", nonce, action, request, site, extension:id, postId, account
+            type:grant.bridge.review, nonce, action, request, site, extension:id, postId, account
           }, target.origin);
           window.addEventListener("message", receive);
           frame.src = target.href;
@@ -356,7 +394,7 @@
           bootstrap += ';(' + storageClient.toString() + ')("' + token + '","' + pkg.storage + '");';
         }
         let signIn;
-        const endpoint = identity && signInEndpoint(pkg, origins);
+        const {endpoint, bridge} = providers.get(pkg) || {};
         if (endpoint) {
           const link = document.createElement("a");
           link.className = "square-button";
@@ -364,7 +402,6 @@
           link.textContent = "Sign in at " + pkg.signInOrigin + " for " + pkg.name;
           link.target = "_blank";
           link.rel = "noopener noreferrer";
-          const bridge = true === pkg.identityEnabled && pkg.signInOrigin !== location.origin;
           signIn = {el, token, link, endpoint, site:identity, id:pkg.id, bridge, postId};
           if (bridge) bootstrap += ';(' + identityClient.toString() + ')("' + token + '");';
           bootstrap += ';(' + signInClient.toString() + ')("' + token + '");';
@@ -398,6 +435,12 @@
       function ready(data) {
         if (site || !Array.isArray(data.croptopExtensions)) return;
         site = data;
+        for (const pkg of site.croptopExtensions) {
+          try {
+            const endpoint = (site.ipns || site.id) && signInEndpoint(pkg, pkg.origins);
+            if (endpoint) providers.set(pkg, {endpoint, bridge:identityBridge(pkg, endpoint)});
+          } catch { console.warn("Skipped an invalid provider declaration"); }
+        }
         mount(false);
         mount(true);
       }

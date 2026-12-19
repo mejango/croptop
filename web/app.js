@@ -831,7 +831,7 @@
     const list = h("div", { class: "extension-list" });
     const maxBytes = 128 * 1024;
     function exportPackage(item) {
-      const { signInEnabled, identityEnabled, ...portable } = item;
+      const { signInEnabled, identityEnabled, shareIdentity, ...portable } = item;
       const file = new Blob([JSON.stringify(portable)], { type: "application/json" });
       if (file.size > maxBytes) return toast("Reduce the extension to 128 KB before exporting.", true);
       downloadBlob(file, item.id.replace(/[^a-zA-Z0-9_.-]/g, "_") + ".croptop.json");
@@ -843,9 +843,21 @@
           items.splice(i + delta, 0, item);
           render();
         };
+        const sharing = h("input", {type: "checkbox", checked: item.shareIdentity ? "" : null,
+          disabled: item.identityEnabled ? null : "",
+          onchange: e => { if (e.target.checked) item.shareIdentity = true; else delete item.shareIdentity; }});
+        function setIdentity(enabled) {
+          sharing.disabled = !enabled;
+          if (enabled) item.identityEnabled = true;
+          else {
+            delete item.identityEnabled;
+            delete item.shareIdentity;
+            sharing.checked = false;
+          }
+        }
         const identity = h("input", {type: "checkbox", checked: item.identityEnabled ? "" : null,
           disabled: item.signInEnabled ? null : "",
-          onchange: e => { if (e.target.checked) item.identityEnabled = true; else delete item.identityEnabled; }});
+          onchange: e => setIdentity(e.target.checked)});
         return h("fieldset", {},
           h("legend", {}, item.name + " " + item.version),
           h("span", {}, slots.get(item.slot)),
@@ -856,7 +868,7 @@
               if (e.target.checked) item.signInEnabled = true;
               else {
                 delete item.signInEnabled;
-                delete item.identityEnabled;
+                setIdentity(false);
                 identity.checked = false;
               }
             }}),
@@ -864,6 +876,8 @@
             h("span", {class:"help"}, "Visitors choose whether to open the provider in a new tab. Publish to apply changes.")) : null,
           item.signInOrigin ? h("label", {}, identity, "Allow the provider dialog for identity and approvals",
             h("span", {class:"help"}, "Croptop remembers the public account across posts until reload. Visitors review each action with the provider.")) : null,
+          item.signInOrigin ? h("label", {}, sharing, "Share the public account",
+            h("span", {class:"help"}, "Only the public account is shared with other extensions on this site that have sharing enabled and use the same provider URL and message types.")) : null,
           item.storage ? h("span", { class: "help" }, item.storage === "local" ? "Saves data in visitors’ browsers across visits. Site scripts can read it." : "Remembers data until the page reloads.") : null,
           item.fields.map(field => h("label", {}, field.label, h("textarea", { rows: 2, oninput: e => { field.value = e.target.value; } }, field.value))),
           h("div", { class: "row" },
@@ -885,10 +899,14 @@
         if (!item || ![item.id, item.name, item.version, item.html].every(text) ||
             (item.storage !== undefined && !["memory", "local"].includes(item.storage)) || !slots.has(item.slot) || !Number.isInteger(item.height) ||
             !Array.isArray(item.origins) || !item.origins.every(text) ||
-            Object.keys(item).some(key => !["id", "name", "version", "slot", "height", "html", "origins", "storage", "fields", "signInOrigin", "signInPath"].includes(key)) ||
+            Object.keys(item).some(key => !["id", "name", "version", "slot", "height", "html", "origins", "storage", "fields", "signInOrigin", "signInPath", "bridgeReviewType", "bridgeResultType"].includes(key)) ||
             (item.signInOrigin !== undefined && (!text(item.signInOrigin) || !item.signInOrigin.startsWith("https://") || !item.origins.includes(item.signInOrigin))) ||
             !Array.isArray(item.fields) || !item.fields.every(f => f && [f.key, f.label, f.value].every(text)))
           throw new Error("Choose a Croptop extension JSON file.");
+        for (const name of [item.bridgeReviewType, item.bridgeResultType]) {
+          if (name !== undefined && (!text(name) || name.length > 128 || !/^[a-z0-9][a-z0-9._-]*:[a-z0-9][a-z0-9._-]*$/.test(name)))
+            throw new Error("Choose a provider message type like example:review.");
+        }
         if (item.signInPath !== undefined) {
           const path = item.signInPath;
           if (!item.signInOrigin || !text(path) || path.length > 256 || !path.startsWith("/") ||

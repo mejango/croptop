@@ -42,6 +42,20 @@ On template 621 or later, add `signInPath` if the provider uses a different rout
 }
 ```
 
+On template 624 or later, a provider can choose the message types for its dialog. Add both optional fields alongside `signInOrigin` and `signInPath` in the package.
+
+```json
+{
+  "origins": ["https://identity.example.org"],
+  "signInOrigin": "https://identity.example.org",
+  "signInPath": "/auth",
+  "bridgeReviewType": "hyperpass:review",
+  "bridgeResultType": "hyperpass:result"
+}
+```
+
+Each type must be at most 128 characters and match `^[a-z0-9][a-z0-9._-]*:[a-z0-9][a-z0-9._-]*$`. If either field is missing, Croptop uses both defaults, `croptop:review` and `croptop:result`. Invalid values fail import. With a complete pair, Croptop sends only the declared review type and accepts only the declared result type. The payload and site permissions stay the same.
+
 Omit `signInPath` to use `/croptop/sign-in`. Use a fixed path starting with one slash, up to 256 characters. Each segment can contain ASCII letters, digits, dots, underscores, hyphens and tildes. A trailing slash is allowed. Omit empty interior segments, `.` and `..` segments, URL escapes, query strings and fragments. Review the full address before enabling sign-in. Export preserves the path.
 
 Croptop always adds `request`, `site` and `extension`. If your identity service expects other parameters or an OAuth callback, point `signInPath` to a provider route that translates the request and handles the callback. The widget can only supply the public request ID.
@@ -62,9 +76,9 @@ On template 623 and later, call `window.croptopExtension.autoResize?.()` once fr
 
 ## Keep an account across posts
 
-Template 623 adds an optional provider dialog. In **Advanced**, enable **Allow sign-in** and **Allow the provider dialog for identity and approvals** for this installation. Save and publish. Both permissions start off and stay out of exports. Imported packages must omit both `signInEnabled` and `identityEnabled`.
+Template 623 adds an optional provider dialog. In **Advanced**, enable **Allow sign-in** and **Allow the provider dialog for identity and approvals** for this installation. Save and publish. All site permissions start off and stay out of exports. Imported packages must omit `signInEnabled`, `identityEnabled` and `shareIdentity`.
 
-The provider needs to support the dialog protocol below. Use the separate-tab flow above if it cannot run embedded. When the dialog is available, the extension can show a public account identifier across posts in the same page. Reloading, opening a new page or clicking **Disconnect** clears that display state. Other extensions have their own state. The provider controls authentication, session expiry and revocation.
+The provider needs to support the dialog protocol below. Use the separate-tab flow above if it cannot run embedded. When the dialog is available, the extension can show a public account identifier across posts in the same page. Reloading, opening a new page or clicking **Disconnect** clears that display state. Each extension has its own account state by default. The provider controls authentication, session expiry and revocation.
 
 ```js
 const identity = window.croptopExtension.identity
@@ -83,7 +97,28 @@ await identity.disconnect() // forget the account on this page
 
 Your provider defines the actions. The extension passes only a public request ID. Croptop names the provider and extension on a review button. Clicking it opens the provider, where the reader can inspect the exact request and approve or decline it. Navigation, cancellation or a two-minute timeout ends the local request. Check the provider for the final outcome before retrying.
 
+### Share an account between extensions
+
+On template 624 or later, turn on **Share the public account** in Advanced for each extension you want to connect together. Save and publish. For example, a profile in the site header and a booking widget below a post can show the same account. Both must use the same HTTPS provider origin, path and effective review and result message types. Turning off the provider dialog clears the sharing permission.
+
+Before connecting, readers see which extensions will receive the public account label. Each approval still names the requesting extension and requires its own provider review. Disconnecting clears the label for the whole group and cancels its pending review. Storage stays separate. The provider manages the authenticated session.
+
+For widgets that stay mounted, refresh the display when the host signals a change. Read the initial value on mount too.
+
+```js
+async function refreshAccount() {
+  const label = await identity.current()
+  document.querySelector("#account").textContent = label || "Signed out"
+}
+if (identity) {
+  window.addEventListener("croptop:identity-changed", refreshAccount)
+  refreshAccount()
+}
+```
+
 ### Provider protocol
+
+The examples below use the default message types. Substitute the declared pair when configured.
 
 Serve the configured HTTPS path with `?bridge=1` on a separate origin. Permit framing only by trusted sites. The dialog allows scripts, forms and the provider's own origin. Some browsers restrict embedded cookies or passkeys. Test your actual authentication flow.
 

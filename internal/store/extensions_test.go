@@ -28,6 +28,29 @@ func TestExtensionSettingsLimits(t *testing.T) {
 	withProvider := valid()
 	withProvider.SignInOrigin = withProvider.Origins[0]
 	check(t, true, withProvider)
+	bridge := withProvider
+	bridge.BridgeReviewType = "review.v1:ask_me"
+	check(t, true, bridge)
+	bridge.BridgeResultType = bridgeMessageType("a:" + strings.Repeat("x", 126))
+	encoded, err := json.Marshal([]Extension{bridge})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ExtensionSettings(encoded); err != nil || string(got) != string(encoded) {
+		t.Fatalf("bridge round-trip: %s, %v", got, err)
+	}
+	base, err := json.Marshal([]Extension{withProvider})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"bridgeReviewType", "bridgeResultType"} {
+		for _, bad := range []string{`""`, "null", "123", `"a"`, `"a:b:c"`, `"A:b"`, `"a:_b"`, `"a:b\n"`, `"a:` + strings.Repeat("x", 127) + `"`} {
+			input := strings.Replace(string(base), "[{", `[{"`+key+`":`+bad+`,`, 1)
+			if _, err := ExtensionSettings([]byte(input)); err == nil {
+				t.Fatalf("accepted %s=%s", key, bad)
+			}
+		}
+	}
 	for _, route := range []string{"/", "/auth/start", "/v1/login.html/", "/.well-known/sign_in", "/" + strings.Repeat("x", 255)} {
 		item := withProvider
 		item.SignInPath = &route
@@ -44,7 +67,11 @@ func TestExtensionSettingsLimits(t *testing.T) {
 	check(t, false, withProvider)
 	withProvider.SignInEnabled = true
 	check(t, true, withProvider)
+	withProvider.ShareIdentity = true
+	check(t, true, withProvider)
 	withProvider.IdentityEnabled = false
+	check(t, false, withProvider)
+	withProvider.ShareIdentity = false
 	check(t, true, withProvider)
 	for name, change := range map[string]func(*Extension){
 		"missing provider":    func(x *Extension) { x.SignInEnabled = true },

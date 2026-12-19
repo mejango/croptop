@@ -164,11 +164,20 @@ test('Storage requires saved opt-in and preserves settings across tabs and P2P s
           name: 'extension.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(item)),
         });
         const first = {id: 'notice', name: 'Notice', version: '1', slot: 'site-header', height: 80,
-          html: '<script>window.ranPackage = true</script>', origins: [], fields: []};
+          html: '<script>window.ranPackage = true</script>', origins: [], fields: [], bridgeReviewType: 'demo:review'};
         const second = {...first, id: 'links', name: 'Links', signInOrigin: 'https://example.org', signInPath: '/auth/start', storage: 'local', origins: ['https://example.org'],
+          bridgeReviewType: 'example.v1:request_review', bridgeResultType: 'x:' + 'y'.repeat(126),
           fields: [{key: 'message', label: 'Message', value: 'Original'}]};
+        for (const invalid of [{bridgeReviewType: null}, {bridgeResultType: 'X:reply'}, {bridgeReviewType: 'x:' + 'y'.repeat(127)}]) {
+          await add({...second, ...invalid});
+          await page.getByText('Choose a provider message type like example:review.').waitFor();
+          assert.equal(await panel.getByText('Links 1').count(), 0);
+        }
         await add({...second, signInPath: '//other.test'});
         await page.getByText('Choose a provider and a fixed sign-in path like /auth/start.').waitFor();
+        await add({...second, shareIdentity: true});
+        await page.getByText('Choose a Croptop extension JSON file.').waitFor();
+        assert.equal(await panel.getByText('Links 1').count(), 0);
         await add({...second, identityEnabled: true});
         await page.getByText('Choose a Croptop extension JSON file.').waitFor();
         assert.equal(await panel.getByText('Links 1').count(), 0);
@@ -191,8 +200,17 @@ test('Storage requires saved opt-in and preserves settings across tabs and P2P s
         assert.equal(await identity.isDisabled(), true);
         await permission.check();
         assert.equal(await identity.isChecked(), false);
+        const sharing = panel.getByRole('checkbox', {name: /Share the public account/});
+        assert.equal(await sharing.isDisabled(), true);
         await identity.check();
-        await panel.getByLabel('Message').fill('Edited');
+        assert.equal(await sharing.isChecked(), false);
+        await sharing.check();
+        await identity.uncheck();
+        assert.equal(await sharing.isChecked(), false);
+        assert.equal(await sharing.isDisabled(), true);
+        await identity.check();
+        await sharing.check();
+        await panel.getByRole('textbox', {name: 'Message'}).fill('Edited');
         await panel.getByRole('button', {name: 'Up'}).last().click();
         assert.equal(await panel.locator('legend').nth(1).innerText(), 'Links 1');
         assert.equal(await page.evaluate(() => window.ranPackage), undefined);
@@ -216,18 +234,21 @@ test('Storage requires saved opt-in and preserves settings across tabs and P2P s
           name: download.suggestedFilename(), mimeType: 'application/json', buffer,
         });
         await panel.getByRole('button', {name: 'Up'}).last().click();
-        assert.equal(await panel.getByLabel('Message').inputValue(), 'Edited');
+        assert.equal(await panel.getByRole('textbox', {name: 'Message'}).inputValue(), 'Edited');
         assert.equal(await page.evaluate(() => window.ranPackage), undefined);
         assert.equal(await permission.isChecked(), false);
         await permission.check();
         assert.equal(await identity.isChecked(), false);
         await identity.check();
-        assert.deepEqual((await save()).croptopExtensions, [{...second, signInEnabled:true, identityEnabled:true}, first]);
+        assert.equal(await sharing.isChecked(), false);
+        await sharing.check();
+        assert.deepEqual((await save()).croptopExtensions, [{...second, signInEnabled:true, identityEnabled:true, shareIdentity:true}, first]);
+        assert.equal(await sharing.isChecked(), true);
         assert.equal(await identity.isChecked(), true);
         assert.equal(await permission.isChecked(), true);
         await permission.uncheck();
         assert.deepEqual((await save()).croptopExtensions, [second, first]);
-        assert.equal(await panel.getByLabel('Message').inputValue(), 'Edited');
+        assert.equal(await panel.getByRole('textbox', {name: 'Message'}).inputValue(), 'Edited');
         assert.ok(!('croptopExtensions' in await save()));
         await panel.getByRole('button', {name: 'Remove'}).first().click();
         await panel.getByRole('button', {name: 'Remove'}).click();

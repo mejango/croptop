@@ -33,8 +33,24 @@ const files = createServer((req,res) => {
 await new Promise(resolve => files.listen(0,"127.0.0.1",resolve))
 const home = "http://127.0.0.1:"+files.address().port+"/"
 try {
-  for (const width of [375,1200]) {
+  for (const width of [375,768,1200]) {
+    // Legacy, incomplete pair, then custom provider.
+    if (width >= 768) login.bridgeReviewType = "hyperpass:review"
+    if (width === 1200) login.bridgeResultType = "hyperpass:result"
+    const namespace = width === 1200 ? "hyperpass" : "croptop"
     if (width === 1200) login.signInPath = "/auth/start"
+    const sharing = width !== 375
+    login.shareIdentity = sharing
+    const providerSettings = {
+      signInOrigin:provider, origins:[provider], signInEnabled:true, identityEnabled:true,
+      signInPath:login.signInPath, bridgeReviewType:login.bridgeReviewType, bridgeResultType:login.bridgeResultType
+    }
+    const configure = (id,options) => Object.assign(feed.croptopExtensions.find(x=>x.id===id),providerSettings,options)
+    configure("independent",{name:"Studio",shareIdentity:sharing})
+    configure("site-header",{name:"Profile",shareIdentity:true})
+    configure("above-feed",width === 1200 ? {shareIdentity:false} : {shareIdentity:true,signInPath:"/other"})
+    configure("croptop.announcement",{shareIdentity:true,bridgeReviewType:"other:review",bridgeResultType:"other:result"})
+    configure("temporary",{shareIdentity:true,bridgeResultType:"bad type"})
     const page = await browser.newPage({viewport:{width,height:850}})
     const platform = width === 375 ? "MacIntel" : "Win32"
     await page.addInitScript(value => Object.defineProperty(navigator,"platform",{value}),platform)
@@ -54,9 +70,9 @@ try {
         providerVisits.push(req.url())
         return route.fulfill({contentType:"text/html",body:`<body><script>
           addEventListener("message", e=>{
-            if (e.source!==parent || e.origin!=="${new URL(home).origin}" || e.data.type!=="croptop:review") return
+            if (e.source!==parent || e.origin!=="${new URL(home).origin}" || e.data.type!=="${namespace}:review") return
             window.review=e.data
-            window.respond=(nonce,approved=true)=>parent.postMessage({type:"croptop:result",nonce,approved,account:"Peel"},e.origin)
+            window.respond=(nonce,approved=true,type="${namespace}:result")=>parent.postMessage({type,nonce,approved,account:"Peel"},e.origin)
             document.body.textContent="Ready"
             if (e.data.action==="approve" && e.data.request==="public-request-004") {
               const confirm=document.createElement("button")
@@ -158,7 +174,14 @@ try {
     assert.ok(await popup.evaluate(()=>!window.opener && !document.referrer))
     await popup.close()
     const header = store("post-header")
-    const current = () => header.evaluate(()=>croptopExtension.identity.current())
+    assert.equal(await store("temporary").evaluate(()=>typeof croptopExtension.identity),"undefined")
+    const profile = store("site-header")
+    const studio = store("independent")
+    await profile.evaluate(()=>{
+      window.changes = 0
+      addEventListener("croptop:identity-changed",()=>window.changes++)
+    })
+    const current = (frame=header) => frame.evaluate(()=>croptopExtension.identity.current())
     assert.equal(await current(),null)
     assert.equal(await store("croptop.preferences").evaluate(()=>typeof croptopExtension.identity),"undefined")
     const resize = async (height, expected) => {
@@ -173,13 +196,13 @@ try {
     await resize(20,32)
     await resize(96,96)
     const review = page.locator("dialog[aria-label] iframe")
-    async function start(action,request) {
-      await header.evaluate((_,[a,r])=>{
+    async function start(action,request,frame=header) {
+      await frame.evaluate((_,[a,r])=>{
         const api = croptopExtension.identity
         window.answer = (a==="connect" ? api.connect(r) : api.approve(r)).catch(e=>e.message)
       },[action,request])
     }
-    const answer = () => header.evaluate(()=>window.answer)
+    const answer = (frame=header) => frame.evaluate(()=>window.answer)
     const openReview = async () => {
       await page.getByRole("button",{name:/^(Connect|Review request) at https:\/\/identity.test/}).click()
       const inside = review.contentFrame().locator("body")
@@ -191,22 +214,39 @@ try {
     await start("connect","public-request-002")
     assert.equal(providerVisits.length,1)
     const providerBody = await openReview()
+    const disclosure = await review.evaluate(el=>el.parentElement.getAttribute("aria-label"))
+    assert.equal(disclosure.includes("Studio"),sharing)
+    assert.equal(disclosure.includes("Profile"),sharing)
     const details = await providerBody.evaluate(()=>window.review)
     assert.deepEqual([details.site,details.extension,details.postId,details.action,details.request],
       [key,"post-header",post,"connect","public-request-002"])
     assert.equal(providerVisits[1],target.origin+target.pathname+"?bridge=1")
+    const wrongType = namespace==="hyperpass" ? "croptop:result" : "hyperpass:result"
+    await providerBody.evaluate((_,type)=>window.respond(window.review.nonce,true,type),wrongType)
+    await review.evaluate((frame,data)=>{
+      window.dispatchEvent(new MessageEvent("message",{source:frame.contentWindow,origin:"https://other.test",data}))
+      window.dispatchEvent(new MessageEvent("message",{source:window,origin:"https://identity.test",data}))
+    },{type:namespace+":result",nonce:details.nonce,approved:true,account:"Wrong"})
     await providerBody.evaluate(()=>window.respond("wrong"))
     assert.equal(await current(),null)
     await providerBody.evaluate(()=>window.respond(window.review.nonce))
     assert.equal(await answer(),"Peel")
     assert.equal(await current(),"Peel")
+    assert.equal(await current(profile),sharing?"Peel":null)
+    assert.equal(await current(studio),sharing?"Peel":null)
+    assert.equal(await current(store("above-feed")),null)
+    assert.equal(await current(banner.locator("body")),null)
+    assert.equal(await profile.evaluate(()=>window.changes),sharing?1:0)
     await start("approve","invalid")
     assert.equal(await answer(),"Invalid provider request")
-    await start("approve","public-request-004")
+    const requester = sharing ? studio : header
+    await start("approve","public-request-004",requester)
     await openReview()
+    assert.deepEqual(await providerBody.evaluate(()=>[window.review.extension,window.review.account]),
+      [sharing?"independent":"post-header","Peel"])
     await providerBody.evaluate((_,nonce)=>window.respond(nonce,false),details.nonce)
     await providerBody.getByRole("button",{name:"Reserve studio time"}).click()
-    assert.equal(await answer(),true)
+    assert.equal(await answer(requester),true)
     await start("approve","public-request-005")
     await openReview()
     await page.getByRole("button",{name:"Cancel",exact:true}).click()
@@ -251,7 +291,17 @@ try {
     await widget.getByRole("button",{name:"Try"}).waitFor()
     assert.equal(await widget.locator("#messages").innerText(),"")
     assert.equal(await current(),"Peel")
-    await page.getByRole("button",{name:"Disconnect Peel from "+provider}).click()
+    if (sharing) {
+      await start("approve","public-request-007",studio)
+      await openReview()
+      await header.evaluate(()=>croptopExtension.identity.disconnect())
+      assert.equal(await answer(studio),"Cancelled")
+      assert.equal(await current(profile),null)
+      assert.equal(await current(studio),null)
+      assert.equal(await profile.evaluate(()=>window.changes),2)
+    } else {
+      await page.getByRole("button",{name:"Disconnect Peel from "+provider}).click()
+    }
     assert.equal(await current(),null)
     assert.equal(requests.length,0)
     await pref.getByText("Saved in this browser.",{exact:true}).waitFor()

@@ -22,6 +22,22 @@ final class ExtensionSettingsTests: XCTestCase {
         }
     }
 
+    func testProviderMessageTypes() throws {
+        var item = try SiteExtension.importing(Data(example.utf8), into: [])
+        item.bridgeReviewType = "example.1:review_me"
+        XCTAssertEqual(try SiteExtension.importing(item.exportData(), into: []), item)
+        item.bridgeResultType = "x:" + String(repeating: "y", count: 126)
+        XCTAssertEqual(try SiteExtension.importing(item.exportData(), into: []), item)
+        for name in ["", "review", "a:b:c", "A:b", "a:_b", "a:b\n", "x:" + String(repeating: "y", count: 127)] {
+            var invalid = item
+            invalid.bridgeReviewType = name
+            XCTAssertThrowsError(try SiteExtension.importing(invalid.exportData(), into: []))
+            invalid = item
+            invalid.bridgeResultType = name
+            XCTAssertThrowsError(try SiteExtension.importing(invalid.exportData(), into: []))
+        }
+    }
+
     func testSignInApprovalStaysWithTheSite() throws {
         var item = try SiteExtension.importing(Data(example.utf8), into: [])
         item.signInOrigin = item.origins[0]
@@ -29,15 +45,23 @@ final class ExtensionSettingsTests: XCTestCase {
         item.identityEnabled = true
         XCTAssertThrowsError(try SiteExtension.importing(JSONEncoder().encode(item), into: []))
         item.signInEnabled = true
+        XCTAssertNil(item.shareIdentity)
+        item.shareIdentity = true
         let installed = try JSONEncoder().encode(item)
         XCTAssertThrowsError(try SiteExtension.importing(installed, into: []))
         XCTAssertEqual(try JSONDecoder().decode(SiteExtension.self, from: installed).signInEnabled, true)
         let imported = try SiteExtension.importing(item.exportData(), into: [])
         XCTAssertNil(imported.signInEnabled)
         XCTAssertNil(imported.identityEnabled)
+        XCTAssertNil(imported.shareIdentity)
+        var portable = imported
+        portable.shareIdentity = true
+        XCTAssertThrowsError(try SiteExtension.importing(JSONEncoder().encode(portable), into: []))
+        XCTAssertEqual(try JSONDecoder().decode(SiteExtension.self, from: installed).shareIdentity, true)
         XCTAssertEqual(try JSONDecoder().decode(SiteExtension.self, from: installed).identityEnabled, true)
         item.signInEnabled = nil
         XCTAssertNil(item.identityEnabled)
+        XCTAssertNil(item.shareIdentity)
         XCTAssertEqual(imported.signInOrigin, item.signInOrigin)
         XCTAssertEqual(imported.signInPath, "/auth/start")
         for path in ["//other.test", "/auth?next", "/auth#test", "/auth/../sign", "/auth%20here", ""] {

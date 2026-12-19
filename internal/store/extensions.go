@@ -12,25 +12,42 @@ import (
 const ExtensionsKey = "croptopExtensions"
 
 type Extension struct {
-	SignInOrigin    string           `json:"signInOrigin,omitempty"`
-	SignInPath      *string          `json:"signInPath,omitempty"`
-	SignInEnabled   bool             `json:"signInEnabled,omitempty"`
-	IdentityEnabled bool             `json:"identityEnabled,omitempty"`
-	ID              string           `json:"id"`
-	Name            string           `json:"name"`
-	Version         string           `json:"version"`
-	Slot            string           `json:"slot"`
-	Height          int              `json:"height"`
-	HTML            string           `json:"html"`
-	Origins         []string         `json:"origins"`
-	Storage         string           `json:"storage,omitempty"`
-	Fields          []ExtensionField `json:"fields"`
+	BridgeReviewType bridgeMessageType `json:"bridgeReviewType,omitempty"`
+	BridgeResultType bridgeMessageType `json:"bridgeResultType,omitempty"`
+	SignInOrigin     string            `json:"signInOrigin,omitempty"`
+	SignInPath       *string           `json:"signInPath,omitempty"`
+	SignInEnabled    bool              `json:"signInEnabled,omitempty"`
+	IdentityEnabled  bool              `json:"identityEnabled,omitempty"`
+	ShareIdentity    bool              `json:"shareIdentity,omitempty"`
+	ID               string            `json:"id"`
+	Name             string            `json:"name"`
+	Version          string            `json:"version"`
+	Slot             string            `json:"slot"`
+	Height           int               `json:"height"`
+	HTML             string            `json:"html"`
+	Origins          []string          `json:"origins"`
+	Storage          string            `json:"storage,omitempty"`
+	Fields           []ExtensionField  `json:"fields"`
 }
 
 type ExtensionField struct {
 	Key   string `json:"key"`
 	Label string `json:"label"`
 	Value string `json:"value"`
+}
+
+// Omission selects defaults. Explicit null and empty names are invalid.
+type bridgeMessageType string
+
+var bridgeMessageName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*:[a-z0-9][a-z0-9._-]*$`)
+
+func (name *bridgeMessageType) UnmarshalJSON(data []byte) error {
+	var value string
+	if json.Unmarshal(data, &value) != nil || len(value) > 128 || !bridgeMessageName.MatchString(value) {
+		return fmt.Errorf("invalid provider message type")
+	}
+	*name = bridgeMessageType(value)
+	return nil
 }
 
 var extensionKey = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_.-]{0,63}$`)
@@ -76,6 +93,9 @@ func ExtensionSettings(raw json.RawMessage) (json.RawMessage, error) {
 		}
 		if x.IdentityEnabled && !x.SignInEnabled {
 			return nil, fmt.Errorf("%s requires sign-in for identity and action approvals", x.ID)
+		}
+		if x.ShareIdentity && !x.IdentityEnabled {
+			return nil, fmt.Errorf("%s requires the provider dialog to share identity", x.ID)
 		}
 		if x.SignInPath != nil {
 			route := *x.SignInPath
