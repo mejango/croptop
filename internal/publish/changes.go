@@ -43,8 +43,8 @@ var errNothingToUpload = errors.New("no file changed; deletions alone go up as a
 // blocks) or was a file before, all its files are uploaded: more bytes, never a
 // wrong version. If ctx ends that is an error, not a diff: the folders it kept
 // from being read would look like folders that cannot be compared.
-func (p *Publisher) changes(ctx context.Context, eng changesEngine, hostURL, root, parent string, policy ...*store.Site) (upload, carry []string, err error) {
-	files, err := eng.Files(ctx, root)
+func (p *Publisher) changes(ctx context.Context, eng changesEngine, listing versionListing, hostURL, root, parent string, policy ...*store.Site) (upload, carry []string, err error) {
+	files, err := listing.read(ctx, eng, root)
 	if err != nil {
 		return nil, nil, err
 	}

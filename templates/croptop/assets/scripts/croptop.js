@@ -15,8 +15,8 @@ window.croptop = (() => {
   const postMeta = document.querySelector('meta[name="croptop-post"]');
   const postId = postMeta ? postMeta.content : null;
 
-  let siteCache = null, postCache = null, envReady = null;
-  const fetchJSON = async (url) => { const r = await fetch(url, { cache: "no-store" }); if (!r.ok) throw new Error(`${url}: ${r.status}`); return r.json(); };
+  let feedCache = null, siteCache = null, postCache = null, envReady = null;
+  const fetchJSON = async (url) => { const r = await fetch(url, { cache: "no-cache", signal: AbortSignal.timeout(15000) }); if (!r.ok) throw new Error(`${url}: ${r.status}`); return r.json(); };
 
   const loadEnv = () => {
     if (!envReady) envReady = (async () => {
@@ -37,6 +37,26 @@ window.croptop = (() => {
     postId,
     /** planet.json as an object (cached). */
     async site() { return siteCache || (siteCache = await fetchJSON(prefix + "planet.json")); },
+    // One request shared by the grid, embedded previews and extension host.
+    async feed() {
+      if (!feedCache) feedCache = fetchJSON(prefix + "feed.json").then(data => {
+        if (!Array.isArray(data.articles) || !data.searchVersion) throw new Error("Invalid feed");
+        return data;
+      }).catch(() => api.site()).catch(error => { feedCache = null; throw error; });
+      return feedCache;
+    },
+    async article(card) {
+      if (!(await api.feed()).searchVersion) return card;
+      const samePost = p => p?.id === card.id && p.created === card.created &&
+        p.modified === card.modified && typeof p.content === "string";
+      try {
+        const article = await fetchJSON(prefix + encodeURIComponent(card.id) + "/article.json");
+        if (samePost(article)) return article;
+      } catch { /* Older or incomplete gateways can still serve the snapshot. */ }
+      const article = (await api.site()).articles.find(samePost);
+      if (!article) throw new Error("Post changed");
+      return article;
+    },
     /** article.json of the current post, or null on the feed. */
     async post() { if (!postId) return null; return postCache || (postCache = await fetchJSON(`${prefix}${postId}/article.json`)); },
     /** templateSettings.json values, the same `env` the template uses. */
@@ -85,26 +105,41 @@ window.croptop = (() => {
      *   export default function (el, { post, site, env, size, base }) {}
      * The feed calls it inside the post's frame ("frame") or list row ("row")
      * instead of showing the first lines of text. Keep it light: it runs for
-     * every such post on the page at once. Clicks on it open the post.
+     * each visible preview. Clicks on it open the post.
      */
     /** True when a post carries a preview: an attached preview.js or an inline
      *  <script type="croptop/preview"> in its content. */
     hasPreview(post) {
-      return !!post && ((post.attachments || []).includes("preview.js") || /<script[^>]+type=["']croptop\/preview["']/i.test(post.content || ""));
+      return !!post && (!!post.previewDigest || (post.attachments || []).includes("preview.js") || /<script[^>]+type=["']croptop\/preview["']/i.test(post.content || ""));
     },
     async preview(el, id, post, size) {
       try {
         const base = `${prefix}${id}/`;
         let m;
-        const inline = (post && post.content || "").match(/<script[^>]+type=["']croptop\/preview["'][^>]*>([\s\S]*?)<\/script>/i);
-        if (inline) {
-          // the code travels with planet.json, so no extra fetch
-          m = await import(URL.createObjectURL(new Blob([inline[1]], { type: "text/javascript" })));
+        let source;
+        if (post.previewDigest) {
+          if (post.attachments?.includes("preview.js") && globalThis.crypto?.subtle) {
+            try {
+              const response = await fetch(base + "preview.js?v=" + post.previewDigest, {signal:AbortSignal.timeout(15000)});
+              if (response.ok) {
+                const bytes = await response.arrayBuffer();
+                const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+                if (Array.from(digest, b => b.toString(16).padStart(2,"0")).join("") === post.previewDigest) source = bytes;
+              }
+            } catch { /* Read the authoritative inline preview below. */ }
+          }
+          if (!source) post = await api.article(post);
+        }
+        source ??= (post.content || "").match(/<script[^>]+type=["']croptop\/preview["'][^>]*>([\s\S]*?)<\/script>/i)?.[1];
+        if (source !== undefined) {
+          const url = URL.createObjectURL(new Blob([source], {type:"text/javascript"}));
+          try { m = await import(url); } finally { URL.revokeObjectURL(url); }
         } else {
+          if (post.previewDigest) throw new Error("Missing inline preview");
           // import() in a classic script resolves against this file, not the page
           m = await import(new URL(`${base}preview.js`, document.baseURI).href);
         }
-        const site = await api.site();
+        const site = await api.feed();
         await loadEnv();
         (m.default || m.preview)(el, { post, site, env, size, base, postId: id });
       } catch (e) {

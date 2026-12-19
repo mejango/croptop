@@ -91,6 +91,7 @@ try {
         return route.fulfill({headers,json:[{text:"Hello from the service"}]})
       }
       if (url.origin+"/"!==home) return route.abort()
+      if (url.pathname==="/feed.json") return route.fulfill({json:{...feed,searchVersion:"fixture"}})
       if (url.pathname==="/planet.json") return route.fulfill({json:feed})
       const path = url.pathname.replace(/\/$/, "/index.html")
       if (path.endsWith("/article.json")) {

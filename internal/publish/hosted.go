@@ -89,7 +89,7 @@ func (p *Publisher) publishHostedOnce(ctx context.Context, siteID, base string, 
 	if err != nil && !errors.Is(err, ErrHostNotFound) {
 		return Result{}, nil, err
 	}
-	spec := pushSpec{}
+	spec := pushSpec{listing: v.listing}
 	if errors.Is(err, ErrHostNotFound) {
 		if !v.fresh || v.seq != 1 {
 			return Result{}, nil, ErrHostedBootstrapNeedsPublish
@@ -109,7 +109,7 @@ func (p *Publisher) publishHostedOnce(ctx context.Context, siteID, base string, 
 		// paths. No size threshold: hosted success requires the actual commit.
 		spec.Parent, spec.Carry = entry.CID, []string{}
 		eng := p.Node.(changesEngine)
-		upload, carry, diffErr := p.changes(ctx, eng, hostURL, v.cid, entry.CID, site)
+		upload, carry, diffErr := p.changes(ctx, eng, v.listing, hostURL, v.cid, entry.CID, site)
 		if diffErr == nil {
 			diffErr = eng.CheckManifest(ctx, v.cid, entry.CID, upload, carry)
 		}

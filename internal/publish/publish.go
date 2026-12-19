@@ -153,7 +153,7 @@ func (p *Publisher) publishOnce(ctx context.Context, siteID string, force bool, 
 	}
 	site, cid, seq, base := v.site, v.cid, v.seq, v.base
 	if !force && site.HostingEnabled() {
-		if res, behind, done, err := p.publishChanges(ctx, site, cid, seq, base); done || behind != nil || err != nil {
+		if res, behind, done, err := p.publishChanges(ctx, v); done || behind != nil || err != nil {
 			return res, behind, err
 		}
 	}
@@ -199,11 +199,12 @@ func (p *Publisher) publishOnce(ctx context.Context, siteID string, force bool, 
 }
 
 type publicationVersion struct {
-	site  *store.Site
-	cid   string
-	seq   uint64
-	base  string
-	fresh bool
+	listing versionListing
+	site    *store.Site
+	cid     string
+	seq     uint64
+	base    string
+	fresh   bool
 }
 
 // prepareVersion owns rendering, content addressing and sequence/conflict
@@ -236,9 +237,24 @@ func (p *Publisher) prepareVersion(ctx context.Context, siteID string, force boo
 	if site, err = p.Store.Site(siteID); err != nil {
 		return publicationVersion{}, nil, err
 	}
+	if base == "" {
+		base = deref(site.LastPublishedCID)
+	}
 	hostedProgress(progress, HostedChecking)
 	start = time.Now()
+	// The new CID is immutable. Walk its local blocks once while both
+	// remote heads are checked, without moving either check earlier.
+	var listing versionListing
+	var walk sync.WaitGroup
+	if eng, ok := p.Node.(changesEngine); ok && !force && site.HostingEnabled() && base != "" && base != cid {
+		walk.Go(func() {
+			if files, err := eng.Files(ctx, cid); err == nil {
+				listing = versionListing{root: cid, files: files}
+			}
+		})
+	}
 	rec, netErr := p.latestRecord(ctx, site)
+	walk.Wait()
 	p.log("checked current version in %s", time.Since(start).Round(time.Millisecond))
 	fresh := errors.Is(netErr, ipfs.ErrNoRecord) && site.IPNSSequence == 0 &&
 		deref(site.LastPublishedCID) == "" && site.LastPublished == nil && len(versionsOf(site)) == 0
@@ -246,9 +262,6 @@ func (p *Publisher) prepareVersion(ctx context.Context, siteID string, force boo
 		p.log("network has sequence %d -> %s", rec.Sequence, rec.Value)
 	} else {
 		p.log("network record: %v", netErr)
-	}
-	if base == "" {
-		base = deref(site.LastPublishedCID)
 	}
 	if netErr == nil && ownVersion(site, strings.TrimPrefix(rec.Value, "/ipfs/")) {
 		// one of this machine's own versions (a host still holding an older one
@@ -266,7 +279,7 @@ func (p *Publisher) prepareVersion(ctx context.Context, siteID string, force boo
 		}
 		return publicationVersion{}, nil, err
 	}
-	return publicationVersion{site: site, cid: cid, seq: seq, base: base, fresh: fresh}, nil, nil
+	return publicationVersion{listing: listing, site: site, cid: cid, seq: seq, base: base, fresh: fresh}, nil, nil
 }
 
 // pushJob is a version to upload in the background, with the signed record
@@ -529,7 +542,7 @@ func (p *Publisher) pushChangesOrAll(ctx context.Context, j *pushJob) error {
 	if !ownVersion(site, e.CID) || rememberedAfter(site, e.CID, j.cid) {
 		return fmt.Errorf("%s holds %s at sequence %d: %w", hostURL, e.CID, e.Sequence, errSuperseded)
 	}
-	upload, carry, err := p.changes(ctx, eng, hostURL, j.cid, e.CID, site)
+	upload, carry, err := p.changes(ctx, eng, versionListing{}, hostURL, j.cid, e.CID, site)
 	if err == nil {
 		err = eng.CheckManifest(ctx, j.cid, e.CID, upload, carry)
 	}
@@ -560,7 +573,8 @@ func (p *Publisher) pushWhole(ctx context.Context, j *pushJob) error {
 // be reached. The caller then announces first and uploads in the background.
 // behind is the version the host has instead, when another push got there
 // first: it is taken in before any upload, which would otherwise replace it.
-func (p *Publisher) publishChanges(ctx context.Context, site *store.Site, cid string, seq uint64, base string) (res Result, behind *ipfs.Record, done bool, err error) {
+func (p *Publisher) publishChanges(ctx context.Context, v publicationVersion) (res Result, behind *ipfs.Record, done bool, err error) {
+	site, cid, seq, base := v.site, v.cid, v.seq, v.base
 	if base == "" {
 		return Result{}, nil, false, nil
 	}
@@ -585,13 +599,13 @@ func (p *Publisher) publishChanges(ctx context.Context, site *store.Site, cid st
 	if !ok || herr != nil || !e.AcceptsManifest || e.CID != base || e.CID == cid {
 		return Result{}, nil, false, nil
 	}
-	upload, carry, err := p.changes(ctx, eng, hostURL, cid, e.CID, site)
+	upload, carry, err := p.changes(ctx, eng, v.listing, hostURL, cid, e.CID, site)
 	if err == nil {
 		err = eng.CheckManifest(ctx, cid, e.CID, upload, carry)
 	}
 	var files []pushFile // what the push would send, with sizes
 	if err == nil {
-		files, _, err = p.pushFiles(ctx, cid, pushSpec{Files: upload})
+		files, _, err = p.pushFiles(ctx, cid, pushSpec{listing: v.listing, Files: upload})
 	}
 	if err != nil {
 		p.log("changes since %s: %v; sending the whole site", e.CID, err)
@@ -612,7 +626,7 @@ func (p *Publisher) publishChanges(ctx context.Context, site *store.Site, cid st
 	p.log("pushing %d changed files of %s on top of %s", len(upload), cid, e.CID)
 	start := time.Now()
 	sctx, cancel := context.WithTimeout(ctx, syncPushBudget(ctx))
-	err = p.pushDir(sctx, site, site.ID, cid, seq, pushSpec{Parent: e.CID, Files: upload, Carry: carry, Record: rec})
+	err = p.pushDir(sctx, site, site.ID, cid, seq, pushSpec{listing: v.listing, Parent: e.CID, Files: upload, Carry: carry, Record: rec})
 	cancel()
 	p.log("host upload attempt took %s", time.Since(start).Round(time.Millisecond))
 	var hc *hostConflict
@@ -888,21 +902,27 @@ func (p *Publisher) latestRecord(ctx context.Context, site *store.Site) (*ipfs.R
 	// host should not delay starting the independent DHT lookup.
 	var rec *ipfs.Record
 	var err error
+	var networkTime, hostTime time.Duration
 	done := make(chan struct{})
 	go func() {
+		start := time.Now()
 		nctx, cancel := context.WithTimeout(ctx, networkTimeout)
 		defer cancel()
 		rec, err = p.Node.NetworkRecord(nctx, site.IPNS)
+		networkTime = time.Since(start)
 		close(done)
 	}()
 	var e *hostKey
 	herr := ErrHostingDisabled
 	if current, err := p.hostedSite(site); err == nil {
 		hctx, cancel := context.WithTimeout(ctx, hostTimeout)
+		start := time.Now()
 		e, herr = p.siteHostEntry(hctx, current, HostOf(current))
+		hostTime = time.Since(start)
 		cancel()
 	}
 	<-done
+	p.log("version lookups, network %s, host %s", networkTime.Round(time.Millisecond), hostTime.Round(time.Millisecond))
 	if herr == nil && (err != nil || e.Sequence >= rec.Sequence) {
 		return e.record(), nil
 	}

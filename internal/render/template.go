@@ -93,6 +93,7 @@ func dateFilter(layout string) pongo2.FilterFunction {
 
 // Meta is template.json.
 type Meta struct {
+	GenerateFeedIndexes bool                   `json:"generateFeedIndexes"`
 	Name                string                 `json:"name"`
 	GenerateNFTMetadata bool                   `json:"generateNFTMetadata"`
 	GenerateTagPages    bool                   `json:"generateTagPages"`

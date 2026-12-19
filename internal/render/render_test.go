@@ -67,7 +67,7 @@ func TestRenderFixtureProducesTemplateContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	pub := s.PublicDir(fixtureID)
-	for _, f := range []string{"index.html", "page1.html", "planet.json", "templateSettings.json", "robots.txt", "assets/style.css", "mockups.html", "logo.html"} {
+	for _, f := range []string{"index.html", "page1.html", "planet.json", FeedFile, SearchFile, "templateSettings.json", "robots.txt", "assets/style.css", "mockups.html", "logo.html"} {
 		if _, err := os.Stat(filepath.Join(pub, f)); err != nil {
 			t.Fatalf("missing %s", f)
 		}

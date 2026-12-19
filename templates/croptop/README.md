@@ -17,6 +17,13 @@ collection (a revnet plus a 721 hook) from the `$` button in the header.
   (the CID the onchain tier is keyed by), attachments, and `_videoThumbnail.png`
   / `_audioThumbnail.png` when relevant. `planet.json` lists all posts;
   timestamps are seconds since 2001-01-01 (Apple epoch).
+- From build 625, the Croptop renderer also writes `feed.json` for browsing
+  and `search.json` for full-text and image search. Both derive from the same
+  ordered public posts as `planet.json`. The browser fetches the cards first,
+  loads search documents on the first query, and reads a post’s `article.json`
+  when opened. A matching search version keeps the two indexes together.
+  Older sites can still serve the full snapshot. Followers, exports and
+  `croptop.site()` continue to use the complete `planet.json`.
 - Posts tapped on the index open in place, at their own address `./<post>/`,
   without loading a new page. See [Custom code](#custom-code) for code that
   needs to follow the open post.

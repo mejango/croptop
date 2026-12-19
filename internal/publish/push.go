@@ -106,10 +106,25 @@ var (
 	errNoCommitFile = errors.New("nothing small enough to carry the commit; send the whole site")
 )
 
+// A listing only lives for one publish attempt. A different root (e.g. a
+// retry after reconciling) always gets a fresh walk.
+type versionListing struct {
+	root  string
+	files []ipfs.VersionFile
+}
+
+func (l versionListing) read(ctx context.Context, vr versionReader, root string) ([]ipfs.VersionFile, error) {
+	if root == l.root && l.files != nil {
+		return l.files, ctx.Err()
+	}
+	return vr.Files(ctx, root)
+}
+
 // pushSpec says what a push sends. With no Dir the files come from the
 // version's own blocks, so an upload sends exactly that version even if the
 // site is rendered again while it runs.
 type pushSpec struct {
+	listing       versionListing
 	RecordOnly    bool // advance an existing bound head without uploading its files
 	Succession    []byte
 	Parent        string             // the version the host must still hold for the push to apply
@@ -155,7 +170,7 @@ func (p *Publisher) pushFiles(ctx context.Context, cid string, spec pushSpec) ([
 		if !ok {
 			return nil, nil, fmt.Errorf("this engine cannot read a version's files; push from a folder")
 		}
-		all, err := vr.Files(ctx, cid)
+		all, err := spec.listing.read(ctx, vr, cid)
 		if err != nil {
 			return nil, nil, err
 		}

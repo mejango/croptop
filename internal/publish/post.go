@@ -48,7 +48,7 @@ type postEngine interface {
 // Post adds one post to a site from nothing but its key, for machines that
 // keep no copy of the site, such as an agent's short-lived worker. It builds
 // on the version hostURL holds, renders only the new post, and pushes only
-// what changed: the post's folder, planet.json, rss.xml, and pages for new
+// what changed: the post's folder, archive, feed, search, RSS, and pages for new
 // tags. Every other file stays as the owner's machine rendered it. The host
 // refuses the push if the site changed in the meantime, so no post is lost,
 // and it announces the new version, so this machine can exit right after.
@@ -217,7 +217,7 @@ func (p *Publisher) preparePost(ctx context.Context, eng postEngine, hostURL, ip
 	if err := os.MkdirAll(changed, 0o755); err != nil {
 		return preparedPost{}, err
 	}
-	names := []string{post.ID, "planet.json", "rss.xml"}
+	names := []string{post.ID, "planet.json", render.FeedFile, render.SearchFile, "rss.xml"}
 	for t := range post.Tags {
 		if page := render.TagPage(t); page != "" && links[page] == "" {
 			names = append(names, page)

@@ -9,7 +9,6 @@
     <meta name="croptop-foreground-color" content="{{ user_settings['foregroundColor']|escape }}">
     <link rel="stylesheet" href="{{ assets_prefix }}assets/style.css?sha256={{ style_css_sha256 }}&t={{ build_timestamp }}">
     <script src="{{ assets_prefix }}assets/scripts/theme.js?t={{ build_timestamp }}"></script>
-    <link rel="preload" href="{{ assets_prefix }}planet.json" as="fetch" type="application/json" crossorigin="anonymous">
     <title>{% block title %}{{ page_title|escape }}{% endblock %}</title>
     <script>
       let userAgentRegex = /Planet\/\S*/;
@@ -447,7 +446,7 @@
       if (feed) {
         window.addEventListener("croptop:feed", event => ready(event.detail), {once:true});
       } else {
-        fetch("{{ assets_prefix }}planet.json").then(r => r.json()).then(ready)
+        croptop.feed().then(ready)
           .catch(() => console.warn("Site extensions unavailable"));
       }
     })();

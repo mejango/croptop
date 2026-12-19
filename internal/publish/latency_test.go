@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/mejango/croptop/internal/ipfs"
+	"github.com/mejango/croptop/internal/store"
 )
 
 type renewalProbe struct {
@@ -94,5 +95,46 @@ func TestPublishDuringRenewal(t *testing.T) {
 	close(release)
 	if err := <-renewed; err != nil {
 		t.Fatal(err)
+	}
+}
+
+type listingProbe struct {
+	*noPeers
+	listed  chan struct{}
+	walks   int
+	overlap bool
+}
+
+func (n *listingProbe) Files(ctx context.Context, root string) ([]ipfs.VersionFile, error) {
+	n.walks++
+	if n.walks == 1 {
+		close(n.listed)
+	}
+	return n.noPeers.Files(ctx, root)
+}
+
+func (n *listingProbe) NetworkRecord(ctx context.Context, name string) (*ipfs.Record, error) {
+	select {
+	case <-n.listed:
+		n.overlap = true
+	case <-time.After(2 * time.Second):
+	}
+	return n.noPeers.NetworkRecord(ctx, name)
+}
+
+func TestHostedUpdateWalksNewRootOnceDuringLookup(t *testing.T) {
+	r := newChangesRig(t)
+	n := &listingProbe{noPeers: r.laptop, listed: make(chan struct{})}
+	r.p.Node = n
+	r.p.Log = func(msg string) { t.Log(msg) }
+	const id = "AA44456D-904F-4EE6-8BB5-AD175C65319A"
+	if err := r.store.SavePost(fixtureID, &store.Post{ID: id, Link: "/" + id + "/", Title: "New post", Content: "Hello", Created: r.post.Created}); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	sent, manifests, res := r.push()
+	t.Logf("one post in %s, %d bytes", time.Since(start), sent)
+	if manifests != 1 || !n.overlap || n.walks != 1 || !r.heldAtAnnounce[res.CID] {
+		t.Fatalf("manifest pushes %d, concurrent %v, walks %d, held %v", manifests, n.overlap, n.walks, r.heldAtAnnounce[res.CID])
 	}
 }

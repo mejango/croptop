@@ -66,7 +66,7 @@ func TestChangesSinceTheHostsVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := &Publisher{Node: laptop}
-	up, carry, err := p.changes(ctx, laptop, srv.URL, root, parent)
+	up, carry, err := p.changes(ctx, laptop, versionListing{}, srv.URL, root, parent)
 	if err != nil || !reflect.DeepEqual(up, wantUp) || !reflect.DeepEqual(carry, wantCarry) {
 		t.Fatalf("changes: upload %v carry %v, %v", up, carry, err)
 	}
@@ -87,7 +87,7 @@ func TestChangesSinceTheHostsVersion(t *testing.T) {
 		t.Fatal("the other machine holds the parent already")
 	}
 	q := &Publisher{Node: other}
-	up, carry, err = q.changes(ctx, other, srv.URL, root, parent)
+	up, carry, err = q.changes(ctx, other, versionListing{}, srv.URL, root, parent)
 	if err != nil || !reflect.DeepEqual(up, wantUp) || !reflect.DeepEqual(carry, wantCarry) {
 		t.Fatalf("changes from the host's folders: upload %v carry %v, %v", up, carry, err)
 	}
@@ -118,7 +118,7 @@ func TestChangesWithNothingToCarryStillCarriesAList(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := &Publisher{Node: laptop}
-	up, carry, err := p.changes(ctx, laptop, srv.URL, root, parent)
+	up, carry, err := p.changes(ctx, laptop, versionListing{}, srv.URL, root, parent)
 	if err != nil || !reflect.DeepEqual(up, wantUp) {
 		t.Fatalf("changes: upload %v carry %v, %v", up, carry, err)
 	}
@@ -154,10 +154,10 @@ func TestChangesWithNothingToUploadIsAnError(t *testing.T) {
 		t.Fatal("the versions should differ")
 	}
 	p := &Publisher{Node: laptop}
-	if up, carry, err := p.changes(ctx, laptop, srv.URL, root, parent); !errors.Is(err, errNothingToUpload) {
+	if up, carry, err := p.changes(ctx, laptop, versionListing{}, srv.URL, root, parent); !errors.Is(err, errNothingToUpload) {
 		t.Fatalf("changes: upload %v carry %v, %v", up, carry, err)
 	}
-	up, carry, err := p.changes(ctx, laptop, srv.URL, root, root)
+	up, carry, err := p.changes(ctx, laptop, versionListing{}, srv.URL, root, root)
 	if err != nil || len(up) != 0 || !reflect.DeepEqual(carry, []string{"assets", "index.html", "p1"}) {
 		t.Fatalf("changes against itself: upload %v carry %v, %v", up, carry, err)
 	}
@@ -218,7 +218,7 @@ func TestChangesNeverPartiallyComparesAShardedParent(t *testing.T) {
 
 			var logs []string
 			p := &Publisher{Node: other, Log: func(s string) { logs = append(logs, s) }}
-			up, carry, err := p.changes(ctx, other, srv.URL, root, parent)
+			up, carry, err := p.changes(ctx, other, versionListing{}, srv.URL, root, parent)
 			if dir == "" {
 				if !errors.Is(err, context.DeadlineExceeded) {
 					t.Fatalf("changes with a top folder it cannot read: upload %d carry %d, %v", len(up), len(carry), err)
@@ -282,7 +282,7 @@ func TestChangesDoesNotAskForTheBlockOfAFileThatBecameAFolder(t *testing.T) {
 	defer srv.Close()
 
 	p := &Publisher{Node: laptop}
-	up, carry, err := p.changes(ctx, laptop, srv.URL, root, parent)
+	up, carry, err := p.changes(ctx, laptop, versionListing{}, srv.URL, root, parent)
 	if err != nil || !reflect.DeepEqual(up, []string{"notes.txt/index.html", "notes.txt/more.html"}) || !reflect.DeepEqual(carry, []string{"index.html"}) {
 		t.Fatalf("changes: upload %v carry %v, %v", up, carry, err)
 	}
@@ -341,7 +341,7 @@ func TestChangesOnAnEndedContextIsAnError(t *testing.T) {
 	defer srv.Close()
 
 	p := &Publisher{Node: laptop}
-	up, carry, err := p.changes(ctx, laptop, srv.URL, root, parent)
+	up, carry, err := p.changes(ctx, laptop, versionListing{}, srv.URL, root, parent)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("changes after the context ended: upload %v carry %v, %v", up, carry, err)
 	}

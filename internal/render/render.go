@@ -179,6 +179,11 @@ func (r *Renderer) Render(ctx context.Context, siteID string) error {
 	if err := writeSwiftJSON(filepath.Join(pub, "planet.json"), planetMap); err != nil {
 		return err
 	}
+	if meta.GenerateFeedIndexes {
+		if err := writeFeed(pub, planetMap, pubPosts); err != nil {
+			return fmt.Errorf("feed: %w", err)
+		}
+	}
 	if err := r.writeRSS(site, pub, base["planet"].(map[string]any), articles); err != nil {
 		return fmt.Errorf("rss: %w", err)
 	}

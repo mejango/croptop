@@ -27,10 +27,24 @@ try {
     const page = await browser.newPage({viewport:{width,height:810}})
     page.setDefaultTimeout(5000)
     page.on("pageerror",e=>console.error(e))
-    let requests = 0
+    let requests = 0, searches = 0, details = 0
+    const legacy = width === 320, stale = width === 601
     await page.route("**/*", async route=>{
       const url = new URL(route.request().url())
       if (url.hostname!=="fixture.test") return route.abort()
+      if (url.pathname==="/feed.json") {
+        if (legacy) return route.fulfill({status:404})
+        const articles = feed.articles.map(({content,imageMatches,imageTopics,imageText,...card})=>({...card,content:"Excerpt"}))
+        return route.fulfill({json:{...feed,articles,searchVersion:"v1"}})
+      }
+      if (url.pathname==="/search.json") {
+        searches++
+        return route.fulfill({json:{version:stale ? "older" : "v1",documents:Object.fromEntries(feed.articles.map(p=>[p.id,p]))}})
+      }
+      if (url.pathname.endsWith("/article.json")) {
+        details++
+        return route.fulfill({json:feed.articles.find(p=>p.id===url.pathname.split("/")[1])})
+      }
       if (url.pathname==="/planet.json") {
         requests++
         return route.fulfill({json:feed})
@@ -146,9 +160,13 @@ try {
     })
     await toggle.click()
     await toggle.press("Enter")
-    const initial=requests
+    assert.equal(requests,legacy ? 1 : 0)
+    assert.equal(searches,0)
+    assert.equal(details,0)
     await input.fill("missing")
     await page.getByText("No matching posts.").waitFor()
+    const initial=requests
+    assert.equal(initial,legacy || stale ? 1 : 0)
     const cards=page.locator("#post-frames-container .post-frame")
     const link=page.locator("#matches a")
     assert.equal(await cards.count(),0)
@@ -182,6 +200,8 @@ try {
     assert(await page.evaluate(()=>document.body.scrollWidth<=innerWidth))
     await cards.click()
     await page.waitForURL("**/post-31/")
+    await page.locator("#post-content").waitFor()
+    await page.waitForFunction(()=>document.querySelector("#post-content").innerText.includes("blue moon"))
     await page.goBack()
     assert.equal(await input.inputValue(),'"blue moon"')
     await input.fill("test")
@@ -220,6 +240,10 @@ try {
     }
     await first.click()
     await page.waitForURL("**/post-0/")
+    await page.waitForFunction(()=>document.querySelector("#post-content").innerText.includes("A browser visit alone"))
+    assert.equal(searches,legacy ? 0 : 1)
+    assert.equal(details,legacy ? 0 : 2)
+    assert.equal(requests,initial)
     await page.goBack()
     assert.equal(await input.inputValue(),askCases[0].query)
     const beforeAsk=requests

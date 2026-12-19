@@ -6,7 +6,8 @@
   "version": "1.2.2",
   "idealItemsPerPage": 10,
   "generateIndexPagination": false,
-  "buildNumber": 624,
+  "buildNumber": 625,
+  "generateFeedIndexes": true,
   "generateNFTMetadata": true,
   "generateTagPages": true,
   "settings": {

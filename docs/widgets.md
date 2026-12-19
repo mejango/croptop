@@ -130,9 +130,14 @@ export default function (el, { post }) { el.textContent = post.title; }
 </script>
 ```
 
-The inline form travels with `planet.json`, so the feed can draw it before a
-single extra file has been fetched. Browsers ignore the unknown script type on
-the post page itself. One post, one preview: the inline form wins if both exist.
+The inline form takes priority. From template 625, attach an identical
+`preview.js` alongside the inline script to let browsers load just that
+module as the card approaches the viewport. The browser checks the bytes
+against the inline script’s digest and reads the post if they differ.
+
+The preview receives a card and a site with cards. Card content is an
+excerpt of up to 200 characters. Use `await croptop.article(post)` for the
+full post or `await croptop.site()` for the complete archive when needed.
 
 Any post's preview can be embedded on its own: `https://<site>/?preview=<post id>`
 renders just that preview filling the viewport. The console uses it for the
@@ -143,8 +148,8 @@ the post (the frame handles it, and the embeddable page reports it to its
 parent as a `croptop-preview-click` message). The coin-flow example turns the
 pointer into a donor.
 
-The template mounts it for every such post on the page at once, so keep it
-light: one timer, small fetches, stop when `el.isConnected` is false. The
+Keep previews light. Use one timer, fetch small files and stop when
+`el.isConnected` is false. The
 six examples in `examples/widgets/*.preview.js` show live gas, self-balancing
 budget bars, the coin flow, a typing wallet address, the site timeline, and
 a countdown.

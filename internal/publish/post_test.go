@@ -166,6 +166,12 @@ func TestPostWithOnlyTheKey(t *testing.T) {
 		t.Fatalf("host holds %s", b)
 	}
 	v := "/ipfs/" + second.CID + "/"
+	if code, b := get(v + render.FeedFile); code != 200 || !strings.Contains(b, "Did another") || !strings.Contains(b, "Old post") {
+		t.Error("phone append did not update the feed")
+	}
+	if code, b := get(v + render.SearchFile); code != 200 || !strings.Contains(b, "and **posted** it") || !strings.Contains(b, "garden sign") {
+		t.Error("phone append lost searchable text")
+	}
 	_, planet := get(v + "planet.json")
 	for _, want := range []string{"Did another", "Did a thing", "Old post", "sunflower", "garden sign", "imageMatches"} {
 		if !strings.Contains(planet, want) {
@@ -183,7 +189,7 @@ func TestPostWithOnlyTheKey(t *testing.T) {
 	}
 	_, baseIndex := get("/ipfs/" + base + "/index.html")
 	if _, b := get(v + "index.html"); b != baseIndex {
-		t.Error("index.html changed; only the new post, planet.json, rss.xml, and tag pages may")
+		t.Error("index.html changed; only the new post, derived indexes, archive, RSS and tag pages may")
 	}
 	id := first.URL[strings.LastIndex(strings.TrimSuffix(first.URL, "/"), "/")+1 : len(first.URL)-1]
 	_, page := get(v + id + "/")
