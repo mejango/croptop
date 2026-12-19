@@ -1,8 +1,30 @@
+import SwiftUI
 import XCTest
 @testable import Croptop
 
 final class ExtensionSettingsTests: XCTestCase {
     private let example = #"{"id":"news","name":"News","version":"1","slot":"above-feed","height":80,"html":"<p></p>","origins":["https://example.org"],"fields":[{"key":"headline","label":"Title","value":"Hi"}]}"#
+
+    func testRetainedControlsFollowMovedRowsAndIgnoreRemoval() throws {
+        let first = try SiteExtension.importing(Data(example.utf8), into: [])
+        let other = try SiteExtension.importing(Data(example.replacingOccurrences(of: "news", with: "other").utf8), into: [])
+        var packages = [first, other]
+        let rows = Binding(get: { packages }, set: { packages = $0 })
+        let row = rows.extensionRow(first, by: \.id)
+        let text = row.fields.extensionRow(first.fields[0], by: \.key).value
+        packages.swapAt(0, 1)
+        text.wrappedValue = "Moved"
+        XCTAssertEqual(packages[1].fields[0].value, "Moved")
+        packages.removeLast()
+        XCTAssertEqual(text.wrappedValue, "Hi")
+        text.wrappedValue = "Late commit"
+        row.wrappedValue.signInEnabled = true
+        XCTAssertEqual(packages, [other])
+        packages.removeAll()
+        XCTAssertEqual(row.wrappedValue.id, first.id)
+        text.wrappedValue = "Closed"
+        XCTAssertTrue(packages.isEmpty)
+    }
 
     func testExportCurrentSettingsAndImport() throws {
         var item = try SiteExtension.importing(Data(example.utf8), into: [])

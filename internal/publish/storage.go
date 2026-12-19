@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/mejango/croptop/internal/gateway"
+	"github.com/mejango/croptop/internal/ipfs"
 	"github.com/mejango/croptop/internal/store"
 )
 
@@ -89,4 +91,43 @@ func restoreStorageChoice(site, local *store.Site) error {
 		}
 	}
 	return nil
+}
+
+// Only Adopt of a new site may consult the default public source without a
+// local hosting choice. For known sites use the current owner's endpoint.
+func (p *Publisher) delegatedHead(ctx context.Context, name string, site *store.Site, cause error) (*ipfs.Record, error) {
+	resolver, ok := p.Node.(interface {
+		DelegatedRecord(context.Context, string, string) (*ipfs.Record, error)
+	})
+	if !ok {
+		return nil, cause
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	origin := DefaultHost
+	if site != nil {
+		current, err := p.hostedSite(site)
+		if err != nil || current.IPNS != name {
+			return nil, cause
+		}
+		site = current
+		origin = HostOf(site)
+	}
+	rec, err := resolver.DelegatedRecord(ctx, origin, name)
+	if err != nil {
+		return nil, fmt.Errorf("%w (delegated lookup: %w)", cause, err)
+	}
+	if site != nil {
+		if err := p.checkHost(site, origin); err != nil {
+			return nil, err
+		}
+		if rec.Sequence < site.IPNSSequence || (rec.Sequence == site.IPNSSequence && site.LastPublishedCID != nil && rec.Value != "/ipfs/"+*site.LastPublishedCID) {
+			return nil, errors.New("stale or conflicting delegated IPNS record")
+		}
+		if err := p.verifyMerge(ctx, site, rec, origin, strings.TrimPrefix(rec.Value, "/ipfs/")); err != nil {
+			return nil, err
+		}
+	}
+	return rec, nil
 }

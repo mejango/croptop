@@ -265,3 +265,32 @@ func TestFollowerIPNSTransition(t *testing.T) {
 		t.Fatal("accepted downgrade after restart", rec, err)
 	}
 }
+
+func TestDelegatedRejectsMismatchedRecords(t *testing.T) {
+	f, _ := fixturePQ(t, vectorPath)
+	e := NewEmbedded(t.TempDir())
+	e.Offline = true
+	other, err := e.Keystore().Generate("other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Content-Type", recordMediaType)
+		w.Write(f.Record)
+	}))
+	defer srv.Close()
+	if _, err := e.DelegatedRecord(t.Context(), srv.URL, other); err == nil {
+		t.Fatal("accepted wrong signer")
+	}
+	if _, err := e.DelegatedRecord(t.Context(), srv.URL, f.Name+"/extra"); err == nil {
+		t.Fatal("accepted path")
+	}
+	if _, err := e.DelegatedRecord(t.Context(), "https://routing.invalid", f.Name); !errors.Is(err, ErrNoRecord) {
+		t.Fatal("offline lookup", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := e.DelegatedRecord(ctx, srv.URL, f.Name); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+}

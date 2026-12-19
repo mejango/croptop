@@ -60,12 +60,7 @@ func (e *Embedded) ipnsCandidates(ctx context.Context, name string, pin []byte, 
 		return nil, err
 	}
 	for _, origin := range origins {
-		u, err := url.Parse(origin)
-		if err != nil || u.Hostname() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
-			return nil, errPQRecord
-		}
-		local := net.ParseIP(u.Hostname()).IsLoopback()
-		if (e.Offline && !local) || (u.Scheme != "https" && !(local && u.Scheme == "http")) {
+		if !routingOriginAllowed(origin, e.Offline) {
 			return nil, errPQRecord
 		}
 	}
@@ -85,6 +80,18 @@ func (e *Embedded) ipnsCandidates(ctx context.Context, name string, pin []byte, 
 	})
 	wg.Wait()
 	return append(candidates, results...), nil
+}
+
+func routingOriginAllowed(origin string, offline bool) bool {
+	u, err := url.Parse(origin)
+	if err != nil || u.Hostname() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return false
+	}
+	local := net.ParseIP(u.Hostname()).IsLoopback()
+	if (offline && !local) || (u.Scheme != "https" && !(local && u.Scheme == "http")) {
+		return false
+	}
+	return true
 }
 
 func readPQRecord(ctx context.Context, origin, name string) []byte {
@@ -231,4 +238,43 @@ func (e *Embedded) HasFollowerCheckpoint(ctx context.Context, name string) (bool
 		return false, ErrPQCheckpoint
 	}
 	return e.ds.Has(ctx, checkpointKey(n.String()))
+}
+
+// DelegatedRecord resolves a publisher's fallback via a configured routing
+// service. Keep the signed bytes available for the owner's binding checks.
+func (e *Embedded) DelegatedRecord(ctx context.Context, origin, name string) (*Record, error) {
+	return delegatedRecord(ctx, origin, name, e.Offline || e.Private)
+}
+
+func (n *Node) DelegatedRecord(ctx context.Context, origin, name string) (*Record, error) {
+	return delegatedRecord(ctx, origin, name, false)
+}
+
+func delegatedRecord(ctx context.Context, origin, name string, offline bool) (*Record, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	key, err := ipns.NameFromString(name)
+	if err != nil || key.String() != name || !routingOriginAllowed(origin, offline) {
+		return nil, ErrNoRecord
+	}
+	raw := readPQRecord(ctx, origin, name)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(raw) == 0 {
+		return nil, ErrNoRecord
+	}
+	if err := ValidateRecord(name, raw); err != nil {
+		return nil, err
+	}
+	rec, err := parseNetworkRecord(raw)
+	if err != nil {
+		return nil, err
+	}
+	root, ok := strings.CutPrefix(rec.Value, "/ipfs/")
+	if !ok || root == "" || strings.Contains(root, "/") {
+		return nil, ErrNoRecord
+	}
+	return rec, nil
 }

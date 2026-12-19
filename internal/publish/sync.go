@@ -27,7 +27,15 @@ func (p *Publisher) Sync(ctx context.Context, siteID string) (SyncResult, error)
 	}
 	rec, err := p.latestRecord(ctx, site)
 	if err != nil {
-		return SyncResult{}, fmt.Errorf("network record: %w", err)
+		rec, err = p.delegatedHead(ctx, site.IPNS, site, err)
+		if err != nil {
+			return SyncResult{}, fmt.Errorf("network record: %w", err)
+		}
+		if site.LastPublishedCID != nil && rec.Value == "/ipfs/"+*site.LastPublishedCID && rec.Sequence > site.IPNSSequence {
+			if err := p.saveSite(site.ID, func(s *store.Site) { s.IPNSSequence = max(s.IPNSSequence, rec.Sequence) }); err != nil {
+				return SyncResult{}, err
+			}
+		}
 	}
 	var added, updated int
 	if site.LastPublishedCID == nil || "/ipfs/"+*site.LastPublishedCID != rec.Value {

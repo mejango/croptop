@@ -808,3 +808,73 @@ func TestImportPlanetStorageConsentBelongsToTheLocalOwner(t *testing.T) {
 		})
 	}
 }
+
+type delegatedOnlyNode struct {
+	*storageAdoptNode
+	origin string
+}
+
+func (n *delegatedOnlyNode) Resolve(context.Context, string) (string, error) {
+	return "", ipfs.ErrNoRecord
+}
+func (n *delegatedOnlyNode) NetworkRecord(context.Context, string) (*ipfs.Record, error) {
+	return nil, ipfs.ErrNoRecord
+}
+func (n *delegatedOnlyNode) DelegatedRecord(ctx context.Context, origin, name string) (*ipfs.Record, error) {
+	if origin != DefaultHost && origin != n.origin {
+		return nil, errors.New("unexpected origin")
+	}
+	return n.Embedded.DelegatedRecord(ctx, n.origin, name)
+}
+
+func TestDelegatedOnlyAdoptAndSync(t *testing.T) {
+	r := newChangesRig(t)
+	remote, err := r.store.Site(fixtureID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := *remote.LastPublishedCID
+	raw, err := r.laptop.SignRecord(fixtureID, root, 21)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var requests atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path != "/routing/v1/ipns/"+r.ipns {
+			http.NotFound(w, req)
+			return
+		}
+		requests.Add(1)
+		w.Header().Set("Content-Type", "application/vnd.ipfs.ipns-record")
+		w.Write(raw)
+	}))
+	defer srv.Close()
+	pem, err := r.laptop.Keystore().ExportPEM(fixtureID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := &delegatedOnlyNode{&storageAdoptNode{noPeers: &noPeers{Embedded: offlineNode(t)}, name: r.ipns, cid: root, published: r.store.PublicDir(fixtureID)}, srv.URL}
+	st := &store.Store{Root: t.TempDir()}
+	p := &Publisher{Node: n, Store: st}
+	id, err := p.Adopt(t.Context(), r.ipns, pem, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	site, err := st.Site(id)
+	if err != nil || site.IPNSSequence != 21 || deref(site.LastPublishedCID) != root || site.HostingEnabled() {
+		t.Fatalf("adopted head: %v", err)
+	}
+	if _, err = p.Sync(t.Context(), id); err == nil || requests.Load() != 1 {
+		t.Fatal("P2P sync used the host")
+	}
+	SetHost(remote, srv.URL)
+	if err = r.store.SaveSite(remote); err != nil {
+		t.Fatal(err)
+	}
+	n.noPeers = r.laptop
+	r.p.Node = n
+	res, err := r.p.Sync(t.Context(), fixtureID)
+	if err != nil || res.Result.Sequence != 22 || requests.Load() != 2 {
+		t.Fatalf("delegated sync sequence %d, requests %d, error %v", res.Result.Sequence, requests.Load(), err)
+	}
+}

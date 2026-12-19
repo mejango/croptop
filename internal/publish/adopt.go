@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/mejango/croptop/internal/ipfs"
 	"github.com/mejango/croptop/internal/render"
 	"github.com/mejango/croptop/internal/store"
 )
@@ -34,9 +35,25 @@ func (p *Publisher) Adopt(ctx context.Context, nameOrENS string, pemBytes []byte
 		}
 	}
 	p.log("resolving IPNS %s", name)
+	var delegated *ipfs.Record
+	var policy *store.Site
 	path, err := p.Node.Resolve(ctx, "/ipns/"+name)
 	if err != nil {
-		return "", fmt.Errorf("resolve /ipns/%s: %w", name, err)
+		sites, readErr := p.Store.Sites()
+		if readErr != nil {
+			return "", readErr
+		}
+		for _, s := range sites {
+			if s.IPNS == name {
+				policy = s
+				break
+			}
+		}
+		delegated, err = p.delegatedHead(ctx, name, policy, err)
+		if err != nil {
+			return "", fmt.Errorf("resolve /ipns/%s: %w", name, err)
+		}
+		path = delegated.Value
 	}
 	cid := strings.TrimPrefix(path, "/ipfs/")
 	tmp, err := os.MkdirTemp(p.Store.Root, "adopt-*")
@@ -45,7 +62,7 @@ func (p *Publisher) Adopt(ctx context.Context, nameOrENS string, pemBytes []byte
 	}
 	defer os.RemoveAll(tmp)
 	p.log("fetching %s", cid)
-	if err := p.fetchSite(ctx, name, cid, filepath.Join(tmp, "site")); err != nil {
+	if err := p.fetchSite(ctx, name, cid, filepath.Join(tmp, "site"), policy); err != nil {
 		return "", err
 	}
 	pubDir := filepath.Join(tmp, "site")
@@ -129,7 +146,9 @@ func (p *Publisher) Adopt(ctx context.Context, nameOrENS string, pemBytes []byte
 	site.LastPublishedCID = &cid
 	rememberVersion(site, cid)
 	rememberBinding(site, binding)
-	if rec, err := p.Node.NetworkRecord(ctx, name); err == nil {
+	if delegated != nil {
+		site.IPNSSequence = delegated.Sequence
+	} else if rec, err := p.Node.NetworkRecord(ctx, name); err == nil {
 		site.IPNSSequence = rec.Sequence
 	}
 	return head.ID, p.Store.SaveSite(site)

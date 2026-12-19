@@ -78,6 +78,20 @@ extension Site {
     }
 }
 
+// SwiftUI can read or commit a focused control after its row disappeared.
+// Resolve by identity on every access and ignore writes to a removed row.
+extension Binding {
+    func extensionRow<Row, Key: Equatable>(_ row: Row, by key: KeyPath<Row, Key>) -> Binding<Row> where Value == [Row] {
+        Binding<Row>(
+            get: { wrappedValue.first { $0[keyPath: key] == row[keyPath: key] } ?? row },
+            set: { updated in
+                guard let index = wrappedValue.firstIndex(where: { $0[keyPath: key] == row[keyPath: key] }) else { return }
+                wrappedValue[index] = updated
+            }
+        )
+    }
+}
+
 struct ExtensionSettings: View {
     @Binding var packages: [SiteExtension]
     @State private var error: String?
@@ -87,7 +101,8 @@ struct ExtensionSettings: View {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Install only extensions you trust. Their code and settings are public when you publish. Never enter secrets.")
                     .font(Theme.formHelp).foregroundColor(Theme.muted)
-                ForEach($packages) { $item in
+                ForEach(packages) { item in
+                    let binding = $packages.extensionRow(item, by: \.id)
                     Divider()
                     HStack {
                         Text(item.name + " " + item.version).font(Theme.formLabel)
@@ -99,22 +114,22 @@ struct ExtensionSettings: View {
                         .font(Theme.formHelp).textSelection(.enabled)
                     if let provider = item.signInOrigin {
                         Toggle("Allow sign-in on this site via " + provider + (item.signInPath ?? "/croptop/sign-in"), isOn: Binding(
-                            get: { item.signInEnabled == true },
-                            set: { item.signInEnabled = $0 ? true : nil }
+                            get: { binding.wrappedValue.signInEnabled == true },
+                            set: { binding.wrappedValue.signInEnabled = $0 ? true : nil }
                         ))
                         Text("Visitors choose whether to open the provider in a new tab. Publish to apply changes.")
                             .font(Theme.formHelp).foregroundColor(Theme.muted)
                         if item.signInEnabled == true {
                             Toggle("Allow the provider dialog for identity and approvals", isOn: Binding(
-                                get: { item.identityEnabled == true },
-                                set: { item.identityEnabled = $0 ? true : nil }
+                                get: { binding.wrappedValue.identityEnabled == true },
+                                set: { binding.wrappedValue.identityEnabled = $0 ? true : nil }
                             ))
                             Text("Croptop remembers the public account across posts until reload. Visitors review each action with the provider.")
                                 .font(Theme.formHelp).foregroundColor(Theme.muted)
                             if item.identityEnabled == true {
                                 Toggle("Share the public account", isOn: Binding(
-                                    get: { item.shareIdentity == true },
-                                    set: { item.shareIdentity = $0 ? true : nil }
+                                    get: { binding.wrappedValue.shareIdentity == true },
+                                    set: { binding.wrappedValue.shareIdentity = $0 ? true : nil }
                                 ))
                                 Text("Only the public account is shared with other extensions on this site that have sharing enabled and use the same provider URL and message types.")
                                     .font(Theme.formHelp).foregroundColor(Theme.muted)
@@ -125,9 +140,9 @@ struct ExtensionSettings: View {
                         Text(storage == "local" ? "Saves data in visitors’ browsers across visits. Site scripts can read it." : "Remembers data until the page reloads.")
                             .font(Theme.formHelp)
                     }
-                    ForEach($item.fields, id: \.key) { $field in
+                    ForEach(item.fields, id: \.key) { field in
                         Labeled(title: field.label) {
-                            TextField(field.label, text: $field.value, axis: .vertical).field(compact: true)
+                            TextField(field.label, text: binding.fields.extensionRow(field, by: \.key).value, axis: .vertical).field(compact: true)
                         }
                     }
                     HStack {
