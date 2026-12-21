@@ -66,6 +66,7 @@ struct SiteSettingsView: View {
     @State private var storage = SiteStorage.p2p
     @State private var storageChoiceChanged = false
     @State private var freeName = ""
+    @State private var showTemplate = false
     @State private var extensions: [SiteExtension] = []
     @State private var headCode = ""
     @State private var bodyCode = ""
@@ -166,6 +167,9 @@ struct SiteSettingsView: View {
                 do { try await Task.sleep(nanoseconds: 5_000_000_000) } catch { break }
                 await refreshShopSettings()
             }
+        }
+        .sheet(isPresented: $showTemplate) {
+            TemplateEditor(siteID: siteID, siteName: original?.name ?? "")
         }
         .alert("Remove this site from this computer?", isPresented: $confirmDelete) {
             Button("Remove site", role: .destructive) { Task { await removeSite() } }
@@ -597,6 +601,10 @@ struct SiteSettingsView: View {
                     Labeled(title: "End of page", help: "Runs once per page load. Posts open without a new page load, so for anything per post, listen for the croptop:navigate event and fill event.detail.container.") { codeEditor($bodyCode) }
                 }.padding(.top, 12)
             }.font(Theme.formText)
+            HStack {
+                Button("Template") { showTemplate = true }
+                Link("Preview", destination: API.shared.siteFile(siteID, ""))
+            }.buttonStyle(BorderedButton()).disabled(siteOperationInProgress)
             DisclosureGroup("Analytics") {
                 VStack(alignment: .leading, spacing: 12) {
                     Labeled(title: "Site domain", help: "The domain you added in Plausible, such as jango.eth.sucks. Leave blank to turn analytics off.") {

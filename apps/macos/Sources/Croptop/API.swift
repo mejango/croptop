@@ -217,7 +217,7 @@ final class API {
         _ = done.wait(timeout: .now() + 3)
     }
 
-    private func send(_ method: String, _ path: String, json: Any? = nil, form: Multipart? = nil, timeout: TimeInterval = 30) async throws -> Data {
+    private func send(_ method: String, _ path: String, json: Any? = nil, form: Multipart? = nil, text: String? = nil, timeout: TimeInterval = 30) async throws -> Data {
         var r = URLRequest(url: url(path))
         r.setValue("1", forHTTPHeaderField: "X-Croptop-Console")
         r.httpMethod = method
@@ -225,6 +225,10 @@ final class API {
         if let json = json {
             r.httpBody = try JSONSerialization.data(withJSONObject: json)
             r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        if let text {
+            r.httpBody = Data(text.utf8)
+            r.setValue("text/plain; charset=utf-8", forHTTPHeaderField: "Content-Type")
         }
         if let form = form {
             form.close()
@@ -462,4 +466,50 @@ struct CollaborationState: Codable {
     var contributors: [Contributor]
     var errors: [String: String]
     var updated: Double?
+}
+
+extension API {
+    private func templateRoute(_ id: String) -> String { "/v0/croptop/sites/\(id)/template" }
+
+    func installedTemplates() async throws -> [InstalledTemplate] { try await get("/v0/croptop/templates") }
+
+    func siteTemplate(_ id: String) async throws -> SiteTemplate { try await get(templateRoute(id)) }
+
+    func installTemplate(_ address: String) async throws -> InstalledTemplate {
+        let data = try await send("POST", "/v0/croptop/templates", json: ["name": address], timeout: 610)
+        return try decoder.decode(InstalledTemplate.self, from: data)
+    }
+
+    func selectTemplate(_ id: String, cid: String) async throws {
+        _ = try await send("PUT", templateRoute(id), json: ["cid": cid], timeout: 300)
+    }
+
+    func setTemplateFork(_ id: String, enabled: Bool) async throws {
+        _ = try await send("POST", templateRoute(id) + (enabled ? "/fork" : "/reset"), timeout: 300)
+    }
+
+    static func templateQuery(_ file: String) -> String {
+        "?path=" + (file.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "")
+    }
+
+    func templateFile(_ id: String, file: String) async throws -> String {
+        let data = try await send("GET", templateRoute(id) + "/file" + Self.templateQuery(file))
+        guard let text = String(data: data, encoding: .utf8) else {
+            throw APIError(message: "This file isn’t UTF-8 text.")
+        }
+        return text
+    }
+
+    func saveTemplateFile(_ id: String, file: String, text: String) async throws {
+        guard text.utf8.count <= 8 << 20 else { throw APIError(message: "Template files must be 8 MB or smaller.") }
+        _ = try await send("PUT", templateRoute(id) + "/file" + Self.templateQuery(file), text: text, timeout: 300)
+    }
+
+    func templateUpdates(_ id: String) async throws -> TemplateUpdates {
+        try decoder.decode(TemplateUpdates.self, from: try await send("GET", templateRoute(id) + "/upstream", timeout: 310))
+    }
+
+    func takeTemplateUpdate(_ id: String, file: String) async throws {
+        _ = try await send("POST", templateRoute(id) + "/upstream/take" + Self.templateQuery(file), timeout: 310)
+    }
 }
