@@ -13,15 +13,29 @@ import (
 	"github.com/mejango/croptop/internal/ipfs"
 	"github.com/mejango/croptop/internal/render"
 	"github.com/mejango/croptop/internal/store"
+	"github.com/mejango/croptop/internal/tpl"
 )
 
-// Adopt takes over a published site on this machine from just its IPNS name
-// (or ENS domain) and private key: the published tree is fetched from IPFS
-// and the source files rebuilt from it.
-// Adopt fetches a published site and makes this machine its publisher. With
-// force it re-adopts a site that is already here, rebuilding its posts from
-// the network again; the key must be the same one.
+// TemplateChange requires a decision about this specific published version.
+type TemplateChange struct {
+	CID   string
+	Local bool
+}
+
+func (e *TemplateChange) Error() string {
+	if e.Local {
+		return "Croptop could not verify that your local template matches the published site. Restore the original or confirm that you want to keep the local template."
+	}
+	return "Croptop could not verify an exact template match. Publishing with the built-in template may remove custom features. Install the original template and retry, or accept this change."
+}
+
 func (p *Publisher) Adopt(ctx context.Context, nameOrENS string, pemBytes []byte, force bool) (string, error) {
+	return p.AdoptWithTemplateApproval(ctx, nameOrENS, pemBytes, force, "")
+}
+
+// AdoptWithTemplateApproval never treats force (rebuilding an existing
+// site) as permission to replace the template of a published version.
+func (p *Publisher) AdoptWithTemplateApproval(ctx context.Context, nameOrENS string, pemBytes []byte, force bool, approvedCID string) (string, error) {
 	name := strings.TrimPrefix(strings.TrimSpace(nameOrENS), "/ipns/")
 	if strings.HasSuffix(strings.TrimRight(strings.ToLower(name), "."), ".eth") {
 		p.log("resolving %s", name)
@@ -66,10 +80,7 @@ func (p *Publisher) Adopt(ctx context.Context, nameOrENS string, pemBytes []byte
 		return "", err
 	}
 	pubDir := filepath.Join(tmp, "site")
-	var head struct {
-		ID   string `json:"id"`
-		IPNS string `json:"ipns"`
-	}
+	var head store.Site
 	b, err := os.ReadFile(filepath.Join(pubDir, "planet.json"))
 	if err != nil {
 		return "", fmt.Errorf("%s is not a Planet/Croptop site (no planet.json)", name)
@@ -93,6 +104,21 @@ func (p *Publisher) Adopt(ctx context.Context, nameOrENS string, pemBytes []byte
 	local, err := p.Store.Site(head.ID)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return "", err
+	}
+	var descriptor render.MobileDescriptor
+	if json.Unmarshal(head.Raw[render.MobileDescriptorKey], &descriptor) != nil {
+		descriptor = render.MobileDescriptor{}
+	}
+	if p.Render == nil {
+		return "", errors.New("adoption requires a template renderer")
+	}
+	resolver := tpl.Resolver{Store: p.Store, DataDir: p.Store.Root, Default: p.Render.Templates}
+	choice, matches, err := resolver.AdoptionChoice(local, descriptor)
+	if err != nil {
+		return "", err
+	}
+	if !matches && (approvedCID == "" || approvedCID != cid) {
+		return "", &TemplateChange{CID: cid, Local: choice.Forked || choice.CID != ""}
 	}
 	imported := !ks.Has(head.ID)
 	if imported {
@@ -128,6 +154,8 @@ func (p *Publisher) Adopt(ctx context.Context, nameOrENS string, pemBytes []byte
 		return "", err
 	}
 	if err := rebuildSource(p.Store, head.ID, p.Store.PublicDir(head.ID), func(site *store.Site, _ []render.PublicPost) error {
+		// Remote metadata cannot select a private template path.
+		tpl.SetChoice(site, choice)
 		if err := restoreStorageChoice(site, local); err != nil {
 			return err
 		}

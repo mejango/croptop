@@ -43,7 +43,7 @@ func (s *Server) routesTemplate(mux *http.ServeMux) {
 			return
 		}
 		_, source, err := s.Tpl.For(site)
-		if err != nil {
+		if err != nil && !errors.Is(err, tpl.ErrMissingFork) {
 			writeErr(w, 500, err)
 			return
 		}

@@ -44,7 +44,11 @@
     const r = await fetch(url, opts);
     const text = await r.text();
     let data; try { data = JSON.parse(text); } catch { data = { _raw: text }; }
-    if (!r.ok) throw new Error(data.error || text || r.statusText);
+    if (!r.ok) {
+      const error = new Error(data.error || text || r.statusText);
+      if (r.status === 409) error.templateChangeCID = data.templateChangeCID;
+      throw error;
+    }
     return data;
   };
 
@@ -342,7 +346,7 @@
       h("label", {}, "Name", h("input", { type: "text", name: "name", required: "", autofocus: "" })),
       h("label", {}, "About", h("input", { type: "text", name: "about" }), h("span", { class: "help" }, "Shown under the site name. Markdown works.")),
       h("label", {}, "Avatar", h("input", { type: "file", name: "avatar", accept: "image/*" })),
-      h("div", { class: "row" }, h("button", { class: "btn hot", type: "submit" }, "Create site")));
+      h("div", { class: "row" }, h("button", { class: "btn hot", type: "submit" }, "Create site"), h("a", { class: "btn", href: "#/adopt" }, "Adopt an existing site")));
     m.replaceChildren(h("div", { class: "head" }, h("div", {}, h("h1", {}, "New site"), h("p", {}, "Croptop creates two signing keys on this machine. Back up both in site settings before you switch computers."))), form);
   };
 
@@ -354,14 +358,22 @@
       const btn = $("button[type=submit]", form); btn.disabled = true;
       log.hidden = false; log.textContent = "Fetching the site from IPFS. This can take a minute.";
       try {
-        const r = await api("POST", "/v0/croptop/adopt", { name: $("[name=name]", form).value.trim(), pem: $("[name=pem]", form).value });
+        const request = { name: $("[name=name]", form).value.trim(), pem: $("[name=pem]", form).value };
+        let r;
+        try {
+          r = await api("POST", "/v0/croptop/adopt", request);
+        } catch (err) {
+          if (!err.templateChangeCID || !form.isConnected ||
+              !confirm(err.message + "\n\nAdopt with the built-in template?")) throw err;
+          r = await api("POST", "/v0/croptop/adopt", { ...request, acceptTemplateChange: err.templateChangeCID });
+        }
         await loadSites(); location.hash = "#/site/" + r.id; toast("Site adopted");
       } catch (err) { log.textContent = err.message; btn.disabled = false; }
     }},
       h("label", {}, "IPNS name or ENS domain", h("input", { type: "text", name: "name", required: "", placeholder: "k51… or yoursite.eth" })),
       h("label", {}, "Site key (PEM)", h("textarea", { name: "pem", class: "pem", required: "", placeholder: "-----BEGIN PRIVATE KEY-----" }), h("span", { class: "help" }, "From the other machine: site settings, then Export key.")),
       h("div", { class: "row" }, h("button", { class: "btn hot", type: "submit" }, "Adopt site")), log);
-    m.replaceChildren(h("div", { class: "head" }, h("div", {}, h("h1", {}, "Adopt a site"), h("p", {}, "Everything a site needs is on IPFS except its key. Paste the key and this machine takes over publishing; the previous one will notice and stop."))), form);
+    m.replaceChildren(h("div", { class: "head" }, h("div", {}, h("h1", {}, "Adopt a site"), h("p", {}, "Adopt restores published content. Keep a separate copy of any custom template. Restore it and check Preview before publishing, or features like sign-in and comments may disappear."))), form);
   };
 
   views.follow = async (address = "") => {
@@ -1284,7 +1296,7 @@
     }}, "Save");
     editor.addEventListener("keydown", (e) => { if ((e.metaKey || e.ctrlKey) && e.key === "s") { e.preventDefault(); save.click(); } });
 
-    const sourceText = info.source === "fork" ? "Forked copy, edits are yours" : info.source === "default" ? "Built-in Croptop template" : "Installed template " + info.choice.cid.slice(0, 16) + "…";
+    const sourceText = info.source === "missing-fork" ? "Your fork is missing. Restore the template folder or reset the fork to resume publishing" : info.source === "fork" ? "Forked copy, edits are yours" : info.source === "default" ? "Built-in Croptop template" : "Installed template " + info.choice.cid.slice(0, 16) + "…";
     const actions = h("div", { class: "actions" });
     const updates = h("div", { class: "updates", hidden: "" });
     if (!forked) {

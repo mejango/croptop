@@ -182,6 +182,7 @@ struct GatewayChoice: Codable, Identifiable {
 struct APIError: LocalizedError {
     var message: String
     var status: Int?
+    var templateChangeCID: String? = nil
     var errorDescription: String? { message }
 }
 
@@ -233,8 +234,10 @@ final class API {
         let (data, resp) = try await session.data(for: r)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         if code >= 300 {
-            let msg = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String
-            throw APIError(message: msg ?? String(data: data, encoding: .utf8) ?? "HTTP \(code)", status: code)
+            let details = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            let msg = details?["error"] as? String
+            throw APIError(message: msg ?? String(data: data, encoding: .utf8) ?? "HTTP \(code)", status: code,
+                           templateChangeCID: code == 409 ? details?["templateChangeCID"] as? String : nil)
         }
         return data
     }
@@ -291,6 +294,25 @@ final class API {
     func siteURL(_ id: String) async throws -> String {
         let d: [String: String] = try await get("/v0/croptop/sites/\(id)/url")
         return d["url"] ?? ""
+    }
+
+    func adoptSite(address: String, keyFile: URL, acceptTemplateChange: String?) async throws -> String {
+        guard isLocal else { throw APIError(message: "Adopt requires a local console.", status: 0) }
+        struct Adopted: Decodable { let id: String }
+        var body = try Self.adoptionBody(address: address, keyFile: keyFile)
+        body["acceptTemplateChange"] = acceptTemplateChange
+        let data = try await send("POST", "/v0/croptop/adopt", json: body, timeout: 930)
+        return try decoder.decode(Adopted.self, from: data).id
+    }
+
+    static func adoptionBody(address: String, keyFile: URL) throws -> [String: String] {
+        let values = try keyFile.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+        guard values.isRegularFile == true, let size = values.fileSize, size <= 1024 * 1024,
+              let pem = try? String(contentsOf: keyFile, encoding: .utf8),
+              pem.contains("-----BEGIN PRIVATE KEY-----") else {
+            throw APIError(message: "Choose a PEM site key. For encrypted backups, use croptop adopt in Terminal.", status: 0)
+        }
+        return ["name": address.trimmingCharacters(in: .whitespacesAndNewlines), "pem": pem]
     }
 
     func createSite(name: String, about: String, avatar: URL? = nil, sources: String? = nil) async throws -> Site {

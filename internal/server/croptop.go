@@ -282,7 +282,7 @@ func (s *Server) routesCroptop(mux *http.ServeMux) {
 		writeJSON(w, 200, map[string]string{"ipns": site.IPNS})
 	})
 	handleConsole(mux, "POST /v0/croptop/adopt", func(w http.ResponseWriter, r *http.Request) {
-		var in struct{ Name, PEM string }
+		var in struct{ Name, PEM, AcceptTemplateChange string }
 		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 			writeErr(w, 400, err)
 			return
@@ -291,7 +291,12 @@ func (s *Server) routesCroptop(mux *http.ServeMux) {
 		defer s.mu.Unlock()
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 		defer cancel()
-		id, err := s.Pub.Adopt(ctx, in.Name, []byte(in.PEM), false)
+		id, err := s.Pub.AdoptWithTemplateApproval(ctx, in.Name, []byte(in.PEM), false, in.AcceptTemplateChange)
+		var change *publish.TemplateChange
+		if errors.As(err, &change) {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": change.Error(), "templateChangeCID": change.CID})
+			return
+		}
 		if err != nil {
 			writeErr(w, 400, err)
 			return

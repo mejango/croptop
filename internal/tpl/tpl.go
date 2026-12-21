@@ -75,6 +75,8 @@ func (r *Resolver) ForkDir(siteID string) string {
 }
 func (r *Resolver) InstalledDir(cid string) string { return filepath.Join(r.DataDir, "templates", cid) }
 
+var ErrMissingFork = errors.New("the local template fork is missing. Restore the site's template folder or explicitly reset the fork before publishing")
+
 // For returns the template that renders site and where it came from:
 // "fork", "installed:<cid>", or "default".
 func (r *Resolver) For(site *store.Site) (fs.FS, string, error) {
@@ -83,7 +85,10 @@ func (r *Resolver) For(site *store.Site) (fs.FS, string, error) {
 		dir := r.ForkDir(site.ID)
 		if _, err := os.Stat(filepath.Join(dir, "template.json")); err == nil {
 			return os.DirFS(dir), "fork", nil
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return nil, "", err
 		}
+		return nil, "missing-fork", ErrMissingFork
 	}
 	if c.CID != "" {
 		dir := r.InstalledDir(c.CID)
@@ -137,6 +142,44 @@ func (r *Resolver) Installed() ([]Info, error) {
 		}
 	}
 	return out, nil
+}
+
+// AdoptionChoice uses only sources already trusted on this computer. Keep
+// an owner's explicit choice on rebuild, even when it has unpublished edits.
+func (r *Resolver) AdoptionChoice(local *store.Site, published render.MobileDescriptor) (Choice, bool, error) {
+	known := published.Version == 1 && published.TemplateDigest != ""
+	matches := func(source fs.FS) bool {
+		if !known {
+			return false
+		}
+		digest, err := render.MobileTemplateDigest(source)
+		return err == nil && digest == published.TemplateDigest
+	}
+	if local != nil {
+		choice := ChoiceOf(local)
+		if choice.Forked || choice.CID != "" {
+			source, err := r.TemplateFor(local)
+			if err != nil {
+				return Choice{}, false, err
+			}
+			return choice, matches(source), nil
+		}
+	}
+	if matches(r.Default) {
+		return Choice{}, true, nil
+	}
+	if known {
+		installed, err := r.Installed()
+		if err != nil {
+			return Choice{}, false, err
+		}
+		for _, t := range installed {
+			if !t.Default && matches(os.DirFS(r.InstalledDir(t.CID))) {
+				return Choice{CID: t.CID}, true, nil
+			}
+		}
+	}
+	return Choice{}, false, nil
 }
 
 // Validate checks a template can render a site.

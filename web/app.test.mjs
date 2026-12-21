@@ -446,6 +446,29 @@ test('Site console preserves image proportions, layout choice and filtered editi
     assert.equal(await page.evaluate(() => document.body.scrollWidth), 375);
     await page.getByRole('link', {name:'Cancel'}).click();
     await page.locator('.tag.on', {hasText:'Art'}).waitFor();
+    await page.setViewportSize({width: 1280, height: 900});
+    await page.locator('#rail [href="#/new"]').click();
+    await page.getByRole('link', {name: 'Adopt an existing site'}).click();
+    await page.getByRole('button', {name: 'Adopt site'}).waitFor();
+    assert.match(await page.locator('#main').innerText(), /custom template/);
+    const attempts = [];
+    await page.route('**/v0/croptop/adopt', route => {
+      const request = route.request().postDataJSON();
+      attempts.push(request.acceptTemplateChange);
+      return request.acceptTemplateChange === 'fixture-cid'
+        ? route.fulfill({json: {id}})
+        : route.fulfill({status: 409, json: {error: 'Missing template', templateChangeCID: 'fixture-cid'}});
+    });
+    await page.locator('[name=name]').fill('example.eth');
+    await page.locator('[name=pem]').fill('fixture');
+    page.once('dialog', dialog => dialog.dismiss());
+    await mode('Adopt site').click();
+    await page.locator('.log', {hasText: 'Missing template'}).waitFor();
+    assert.deepEqual(attempts, [undefined]);
+    page.once('dialog', dialog => dialog.accept());
+    await mode('Adopt site').click();
+    await page.waitForURL('**/#/site/' + id);
+    assert.deepEqual(attempts, [undefined, undefined, 'fixture-cid']);
     assert.deepEqual(errors, []);
   } finally { await browser.close(); }
 });

@@ -19,6 +19,7 @@ import (
 	"github.com/mejango/croptop/internal/ipfs"
 	"github.com/mejango/croptop/internal/render"
 	"github.com/mejango/croptop/internal/store"
+	"github.com/mejango/croptop/internal/tpl"
 	"github.com/mejango/croptop/templates"
 )
 
@@ -855,7 +856,7 @@ func TestDelegatedOnlyAdoptAndSync(t *testing.T) {
 	}
 	n := &delegatedOnlyNode{&storageAdoptNode{noPeers: &noPeers{Embedded: offlineNode(t)}, name: r.ipns, cid: root, published: r.store.PublicDir(fixtureID)}, srv.URL}
 	st := &store.Store{Root: t.TempDir()}
-	p := &Publisher{Node: n, Store: st}
+	p := &Publisher{Node: n, Store: st, Render: &render.Renderer{Templates: templates.FS}}
 	id, err := p.Adopt(t.Context(), r.ipns, pem, false)
 	if err != nil {
 		t.Fatal(err)
@@ -877,4 +878,112 @@ func TestDelegatedOnlyAdoptAndSync(t *testing.T) {
 	if err != nil || res.Result.Sequence != 22 || requests.Load() != 2 {
 		t.Fatalf("delegated sync sequence %d, requests %d, error %v", res.Result.Sequence, requests.Load(), err)
 	}
+}
+
+func TestAdoptPreservesCustomTemplate(t *testing.T) {
+	source := newChangesRig(t)
+	site, err := source.store.Site(fixtureID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pem, err := source.laptop.Keystore().ExportPEM(fixtureID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fork := t.TempDir()
+	if err := os.CopyFS(fork, templates.FS); err != nil {
+		t.Fatal(err)
+	}
+	index := filepath.Join(fork, "templates", "index.html")
+	page, err := os.ReadFile(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const marker = "<div>custom sign-in</div>"
+	if err := os.WriteFile(index, bytes.Replace(page, []byte("{% block main %}"), []byte("{% block main %}"+marker), 1), 0644); err != nil {
+		t.Fatal(err)
+	}
+	site.Raw["customCodeHeadEnabled"] = json.RawMessage("true")
+	setRaw(site, "customCodeHead", "<!-- custom header -->")
+	site.Raw[store.ExtensionsKey] = json.RawMessage(`[{"id":"comments","name":"Comments","version":"1","slot":"post-footer","height":120,"html":"<p>Comments</p>"}]`)
+	if err := source.store.SaveSite(site); err != nil {
+		t.Fatal(err)
+	}
+	source.p.Render.Templates = os.DirFS(fork)
+	version, err := source.p.Publish(t.Context(), fixtureID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	node := &storageAdoptNode{noPeers: &noPeers{Embedded: offlineNode(t)}, name: source.ipns, cid: version.CID, published: source.store.PublicDir(fixtureID), sequence: version.Sequence}
+	st := &store.Store{Root: t.TempDir()}
+	resolver := &tpl.Resolver{DataDir: st.Root, Store: st, Default: templates.FS}
+	p := &Publisher{Node: node, Store: st, SkipPrewarm: true, Render: &render.Renderer{Store: st, CIDs: node, Templates: templates.FS, TemplateFor: resolver.TemplateFor}}
+	for _, approval := range []string{"", *site.LastPublishedCID} {
+		_, err := p.AdoptWithTemplateApproval(t.Context(), source.ipns, pem, false, approval)
+		var change *TemplateChange
+		if !errors.As(err, &change) || change.CID != node.cid || node.Keystore().Has(fixtureID) {
+			t.Fatalf("unsafe adoption: %v", err)
+		}
+		if _, err := os.Stat(st.SiteDir(fixtureID)); !os.IsNotExist(err) {
+			t.Fatalf("site written before approval: %v", err)
+		}
+	}
+	if err := os.CopyFS(resolver.InstalledDir("custom"), os.DirFS(fork)); err != nil {
+		t.Fatal(err)
+	}
+	id, err := p.Adopt(t.Context(), source.ipns, pem, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Publish(t.Context(), id, false); err != nil {
+		t.Fatal(err)
+	}
+	rendered, err := os.ReadFile(filepath.Join(st.PublicDir(id), "index.html"))
+	if err != nil || !bytes.Contains(rendered, []byte(marker)) {
+		t.Fatalf("lost custom sign-in after publishing: %v", err)
+	}
+	if !bytes.Contains(rendered, []byte("custom header")) {
+		t.Fatal("lost custom header")
+	}
+	var published struct {
+		Extensions []store.Extension `json:"croptopExtensions"`
+	}
+	data, err := os.ReadFile(filepath.Join(st.PublicDir(id), "planet.json"))
+	if err != nil || json.Unmarshal(data, &published) != nil || len(published.Extensions) != 1 || published.Extensions[0].ID != "comments" {
+		t.Fatal("lost comments extension")
+	}
+	if err := resolver.Fork(id); err != nil {
+		t.Fatal(err)
+	}
+	if err := resolver.WriteFile(mustAdoptionSite(t, st, id), "templates/index.html", bytes.Replace(page, []byte("{% block main %}"), []byte("{% block main %}local edit"), 1)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Adopt(t.Context(), source.ipns, pem, true); err == nil {
+		t.Fatal("force approved a template change")
+	}
+	if _, err := p.AdoptWithTemplateApproval(t.Context(), source.ipns, pem, true, node.cid); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Render.Render(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	rendered, err = os.ReadFile(filepath.Join(st.PublicDir(id), "index.html"))
+	if err != nil || !bytes.Contains(rendered, []byte("local edit")) || !tpl.ChoiceOf(mustAdoptionSite(t, st, id)).Forked {
+		t.Fatal("lost local fork")
+	}
+	if err := os.Rename(resolver.ForkDir(id), resolver.ForkDir(id)+".backup"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Publish(t.Context(), id, false); err == nil || !strings.Contains(err.Error(), "fork is missing") {
+		t.Fatalf("missing fork should stop publish: %v", err)
+	}
+}
+
+func mustAdoptionSite(t *testing.T, st *store.Store, id string) *store.Site {
+	t.Helper()
+	s, err := st.Site(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
 }

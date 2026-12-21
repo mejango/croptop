@@ -105,8 +105,19 @@ croptop adopt yoursite.eth --key site.age
 ```
 
 Croptop checks the identity, retrieves published content and rebuilds the
-editable files. Back up unpublished changes separately. The console also
-accepts the complete unencrypted PEM export. Keep that file private.
+editable posts. Back up drafts and custom template source separately.
+Adopt checks the published template fingerprint against local templates.
+If it cannot confirm a match, it stops before importing the key. Install a
+trusted copy with `croptop template install <template-cid>` and retry. Rendered
+pages alone cannot restore an editable fork.
+
+To accept a different template, confirm in the app or retry with
+`--accept-template-change <site-cid>` using the exact version shown by the CLI.
+A forced rebuild keeps the existing local fork or installed template. Preview
+the site before publishing to check sign-in, comments and other custom features.
+
+With an unencrypted PEM export, choose **Your sites → + → Adopt an existing site**
+on Mac or in the local web console. Keep that file private.
 
 Two machines can share a site. A running console takes in what the other
 one publishes by itself: within a minute when both push to the same host,

@@ -5,6 +5,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io/fs"
@@ -113,6 +114,7 @@ func run(args []string) error {
 	noOpen := fs.Bool("no-open", false, "do not open the browser")
 	backedUp := fs.Bool("backed-up", false, "confirm both sites have current encrypted key backups and permanently redirect the old site (move)")
 	force := fs.Bool("force", false, "override safety checks")
+	acceptTemplate := fs.String("accept-template-change", "", "approve a template change for one published site CID during adoption")
 	keyFile := fs.String("key", "", "PEM key file (adopt, post) or encrypted site backup (adopt)")
 	title := fs.String("title", "", "post title (post --key)")
 	content := fs.String("content", "", "post text, markdown (post --key)")
@@ -363,7 +365,11 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		id, err := a.pub.Adopt(ctx, rest[0], pem, *force)
+		id, err := a.pub.AdoptWithTemplateApproval(ctx, rest[0], pem, *force, *acceptTemplate)
+		var change *publish.TemplateChange
+		if errors.As(err, &change) {
+			return fmt.Errorf("%w To accept, retry with --accept-template-change %s", change, change.CID)
+		}
 		if err != nil {
 			return err
 		}
