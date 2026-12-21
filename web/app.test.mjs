@@ -28,7 +28,7 @@ test('Storage requires saved opt-in and preserves settings across tabs and P2P s
       const errors = [], mutations = [];
       const site = {id, name: 'Legacy site', about: 'About this site', ipns: 'k51-test', tags: {art: 'art'}, croptopHost: host, croptopGateway: gateway, croptopName: 'legacy', lastPublishedCID: 'bafy-test', croptopURL: 'https://k51-test.eth.sucks/'};
       if (storage !== undefined) site.croptopStorage = storage;
-      const settings = {backgroundColor: '', foregroundColor: '', highlightColor: '#f056c1', collectionCategory: '1', advancedOption: 'kept'};
+      const settings = {backgroundColor: '', foregroundColor: '', highlightColor: '#f056c1', collectionCategory: '1', curatorAddress: 'saved', baseMainnetCollectionAddress: 'saved', advancedOption: 'kept'};
       page.on('pageerror', error => errors.push(error.message));
       page.setDefaultTimeout(10000);
       await page.route('**/v0/**', async route => {
@@ -40,7 +40,7 @@ test('Storage requires saved opt-in and preserves settings across tabs and P2P s
         if (path === '/v0/croptop/status') result = {version: 'test', ipfs: {running: true, peers: 1}};
         else if (path === '/v0/planets/my') result = [site];
         else if (path === '/v0/croptop/following') result = [];
-        else if (path === '/v0/croptop/template') result = {settings: {highlightColor: {name: 'Link and button color'}, foregroundColor: {name: 'Foreground color'}, backgroundColor: {name: 'Background color'}, collectionCategory: {name: 'Category'}, advancedOption: {name: 'Advanced option', advanced: true}}};
+        else if (path === '/v0/croptop/template') result = {settings: {highlightColor: {name: 'Link and button color'}, foregroundColor: {name: 'Foreground color'}, backgroundColor: {name: 'Background color'}, collectionCategory: {name: 'Category'}, curatorAddress: {}, baseMainnetCollectionAddress: {}, advancedOption: {name: 'Advanced option', advanced: true}}};
         else if (path === '/v0/croptop/gateways') result = [{Key: 'crop.top', Name: 'crop.top'}, {Key: 'sucks', Name: 'eth.sucks'}];
         else if (path === `/v0/croptop/sites/${id}/settings`) {
           if (request.method() === 'PATCH') Object.assign(settings, request.postDataJSON());
@@ -60,7 +60,7 @@ test('Storage requires saved opt-in and preserves settings across tabs and P2P s
       const tab = name => page.getByRole('tab', {name, exact: true});
       await page.goto(`${base}/#/site/${id}/settings`);
       await tab('Access').waitFor();
-      assert.deepEqual(await page.getByRole('tab').allTextContents(), ['Site', 'Access', 'Mobile', 'Money', 'Contributors', 'Advanced']);
+      assert.deepEqual(await page.getByRole('tab').allTextContents(), ['Site', 'Access', 'Mobile', 'Contributors', 'Advanced']);
       assert.deepEqual(await page.locator('#settings-site [name^="ts:"]').evaluateAll(inputs => inputs.map(input => ({name: input.name, label: input.closest('label').firstChild.textContent}))), [
         {name: 'ts:backgroundColor', label: 'Background color'},
         {name: 'ts:foregroundColor', label: 'Foreground color'},
@@ -89,8 +89,9 @@ test('Storage requires saved opt-in and preserves settings across tabs and P2P s
       await page.getByRole('button', {name:'Add sites'}).click();
       await page.locator('#settings-contributors textarea').waitFor();
       await page.locator('#settings-contributors button', {hasText:'Cancel'}).click();
-      await tab('Money').click();
-      await page.locator('[name="ts:collectionCategory"]').fill('2');
+      for (const key of ['collectionCategory', 'curatorAddress', 'baseMainnetCollectionAddress']) {
+        assert.equal(await page.locator(`[name="ts:${key}"]`).count(), 0);
+      }
       await tab('Advanced').click();
       assert.equal(await page.getByRole('link', {name:'Template', exact:true}).getAttribute('href'), `#/site/${id}/template`);
       await page.getByRole('button', {name: 'Show key'}).click();
@@ -111,7 +112,7 @@ test('Storage requires saved opt-in and preserves settings across tabs and P2P s
       assert.equal(mutations[0].body.about, 'Edited on the Site tab');
       assert.equal(mutations[0].body.custom.customCodeHeadEnabled, true);
       assert.ok(!('croptopExtensions' in mutations[0].body.custom));
-      assert.deepEqual(mutations[1].body, {highlightColor: '#abc', collectionCategory: '2'});
+      assert.deepEqual(mutations[1].body, {highlightColor: '#abc'});
       assert.equal(await page.locator('.profile [aria-label=Website]').getAttribute('href'), site.croptopURL, 'Use the canonical URL returned by the server');
       await page.getByRole('link', {name: 'Settings', exact: true}).click();
       await tab('Access').click();

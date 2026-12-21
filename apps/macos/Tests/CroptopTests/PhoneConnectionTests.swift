@@ -599,7 +599,7 @@ final class PhoneConnectionTests: XCTestCase {
     }
 
     @MainActor func testMobileEmbedsConnectionWithoutSheetChrome() async throws {
-        XCTAssertEqual(SiteSettingsView.sections.filter { $0 == "Mobile" }.count, 1)
+        XCTAssertEqual(SiteSettingsView.sections, ["Site", "Access", "Mobile", "Contributors", "Advanced"])
         for phase in ["hosted", "scan", "confirm"] {
             let (model, client, _) = fixture(storage: SiteStorage.hosted.rawValue)
             if phase != "hosted" { await model.begin()?.value }

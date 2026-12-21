@@ -952,6 +952,8 @@
     const [tmpl, settings, gateways] = await Promise.all([template(), api("GET", `/v0/croptop/sites/${id}/settings`), api("GET", "/v0/croptop/gateways")]);
     const extensions = extensionEditor(site.croptopExtensions);
     const appearance = h("div", {class:"site-colors"});
+    // Pause Money settings without changing saved shop values.
+    const showMoney = false;
     const basic = h("fieldset", {}, h("legend", {}, "Shop"));
     basic.append(h("button", { type: "button", class: "btn", onclick: async (e) => {
       e.target.disabled = true;
@@ -969,7 +971,9 @@
     }}, "Create shop"), h("p", { class: "help" }, "Or enter an existing shop and set up its posting permissions below."));
     const advanced = h("fieldset", {}, h("legend", {}, "Advanced"));
     const colors = ["backgroundColor", "foregroundColor", "highlightColor"];
-    const keys = Object.keys(tmpl.settings || {}).sort((a, b) => {
+    const keys = Object.keys(tmpl.settings || {}).filter(k =>
+      showMoney || !(k === "curatorAddress" || k === "collectionCategory" || k.endsWith("CollectionAddress"))
+    ).sort((a, b) => {
       const ai = colors.indexOf(a), bi = colors.indexOf(b);
       if (ai >= 0 || bi >= 0) return (ai < 0 ? colors.length : ai) - (bi < 0 ? colors.length : bi);
       return a.localeCompare(b);
@@ -985,7 +989,7 @@
         text.addEventListener("input", () => { if (text.validity.valid) picker.value = expand(text.value || fallback); });
         appearance.append(h("label", {}, label, h("span", { class: "row" }, picker, text), k === "backgroundColor" ? h("span", { class: "help" }, "Leave background and foreground blank to use the template’s light and dark themes. Your site opens in light, and visitors can switch to dark with the theme button.") : null));
       } else {
-        (s.advanced ? advanced : basic).append(h("label", {}, s.name || k, h("input", { type: "text", name: "ts:" + k, value: settings[k] ?? "" }), s.description ? h("span", { class: "help" }, s.description) : null));
+        (s.advanced || !showMoney ? advanced : basic).append(h("label", {}, s.name || k, h("input", { type: "text", name: "ts:" + k, value: settings[k] ?? "" }), s.description ? h("span", { class: "help" }, s.description) : null));
 
       }
     }
@@ -1049,6 +1053,7 @@
     };
     const tabs = h("div", { class: "settings-tabs", role: "tablist", "aria-label": "Site settings" });
     for (const name of ["Site", "Access", "Mobile", "Money", "Contributors", "Advanced"]) {
+      if (name === "Money" && !showMoney) continue;
       panels[name] = h("div", { class: "settings-panel", role: "tabpanel", id: `settings-${name.toLowerCase()}`, "aria-labelledby": `tab-${name.toLowerCase()}`, hidden: name === "Site" ? null : "" });
       tabButtons[name] = h("button", { type: "button", role: "tab", id: `tab-${name.toLowerCase()}`, "aria-controls": panels[name].id, "aria-selected": name === "Site" ? "true" : "false", tabindex: name === "Site" ? "0" : "-1", onclick: () => selectTab(name), onkeydown: e => {
         const names = Object.keys(panels), index = names.indexOf(name);
@@ -1177,7 +1182,7 @@
           claim), nameHelp),
         h("label", {}, "Gateway", h("select", { name: "gateway" }, ...gateways.map((g) => h("option", { value: g.Key, selected: (site.croptopGateway || "crop.top") === g.Key ? "" : null }, g.Name))), h("span", { class: "help" }, "Where links to your site point, written into its absolute links. crop.top is used only while hosting is enabled above; P2P sites use a public IPFS gateway instead.")),
         h("label", {}, "ENS domain", h("input", { type: "text", name: "domain", value: site.domain || "", placeholder: "yoursite.eth" }), h("span", { class: "help" }, "Point the domain's content hash at ", h("code", {}, "ipns://" + site.ipns), " once, then every publish updates it."))));
-    panels.Money.append(basic);
+    if (showMoney) panels.Money.append(basic);
     panels.Advanced.append(
       h("div", {}, h("label", { class: "row" }, h("input", { type: "checkbox", name: "doNotIndex", checked: site.doNotIndex ? "" : null }), "Ask search engines not to list this site"),
         h("span", {class:"help"}, "This is a request to search engines. It does not make the site private.")),
@@ -1209,7 +1214,7 @@
       } catch { /* Keep unsaved edits during a temporary node outage. */ }
       if (form.isConnected) setTimeout(refreshShop, 5000);
     };
-    setTimeout(refreshShop, 5000);
+    if (showMoney) setTimeout(refreshShop, 5000);
 
     const keyBox = h("textarea", { class: "pem", readonly: "", hidden: "" });
     const exportKey = async download => {

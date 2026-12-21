@@ -96,10 +96,13 @@ struct SiteSettingsView: View {
 
     init(siteID: String, section: String = "Site") {
         self.siteID = siteID
-        _section = State(initialValue: section)
+        _section = State(initialValue: Self.sections.contains(section) ? section : "Site")
     }
 
+    // Keep the shop editor available for a future return of Money settings.
+    private static let showMoney = false
     static let sections = ["Site", "Access", "Mobile", "Money", "Contributors", "Advanced"]
+        .filter { showMoney || $0 != "Money" }
     private var knownENS: String? { model.following.first { $0.ipns == original?.ipns && $0.name.hasSuffix(".eth") }?.name }
 
     var body: some View {
@@ -163,6 +166,7 @@ struct SiteSettingsView: View {
         .disclosureGroupStyle(FullRowDisclosureStyle())
         .task(id: siteID) {
             await load()
+            guard Self.showMoney else { return }
             while !Task.isCancelled {
                 do { try await Task.sleep(nanoseconds: 5_000_000_000) } catch { break }
                 await refreshShopSettings()
