@@ -298,11 +298,20 @@ final class API {
 
     func adoptSite(address: String, keyFile: URL, acceptTemplateChange: String?) async throws -> String {
         guard isLocal else { throw APIError(message: "Adopt requires a local console.", status: 0) }
+        // A running console may predate the app bundle and skip template review.
+        let engine = try await status()
+        try Self.checkAdoptionEngine(engine.version)
         struct Adopted: Decodable { let id: String }
         var body = try Self.adoptionBody(address: address, keyFile: keyFile)
         body["acceptTemplateChange"] = acceptTemplateChange
         let data = try await send("POST", "/v0/croptop/adopt", json: body, timeout: 930)
         return try decoder.decode(Adopted.self, from: data).id
+    }
+
+    static func checkAdoptionEngine(_ version: String) throws {
+        if let minimum = AppVersion.newerRelease(installed: version, latest: "0.13.60") {
+            throw APIError(message: "The running Croptop service (\(version)) cannot check the site's template. Quit the older service and reopen Croptop, or update the service to \(minimum) or later.")
+        }
     }
 
     static func adoptionBody(address: String, keyFile: URL) throws -> [String: String] {

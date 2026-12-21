@@ -2,6 +2,18 @@ import XCTest
 @testable import Croptop
 
 final class AdoptionTests: XCTestCase {
+    func testAdoptionChecksServiceVersionIndependentlyOfAppVersion() {
+        for version in ["0.13.57", "v0.13.59"] {
+            XCTAssertThrowsError(try API.checkAdoptionEngine(version)) { error in
+                XCTAssertTrue(error.localizedDescription.contains(version))
+                XCTAssertTrue(error.localizedDescription.contains("0.13.60"))
+            }
+        }
+        for version in ["0.13.60", "0.13.100", "0.14.0", "dev"] {
+            XCTAssertNoThrow(try API.checkAdoptionEngine(version))
+        }
+    }
+
     func testAdoptionKeepsWholeExportAndRejectsUnrelatedFiles() throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: file) }
